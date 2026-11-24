@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
-import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector } from '../ui.tsx';
+import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate } from '../ui.tsx';
 import type { Detection } from '../../core/schema.ts';
 
 export function AgentsPage({ nav }: PageProps) {
@@ -42,7 +42,7 @@ export function AgentsPage({ nav }: PageProps) {
                   <td className="dim">{a.last_seen ? fmtAgo(a.last_seen) : '—'}</td>
                   <td><RiskMeter score={a.risk_score} /></td>
                   <td onClick={(e) => e.stopPropagation()}>
-                    <select className="input" value={a.trust} aria-label={`Trust for ${a.display_name}`} onChange={async (e) => { await invoke('agent.trust', { agent_id: a.agent_id, trust: e.target.value }); await refetch(); }}>
+                    <select className="input" value={a.trust} aria-label={`Trust for ${a.display_name}`} onChange={async (e) => { await mutate('agent.trust', { agent_id: a.agent_id, trust: e.target.value }); await refetch(); }}>
                       <option value="unknown">Unreviewed</option><option value="trusted">Trusted</option><option value="untrusted">Untrusted</option>
                     </select>
                   </td>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import type { Severity } from '../core/schema.ts';
-import { TYPE_LABEL, fmtDateTime, fmtDuration, riskLevel, agentName, seriesColor, type EventRow } from './lib.ts';
+import { TYPE_LABEL, fmtDateTime, fmtDuration, riskLevel, agentName, seriesColor, invoke, type EventRow } from './lib.ts';
 
 export function Card({ title, sub, right, children, className = '', flush }: { title?: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
   return (
@@ -167,6 +167,7 @@ export function Icon({ name, size = 15 }: { name: string; size?: number }) {
     policies: <><path d="M3 2.5h10v11H3z" /><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" /></>,
     analytics: <><path d="M2.5 13.5h11M4.5 11V7M8 11V3.5M11.5 11V8" /></>,
     health: <><path d="M1.5 8.5h3l1.5-4 3 8 1.5-4h4" /></>,
+    audit: <><rect x="1.8" y="5.5" width="6" height="5" rx="2.5" /><rect x="8.2" y="5.5" width="6" height="5" rx="2.5" /></>,
     settings: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{p[name]}</svg>;
@@ -180,3 +181,58 @@ export const Logo = ({ size = 22 }: { size?: number }) => (
     <circle cx="525" cy="512" r="74" fill="#3987e5" />
   </svg>
 );
+
+// ---------- reason-required confirmation (principle 5, item 80) ----------
+type ReasonRequest = { items: string[]; resolve: (v: string | null) => void };
+let openReason: ((items: string[]) => Promise<string | null>) | null = null;
+
+/** Mounted once in App. A native <dialog> gives modal focus trapping and Esc-to-cancel without extra code. */
+export function ReasonHost() {
+  const [req, setReq] = useState<ReasonRequest | null>(null);
+  const [text, setText] = useState('');
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    openReason = (items) => new Promise((resolve) => { setText(''); setReq({ items, resolve }); });
+    return () => { openReason = null; };
+  }, []);
+  useEffect(() => { if (req && !ref.current?.open) ref.current?.showModal(); }, [req]);
+  const close = (v: string | null) => { ref.current?.close(); req?.resolve(v); setReq(null); };
+  return (
+    <dialog ref={ref} className="reason-dialog" aria-labelledby="reason-title" aria-describedby="reason-desc" onCancel={(e) => { e.preventDefault(); close(null); }}>
+      {req && (
+        <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) close(text.trim()); }}>
+          <h2 id="reason-title"><span className="sev-icon" aria-hidden="true">!</span>This change weakens protection</h2>
+          <div id="reason-desc">
+            <ul>{req.items.map((i) => <li key={i}>{i[0]!.toUpperCase() + i.slice(1)}</li>)}</ul>
+            <p className="dim">It is recorded in the tamper-evident audit log together with your reason.</p>
+          </div>
+          <label htmlFor="reason-input">Reason <span className="dim">(required)</span></label>
+          <textarea id="reason-input" className="input" autoFocus required maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: debugging a false positive, ticket SEC-123" />
+          <div className="reason-actions">
+            <button type="button" className="btn" onClick={() => close(null)}>Cancel</button>
+            <button type="submit" className="btn primary" disabled={!text.trim()}>Confirm change</button>
+          </div>
+        </form>
+      )}
+    </dialog>
+  );
+}
+
+const REASON_RE = /reason_required: a reason is required to (.+)$/;
+export const ipcMessage = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+/**
+ * Invokes a mutating channel. If the main process refuses it for lack of a reason, asks the user for one and retries.
+ * Resolves to null when the user cancels.
+ */
+export async function mutate<T = unknown>(channel: string, args: Record<string, unknown>): Promise<T | null> {
+  try {
+    return await invoke<T>(channel, args);
+  } catch (e) {
+    const m = REASON_RE.exec(ipcMessage(e));
+    if (!m || !openReason) throw e;
+    const reason = await openReason(m[1]!.split(', '));
+    if (reason == null) return null;
+    return invoke<T>(channel, { ...args, reason });
+  }
+}

@@ -318,3 +318,21 @@ button.barlist-row:hover { background: var(--surface-hover); }
 @media (forced-colors: active) {
   .sev::before, .swatch, .dot { forced-color-adjust: none; }
 }
+
+/* reason-required confirmation */
+.reason-dialog { border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: inherit; padding: 18px 20px; width: min(480px, calc(100vw - 40px)); box-shadow: 0 20px 60px rgb(0 0 0 / 0.25); }
+.reason-dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+.reason-dialog h2 { margin: 0 0 8px; font-size: 15px; font-weight: 640; display: flex; align-items: center; gap: 8px; }
+.reason-dialog ul { margin: 0 0 8px; padding-left: 18px; }
+.reason-dialog label { display: block; margin: 12px 0 6px; font-weight: 560; }
+.reason-dialog textarea { width: 100%; height: 84px; padding: 8px 9px; resize: vertical; }
+.reason-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.sev-icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--sev-high); color: #fff; font-size: 12px; font-weight: 700; }
+@media (prefers-reduced-motion: no-preference) { .reason-dialog[open] { animation: dlg-in 140ms ease-out; } }
+@keyframes dlg-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+
+/* audit verification badge */
+.verify-badge { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); font-weight: 560; }
+.verify-badge.ok { border-color: color-mix(in srgb, var(--sev-low) 45%, transparent); background: color-mix(in srgb, var(--sev-low) 8%, var(--surface)); }
+.verify-badge.fail { border-color: color-mix(in srgb, var(--sev-critical) 60%, transparent); background: color-mix(in srgb, var(--sev-critical) 10%, var(--surface)); color: var(--sev-critical); }
+.verify-badge .sym { font-weight: 700; }

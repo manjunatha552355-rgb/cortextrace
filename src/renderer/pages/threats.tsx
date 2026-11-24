@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, DIM_LABEL, SEVERITIES, sevRank, agentName } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer } from '../ui.tsx';
+import { Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer, mutate } from '../ui.tsx';
 import { BarList } from '../charts.tsx';
 import { DetectionDrawer } from './agents.tsx';
 import type { Detection, Severity } from '../../core/schema.ts';
@@ -35,7 +35,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
     return dets.filter((d) => (classFilter === 'all' || d.classification === classFilter) && (!q || d.rule_name.toLowerCase().includes(q) || d.rule_id.includes(q) || d.evidence.join(' ').toLowerCase().includes(q)));
   }, [dets, classFilter, search]);
 
-  const setAlert = async (id: string, s: string) => { await invoke('alert.status', { alert_id: id, status: s }); await alertsQ.refetch(); };
+  const setAlert = async (id: string, s: string) => { await mutate('alert.status', { alert_id: id, status: s }); await alertsQ.refetch(); };
   const openAlert = async (a: any) => {
     const d = dets.find((x) => x.detection_id === a.detection_id) ?? (await invoke<Detection[]>('detections', { session_id: a.session_id, limit: 2000 })).find((x) => x.detection_id === a.detection_id);
     if (d) setOpenDet(d);
@@ -136,7 +136,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
           {openDet.session_id && <button className="btn" onClick={() => nav('sessions', { id: openDet.session_id! })}>Open session timeline</button>}
           <button className="btn" onClick={async () => {
             const cfg = (await invoke<any>('config.get')).config;
-            await invoke('config.update', { alerts: { suppressions: [...cfg.alerts.suppressions, { rule_id: openDet.rule_id, agent_type: openDet.agent_type }] } });
+            await mutate('config.update', { patch: { alerts: { suppressions: [...cfg.alerts.suppressions, { rule_id: openDet.rule_id, agent_type: openDet.agent_type }] } } });
             setOpenDet(null);
           }}>Suppress rule for {agentName(openDet.agent_type)}</button>
         </div>
@@ -160,7 +160,7 @@ export function PoliciesPage(_: PageProps) {
   const policies: any[] = cfg.config.policies;
   const disabled: string[] = cfg.config.detection.disabled_rules;
 
-  const save = async (next: any[]) => { await invoke('config.update', { policies: next }); await refetch(); };
+  const save = async (next: any[]) => { await mutate('config.update', { patch: { policies: next } }); await refetch(); };
   const commit = async () => {
     if (!editing) return;
     try {
@@ -175,7 +175,7 @@ export function PoliciesPage(_: PageProps) {
   };
   const toggleRule = async (id: string) => {
     const next = disabled.includes(id) ? disabled.filter((r) => r !== id) : [...disabled, id];
-    await invoke('config.update', { detection: { disabled_rules: next } });
+    await mutate('config.update', { patch: { detection: { disabled_rules: next } } });
     await refetch();
   };
   const q = ruleSearch.toLowerCase();

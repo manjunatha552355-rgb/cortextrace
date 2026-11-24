@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
-import { invoke, useQuery, SEVERITIES, agentName } from '../lib.ts';
-import { Card, Switch, Segmented, AgentChip, Logo, Empty } from '../ui.tsx';
+import { invoke, useQuery, SEVERITIES, agentName, fmtAgo, fmtDateTime } from '../lib.ts';
+import { VerifyBadge } from './audit.tsx';
+import { Card, Switch, Segmented, AgentChip, Logo, Empty, mutate, ipcMessage } from '../ui.tsx';
 
 function Row({ label, desc, children }: { label: string; desc?: ReactNode; children: ReactNode }) {
   return <div className="form-row"><div><div>{label}</div>{desc && <div className="desc">{desc}</div>}</div><div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>{children}</div></div>;
@@ -19,7 +20,7 @@ function ListField({ value, onCommit, placeholder }: { value: string[]; onCommit
 
 const TABS = [
   { id: 'general', label: 'General' }, { id: 'integrations', label: 'Integrations' }, { id: 'privacy', label: 'Privacy' },
-  { id: 'detection', label: 'Detection & alerts' }, { id: 'data', label: 'Data' }, { id: 'custom', label: 'Custom agents' }, { id: 'about', label: 'About' },
+  { id: 'detection', label: 'Detection & alerts' }, { id: 'security', label: 'Security' }, { id: 'data', label: 'Data' }, { id: 'custom', label: 'Custom agents' }, { id: 'about', label: 'About' },
 ];
 
 export function SettingsPage({ route, nav }: PageProps) {
@@ -29,7 +30,7 @@ export function SettingsPage({ route, nav }: PageProps) {
   if (!data) return <div className="muted">Loading…</div>;
   const c = data.config;
   const update = async (patch: unknown) => {
-    try { await invoke('config.update', patch); setError(null); } catch (e) { setError((e as Error).message.replace(/^Error invoking remote method '[^']+': /, '')); }
+    try { await mutate('config.update', { patch: patch as Record<string, unknown> }); setError(null); } catch (e) { setError(ipcMessage(e)); }
     await refetch();
   };
 
@@ -111,15 +112,82 @@ export function SettingsPage({ route, nav }: PageProps) {
           <Row label="Diagnostics" desc="Health, collector state and config. Contains no events, prompts or tokens."><button className="btn" onClick={() => void invoke('export.diagnostics')}>Export diagnostics bundle</button></Row>
         </Card>
       )}
+      {tab === 'security' && <SecurityTab data={data} update={update} nav={nav} />}
       {tab === 'custom' && <CustomAgentsTab agents={c.custom_agents} update={update} />}
       {tab === 'about' && (
         <Card title="About">
-          <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 12 }}><Logo size={48} /><div><div style={{ fontSize: 17, fontWeight: 650 }}>Cortextrace</div><div className="dim">Version {data.version} · {data.platform} · Apache-2.0</div></div></div>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 12 }}><Logo size={48} /><div><div style={{ fontSize: 17, fontWeight: 650 }}>Cortextrace</div><div className="dim">Version {data.version} · {data.platform} · Apache-2.0</div><div className="dim">Device id <span className="mono">{data.device_id}</span></div></div></div>
           <p className="dim">Local-first observability and threat detection for AI agents. Cortextrace watches what agents do on this machine and explains the risk. It does not hide from the user, does not bypass OS security boundaries, and does not send data anywhere unless you configure an export.</p>
           <p className="dim">Third-party components and their licenses are listed in THIRD_PARTY_NOTICES.md in the installation directory.</p>
         </Card>
       )}
     </div>
+  );
+}
+
+function SecurityTab({ data, update, nav }: { data: any; update: (p: unknown) => Promise<void>; nav: PageProps['nav'] }) {
+  const { data: sec, error, refetch } = useQuery<any>('security.status', null, { interval: 10_000 });
+  if (error) return <Card title="Security"><Empty title="Could not load security status">{error} <button className="btn sm" onClick={() => void refetch()}>Retry</button></Empty></Card>;
+  if (!sec) return <div className="muted" aria-busy="true">Loading…</div>;
+  const c = data.config;
+  const i = sec.interfaces;
+  const state = (enabled: boolean, listening: boolean) => !enabled
+    ? <span className="dim">Off</span>
+    : listening ? <span className="chip"><span className="dot" />Listening</span>
+      : <span className="chip" style={{ color: 'var(--sev-high)' }}><span aria-hidden="true">!</span> Not listening</span>;
+  const remote = sec.audit.remote;
+  const delivery = remote?.status ? `${remote.status.status}, ${remote.status.sent} sent ${fmtAgo(remote.status.at)}${remote.status.detail ? ` (${remote.status.detail})` : ''}` : 'Nothing sent yet';
+  return (
+    <>
+      <Card title="Interfaces" sub="how local programs can reach Cortextrace">
+        <Row label="Loopback TCP API" desc={`127.0.0.1:${i.tcp.port}. Hooks, OTLP and SDKs submit events here. Turning it off moves hooks to the user-only socket (macOS and Linux). Applies after a restart.`}>
+          {state(i.tcp.enabled, i.tcp.listening)}<Switch label="Loopback TCP API" checked={c.api.tcp_enabled} onChange={(v) => void update({ api: { tcp_enabled: v } })} />
+        </Row>
+        <Row label="User-only socket" desc={<span className="mono">{i.socket.path}</span>}>
+          {state(i.socket.enabled, i.socket.listening)}<Switch label="User-only socket" checked={c.api.socket_enabled} onChange={(v) => void update({ api: { socket_enabled: v } })} />
+        </Row>
+        <Row label="Read API" desc="GET routes for headless and CLI users (API token). Turn off on locked-down machines.">
+          <Switch label="Read API" checked={c.api.read_enabled} onChange={(v) => void update({ api: { read_enabled: v } })} /><span className="dim">{c.api.read_enabled ? 'On' : 'Off'}</span>
+        </Row>
+        <Row label="Control API" desc="Approving, acknowledging and changing settings happen only in this app, over IPC. They are never served over HTTP.">
+          <span className="dim">Desktop app only</span>
+        </Row>
+        <Row label="Tokens" desc="Rotated on every launch."><span className="dim" title={new Date(sec.token_issued_at).toISOString()}>Issued {fmtAgo(sec.token_issued_at)}</span></Row>
+      </Card>
+      <div style={{ height: 14 }} />
+      <Card title="Audit log" right={<button className="btn sm" onClick={() => nav('audit')}>Open audit log</button>}>
+        <Row label="Verification"><VerifyBadge v={sec.audit.last_verify} /><span className="dim">head entry {sec.audit.head.seq}</span></Row>
+        <Row label="Anchor interval" desc="How often the chain head is anchored (locally, and to the receiver when configured). Applies after restart.">
+          <NumberField value={c.audit.anchor_interval_s} min={10} max={3600} onCommit={(v) => void update({ audit: { anchor_interval_s: v } })} suffix="seconds · applies after restart" />
+        </Row>
+        <div className="section-title">Remote anchor receiver</div>
+        <div className="dim" style={{ fontSize: 12.5, marginBottom: 6 }}>Optional. Signed, write-once copies of the chain head kept off this device. Without it the audit log catches bugs and accidents, but not someone with access to your user account. Set the token file and key fingerprint from provisioning first, then the URL.</div>
+        <Row label="Device id" desc="Random id of this installation. Give it to whoever provisions the receiver (scripts/provision.ts --device).">
+          <span className="mono" style={{ userSelect: 'all' }}>{sec.device_id}</span>
+        </Row>
+        <Row label="Device token file" desc="JSON file with device_id and token from provisioning. Must be readable by your user only, and issued for this device id.">
+          <WebhookField value={c.audit.remote_anchor_token_file} placeholder="/path/to/anchor-token.json" onCommit={(v) => void update({ audit: { remote_anchor_token_file: v } })} />
+        </Row>
+        <Row label="Receiver key fingerprint" desc="SHA-256 printed at provisioning. Required. The receiver's key is never fetched and trusted; a new key is accepted only through a rotation signed by this one.">
+          <WebhookField value={c.audit.remote_anchor_key_sha256} placeholder="64 hex characters" onCommit={(v) => void update({ audit: { remote_anchor_key_sha256: v?.toLowerCase() ?? null } })} />
+        </Row>
+        <Row label="Receiver URL" desc="HTTPS URL of the anchor receiver.">
+          <WebhookField value={c.audit.remote_anchor_url} placeholder="https://anchors.example.com" onCommit={(v) => void update({ audit: { remote_anchor_url: v } })} />
+        </Row>
+        {remote && <Row label="Last delivery"><span className="dim">{delivery}</span></Row>}
+      </Card>
+      <div style={{ height: 14 }} />
+      <Card title="Recent rejected requests" sub="last 50 since launch; tokens are never recorded" flush>
+        {!sec.rejected.length ? <Empty title="No rejected requests">Requests refused for a bad token, a browser origin, a foreign host or a control route over HTTP appear here.</Empty> : (
+          <table className="table">
+            <thead><tr><th>Time</th><th>Via</th><th>Request</th><th>Status</th><th>Reason</th></tr></thead>
+            <tbody>{sec.rejected.map((r: any, n: number) => (
+              <tr key={n}><td title={new Date(r.ts).toISOString()}>{fmtDateTime(r.ts)}</td><td>{r.via}</td><td className="mono">{r.method} {r.path}</td><td className="num">{r.status}</td><td className="dim">{r.reason}</td></tr>
+            ))}</tbody>
+          </table>
+        )}
+      </Card>
+    </>
   );
 }
 
@@ -133,8 +201,8 @@ function IntegrationsTab({ data, update }: { data: any; update: (p: unknown) => 
   const [msg, setMsg] = useState<string | null>(null);
   const toggle = async (i: any) => {
     try {
-      const r = await invoke<any>('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed });
-      setMsg(`${i.label}: ${r.message}${r.backup ? ` (backup: ${r.backup})` : ''}`);
+      const r = await mutate<any>('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed });
+      if (r) setMsg(`${i.label}: ${r.message}${r.backup ? ` (backup: ${r.backup})` : ''}`);
     } catch (e) {
       setMsg((e as Error).message);
     }
@@ -165,12 +233,12 @@ function IntegrationsTab({ data, update }: { data: any; update: (p: unknown) => 
       </Card>
       <div style={{ height: 14 }} />
       <Card title="Endpoints" sub="for any agent that can send hooks, OTLP or JSON events">
-        <Row label="Local API" desc="Bearer-token authenticated. Tokens are in tokens.json in the data directory."><span className="mono">{data.api_port ? `http://127.0.0.1:${data.api_port}` : 'not listening'}</span></Row>
+        <Row label="Local API" desc="Bearer-token authenticated. Tokens are new on every launch (tokens.json in the data directory); installed hooks read theirs from ingest.header, so no secret is written into agent configs."><span className="mono">{data.api_port ? `http://127.0.0.1:${data.api_port}` : 'not listening'}</span></Row>
         <Row label="OTLP/HTTP receiver" desc="JSON encoding (set protocol to http/json). Loopback only.">
           <span className="mono">{data.otlp_port ? `http://127.0.0.1:${data.otlp_port}` : 'not listening'}</span>
           <Switch label="OTLP receiver" checked={data.config.monitoring.otlp.enabled} onChange={(v) => void update({ monitoring: { otlp: { enabled: v } } })} />
         </Row>
-        <Row label="API reference" desc="OpenAPI 3.1 document"><span className="mono">GET /v1/openapi.json</span></Row>
+        <Row label="API reference" desc="OpenAPI 3.1 document"><span className="mono">GET /api/v2/openapi.json</span></Row>
       </Card>
     </>
   );
@@ -239,7 +307,7 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
                   <span className="muted">{a.running ? 'running' : 'installed'}</span>
                   <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
                     {relevant.filter((i) => i.adapter_id === a.agent_type).map((i) => (
-                      <button key={i.id} className={`btn sm ${i.installed ? '' : 'primary'}`} onClick={async () => { await invoke('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed }); await refetch(); }}>
+                      <button key={i.id} className={`btn sm ${i.installed ? '' : 'primary'}`} onClick={async () => { await mutate('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed }); await refetch(); }}>
                         {i.installed ? `✓ ${i.kind === 'hooks' ? 'Hooks' : 'Telemetry'} connected` : `Connect ${i.kind === 'hooks' ? 'hooks' : 'telemetry'}`}
                       </button>
                     ))}
@@ -259,7 +327,7 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="btn" onClick={() => setStep(1)}>Back</button>
-              <button className="btn primary" onClick={async () => { await invoke('config.update', { ui: { start_on_login: startOnLogin } }); await done(); }}>Open dashboard</button>
+              <button className="btn primary" onClick={async () => { await invoke('config.update', { patch: { ui: { start_on_login: startOnLogin } } }); await done(); }}>Open dashboard</button>
             </div>
           </>
         )}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { invoke, useQuery, RANGES, type RangeId } from './lib.ts';
-import { Icon, Logo, Segmented } from './ui.tsx';
+import { Icon, Logo, Segmented, ReasonHost, mutate } from './ui.tsx';
+import { AuditPage } from './pages/audit.tsx';
 import { OverviewPage, LivePage } from './pages/overview.tsx';
 import { AgentsPage, SessionsPage, SessionDetailPage } from './pages/agents.tsx';
 import { ThreatsPage, PoliciesPage } from './pages/threats.tsx';
@@ -33,7 +34,7 @@ const NAV: { group: string; items: { id: string; label: string; icon: string }[]
   ] },
   { group: 'Manage', items: [
     { id: 'policies', label: 'Policies', icon: 'policies' }, { id: 'analytics', label: 'Analytics', icon: 'analytics' },
-    { id: 'health', label: 'System Health', icon: 'health' }, { id: 'settings', label: 'Settings', icon: 'settings' },
+    { id: 'health', label: 'System Health', icon: 'health' }, { id: 'audit', label: 'Audit Log', icon: 'audit' }, { id: 'settings', label: 'Settings', icon: 'settings' },
   ] },
 ];
 const TITLES = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.label])));
@@ -54,7 +55,11 @@ export function App() {
   useEffect(() => {
     const h = () => setRoute(parseHash());
     window.addEventListener('hashchange', h);
-    const off = window.cortex.onNavigate((t) => { location.hash = `#/${t.page}`; });
+    const off = window.cortex.onNavigate((t) => {
+      location.hash = `#/${t.page}${t.tab ? `?tab=${t.tab}` : ''}`;
+      // Tray 'Pause monitoring…': pausing weakens protection, so it goes through the reason dialog here.
+      if (t.action === 'pause') void mutate('config.update', { patch: { monitoring: { paused: true } } });
+    });
     const tick = setInterval(() => setNow(Date.now()), 5000);
     return () => { window.removeEventListener('hashchange', h); off(); clearInterval(tick); };
   }, []);
@@ -75,7 +80,7 @@ export function App() {
   const from = to - RANGES.find((r) => r.id === range)!.ms;
 
   if (cfg && !cfg.config.ui.onboarded) {
-    return <Onboarding cfg={cfg} done={async () => { await invoke('config.update', { ui: { onboarded: true } }); await refetchCfg(); }} />;
+    return <><ReasonHost /><Onboarding cfg={cfg} done={async () => { await invoke('config.update', { patch: { ui: { onboarded: true } } }); await refetchCfg(); }} /></>;
   }
 
   const paused = cfg?.config?.monitoring?.paused;
@@ -96,9 +101,10 @@ export function App() {
     case 'analytics': page = <AnalyticsPage {...props} />; break;
     case 'health': page = <HealthPage {...props} />; break;
     case 'settings': page = <SettingsPage {...props} />; break;
+    case 'audit': page = <AuditPage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <OverviewPage {...props} />;
   }
-  const showRange = !['settings', 'policies', 'health', 'processes', 'agents'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
 
   return (
     <div className="app">
@@ -122,7 +128,7 @@ export function App() {
             <span className={`dot ${paused ? 'paused' : degraded ? 'degraded' : ''}`} />
             {paused ? 'Monitoring paused' : degraded ? 'Running degraded' : 'Monitoring active'}
           </div>
-          <button className="btn sm" onClick={async () => { await invoke('config.update', { monitoring: { paused: !paused } }); await refetchCfg(); }}>
+          <button className="btn sm" onClick={async () => { await mutate('config.update', { patch: { monitoring: { paused: !paused } } }); await refetchCfg(); }}>
             {paused ? 'Resume monitoring' : 'Pause monitoring'}
           </button>
         </div>
@@ -137,6 +143,7 @@ export function App() {
         {!paused && cfg?.startup_errors?.map((e: string) => <div key={e} className="banner warn">{e}</div>)}
         {sys && !sys.database.ok && <div className="banner warn">Database integrity problem detected ({sys.database.detail}). A fresh database is in use; the damaged file was preserved at {sys.database.recovered_from ?? 'its original location'}.</div>}
         <main className="content" key={route.page + (route.params.id ?? '')}>{page}</main>
+        <ReasonHost />
       </div>
     </div>
   );
