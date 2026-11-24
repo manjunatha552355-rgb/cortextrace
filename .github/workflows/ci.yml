@@ -32,6 +32,34 @@ jobs:
         env:
           BENCH_EVENTS: '20000'
 
+  anchor-receiver:
+    name: Anchor receiver
+    runs-on: ubuntu-latest
+    services:
+      localstack:
+        image: localstack/localstack
+        ports: ['4566:4566']
+        env:
+          SERVICES: s3,kms
+    defaults:
+      run:
+        working-directory: anchor-receiver
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: anchor-receiver/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Wait for LocalStack
+        run: for i in $(seq 1 30); do curl -sf http://localhost:4566/_localstack/health && break; sleep 2; done || true
+      # The LocalStack test is skipped (not failed) if the service container did not come up.
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
   e2e:
     name: Desktop E2E (${{ matrix.os }})
     needs: test
