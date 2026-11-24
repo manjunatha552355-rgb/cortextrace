@@ -107,7 +107,7 @@ test('adapters identify processes and skip electron helpers', () => {
 test('hook install is idempotent, preserves user hooks and backs up', () => {
   const home = mkdtempSync(join(tmpdir(), 'ct-home-'));
   try {
-    const ctx = { apiBase: 'http://127.0.0.1:47631', ingestToken: 'tok', otlpBase: 'http://127.0.0.1:4318' };
+    const ctx = { apiBase: 'http://127.0.0.1:47631', ingestHeaderFile: join(home, 'ingest.header'), otlpBase: 'http://127.0.0.1:4318', unixSocket: null };
     const file = join(home, '.claude', 'settings.json');
     mkdirSync(join(home, '.claude'));
     writeFileSync(file, JSON.stringify({ model: 'opus', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'my-own-hook' }] }] } }));
@@ -133,7 +133,7 @@ test('hook install is idempotent, preserves user hooks and backs up', () => {
     cursor.install!('hooks', home, ctx);
     const ch = JSON.parse(readFileSync(join(home, '.cursor', 'hooks.json'), 'utf8'));
     assert.equal(ch.version, 1);
-    assert.ok(ch.hooks.beforeShellExecution[0].command.includes('/v1/hooks/cursor/beforeShellExecution'));
+    assert.ok(ch.hooks.beforeShellExecution[0].command.includes('/api/v2/hooks/cursor/beforeShellExecution'));
     cursor.uninstall!('hooks', home);
     assert.deepEqual(JSON.parse(readFileSync(join(home, '.cursor', 'hooks.json'), 'utf8')).hooks, {});
 

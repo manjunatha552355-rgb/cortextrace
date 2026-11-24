@@ -1,14 +1,20 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, createWriteStream } from 'node:fs';
-import { homedir, userInfo, platform, release, arch, cpus, totalmem } from 'node:os';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, createWriteStream, chmodSync, rmSync } from 'node:fs';
+import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { ConfigStore, type Config } from './config.ts';
+import { execFileSync } from 'node:child_process';
+import { ConfigStore, checkChange, configProblems, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
+import { configAuditEntry } from './governance.ts';
+import { AuditLog } from '../storage/audit.ts';
+import { shipAnchors, verifyAudit, type RemoteAnchorConfig, type SendOutcome } from './remote-anchor.ts';
+import { hookOwnership, curlProblem, curlVersionOutput } from '../adapters/builtin.ts';
+import { isPlatformDataDir } from './paths.ts';
 import { Logger, Metrics } from './observe.ts';
 import { compileUserPatterns, redactValue, truncate } from './redact.ts';
 import {
   eventSchema, makeEvent, severityRank, HOST_ID, SEVERITIES,
-  type AgentEvent, type Detection, type EventInput, type Severity,
+  type AgentEvent, type Detection, type EventInput, type Severity, type VerifyResult, type AuditInput,
 } from './schema.ts';
 import { Store, type EventQuery } from '../storage/db.ts';
 import { AdapterRegistry, scanMcpConfigs, genericEvent } from '../adapters/registry.ts';
@@ -37,7 +43,76 @@ export interface EngineOptions {
   probe?: OsProbe;
   notify?: (a: AlertRow, d: Detection) => void;
   home?: string;
+  /** headless engine (cli.ts): enables the CLI control path over the user-only socket. Never set by the desktop app. */
+  headless?: boolean;
 }
+
+/** User-only local socket: Unix domain socket in a 0700 directory, or a named pipe on Windows. */
+export function socketPath(dataDir: string) {
+  const id = createHash('sha256').update(dataDir).digest('hex').slice(0, 12);
+  if (process.platform === 'win32') return `\\\\.\\pipe\\cortextrace-${id}`;
+  const p = join(dataDir, 'run', 'api.sock');
+  // sun_path is ~104 bytes on macOS; long data dirs fall back to the per-user temp dir.
+  return Buffer.byteLength(p) < 100 ? p : join(tmpdir(), `cortextrace-${id}.sock`);
+}
+
+/** Writes a secret file readable by the current user only (POSIX 0600; on Windows the data dir is inside the user profile). */
+export function writeSecretFile(file: string, content: string) {
+  const tmp = `${file}.tmp`;
+  if (process.platform === 'win32') {
+    // Restrict the empty file first, then write the secret: it is never readable through an inherited ACL.
+    writeFileSync(tmp, '');
+    restrictToCurrentUser(tmp);
+    writeFileSync(tmp, content); // overwriting keeps the explicit DACL
+    renameSync(tmp, file); // a rename in the same directory keeps the file's own (protected) DACL
+    return;
+  }
+  writeFileSync(tmp, content, { mode: 0o600 });
+  renameSync(tmp, file);
+  try { chmodSync(file, 0o600); } catch { /* not supported on all filesystems */ }
+}
+
+const SYSTEM32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32');
+/** Well-known SIDs, language-independent: LocalSystem and BUILTIN\Administrators. */
+export const WINDOWS_ALLOWED_SIDS = ['S-1-5-18', 'S-1-5-32-544'] as const;
+let userSid: string | null = null;
+export function currentUserSid(): string {
+  if (!userSid) {
+    // Absolute path: a Git Bash / MSYS whoami earlier on PATH has different flags.
+    const out = execFileSync(join(SYSTEM32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+    const m = /"(S-1-[0-9-]+)"/.exec(out);
+    if (!m) throw new Error('could not determine the current user SID');
+    userSid = m[1]!;
+  }
+  return userSid;
+}
+
+/**
+ * Windows: replaces the file's DACL with an explicit, non-inherited one granting only the current user, SYSTEM and
+ * Administrators. Fails closed: if this cannot be set, the secret is not written.
+ */
+export function restrictToCurrentUser(file: string) {
+  execFileSync(join(SYSTEM32, 'icacls.exe'), [file, '/inheritance:r', '/grant:r', `*${currentUserSid()}:F`, ...WINDOWS_ALLOWED_SIDS.map((s) => `*${s}:F`)], { windowsHide: true, stdio: 'ignore' });
+}
+
+/**
+ * Random UUID generated on first run and kept in device.json. Deliberately not derived from the hostname: it is an
+ * identifier for this installation, not for the machine, and reveals nothing about it.
+ */
+export function loadDeviceId(dataDir: string): string {
+  const file = join(dataDir, 'device.json');
+  try {
+    const d = JSON.parse(readFileSync(file, 'utf8'));
+    if (typeof d.device_id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(d.device_id)) return d.device_id;
+  } catch { /* first run or unreadable: create */ }
+  if (existsSync(file)) renameSync(file, `${file}.invalid-${Date.now()}`); // keep a broken file for inspection, never overwrite silently
+  const id = randomUUID();
+  mkdirSync(dataDir, { recursive: true });
+  writeSecretFile(file, JSON.stringify({ device_id: id, created_at: new Date().toISOString() }));
+  return id;
+}
+
+export interface RejectedRequest { ts: number; via: 'tcp' | 'socket'; method: string; path: string; status: number; reason: string }
 
 export interface StreamBatch {
   events: (AgentEvent & { summary: string })[];
@@ -55,8 +130,17 @@ export class Engine extends EventEmitter {
   readonly registry: AdapterRegistry;
   readonly detector: Detector;
   readonly alerts: AlertManager;
-  readonly tokens: { api: string; ingest: string };
+  readonly tokens: { api: string; ingest: string; issued_at: number };
+  readonly audit: AuditLog;
   readonly home: string;
+  readonly headless: boolean;
+  /** random per-installation id (device.json), used with the remote anchor receiver; M4 enrolment maps it to the issued identity */
+  readonly deviceId: string;
+  /** listener state, filled in by the runtime */
+  interfaces = { tcp: { enabled: false, listening: false, port: 0 }, socket: { enabled: false, listening: false, path: '' }, control_cli: false };
+  private rejected: RejectedRequest[] = [];
+  lastVerify: VerifyResult | null = null;
+  remoteStatus: (SendOutcome & { at: number }) | null = null;
   readonly health = { db_ok: true, db_detail: 'ok', db_recovered_from: null as string | null, started_at: Date.now() };
   tracker: ProcessTracker | null = null;
   fs: FilesystemCollector | null = null;
@@ -91,8 +175,13 @@ export class Engine extends EventEmitter {
     this.config = new ConfigStore(opts.dataDir);
     if (freshConfig) this.config.update({ policies: DEFAULT_POLICIES });
     if (this.config.lastError) this.log.error('config', this.config.lastError);
+    for (const problem of configProblems(this.cfg())) this.log.error('config', problem);
     this.store = this.openStore(join(opts.dataDir, 'cortextrace.db'));
-    this.tokens = this.loadTokens();
+    this.headless = !!opts.headless;
+    this.deviceId = loadDeviceId(opts.dataDir);
+    this.audit = new AuditLog(this.store, join(opts.dataDir, 'audit-anchors.jsonl'));
+    this.config.onAudit = (before, after, ctx, w) => { this.audit.append(configAuditEntry(before, after, ctx, w)); };
+    this.tokens = this.issueTokens();
     this.registry = new AdapterRegistry(this.cfg().custom_agents);
     this.config.onChange((c) => this.registry.setCustom(c.custom_agents));
     this.detector = new Detector(this.store, () => this.cfg());
@@ -126,20 +215,29 @@ export class Engine extends EventEmitter {
     }
   }
 
-  private loadTokens() {
-    const file = join(this.opts.dataDir, 'tokens.json');
-    try {
-      const t = JSON.parse(readFileSync(file, 'utf8'));
-      if (typeof t.api === 'string' && typeof t.ingest === 'string' && t.api.length >= 32) return t as { api: string; ingest: string };
-    } catch { /* regenerate */ }
-    const t = { api: randomBytes(32).toString('hex'), ingest: randomBytes(24).toString('hex') };
-    writeFileSync(file, JSON.stringify(t), { mode: 0o600 });
+  /**
+   * Fresh 256-bit tokens on every launch (item 34). tokens.json keeps its v1 shape for SDKs and scripts; ingest.header
+   * is what installed hooks read at call time, so rotation never requires editing agent configs.
+   */
+  private issueTokens() {
+    const t = { api: randomBytes(32).toString('hex'), ingest: randomBytes(32).toString('hex'), issued_at: Date.now() };
+    writeSecretFile(join(this.opts.dataDir, 'tokens.json'), JSON.stringify({ api: t.api, ingest: t.ingest }));
+    writeSecretFile(this.ingestHeaderFile, `Authorization: Bearer ${t.ingest}\n`);
+    // The control token exists only while a headless engine runs; one left by a crashed run must never stay valid.
+    rmSync(this.controlTokenFile, { force: true });
     return t;
   }
 
+  get ingestHeaderFile() { return join(this.opts.dataDir, 'ingest.header'); }
+  get controlTokenFile() { return join(this.opts.dataDir, 'control.token'); }
+  get dataDir() { return this.opts.dataDir; }
+
   hookContext(): HookContext {
     const c = this.cfg();
-    return { apiBase: `http://127.0.0.1:${c.api.port}`, ingestToken: this.tokens.ingest, otlpBase: `http://127.0.0.1:${c.monitoring.otlp.port}` };
+    return {
+      apiBase: `http://127.0.0.1:${c.api.port}`, ingestHeaderFile: this.ingestHeaderFile, otlpBase: `http://127.0.0.1:${c.monitoring.otlp.port}`,
+      unixSocket: !c.api.tcp_enabled && c.api.socket_enabled && process.platform !== 'win32' ? socketPath(this.opts.dataDir) : null,
+    };
   }
 
   // ---------- lifecycle ----------
@@ -160,6 +258,10 @@ export class Engine extends EventEmitter {
       this.timers.push(t);
     };
     this.discoverInstalled();
+    this.refreshHooks();
+    every(this.cfg().audit.anchor_interval_s * 1000, () => this.anchorAudit());
+    every(60_000, () => void this.shipAnchors());
+    every(24 * 3600_000, () => void this.verifyAudit());
     every(this.cfg().monitoring.discovery_interval_ms, () => this.discoverInstalled());
     every(3600_000, () => this.retention());
     every(24 * 3600_000, () => this.integrity());
@@ -174,6 +276,7 @@ export class Engine extends EventEmitter {
     this.supervisor?.stop();
     if (this.flushTimer) clearTimeout(this.flushTimer);
     await this.flush();
+    try { this.audit.anchor(); } catch (e) { this.log.warn('audit', 'final anchor failed', { error: (e as Error).message }); }
     this.store.close();
   }
 
@@ -535,7 +638,10 @@ export class Engine extends EventEmitter {
   retention() {
     const r = this.cfg().retention;
     const deleted = this.store.applyRetention(r.days, r.max_events);
-    if (deleted) this.log.info('storage', 'retention applied', { deleted });
+    if (deleted) {
+      this.log.info('storage', 'retention applied', { deleted });
+      this.audit.append({ actor: SYSTEM_CHANGE.actor, action: 'retention.applied', category: 'data_lifecycle', target: 'events', after: { deleted, days: r.days, max_events: r.max_events } });
+    }
   }
 
   integrity() {
@@ -758,18 +864,157 @@ export class Engine extends EventEmitter {
       this.registry.guard(a.id, () => a.integrations!(this.home), []).map((i) => ({ ...i, adapter_id: a.id, adapter: a.displayName })));
   }
 
-  installIntegration(adapterId: string, integrationId: string, install: boolean) {
+  installIntegration(adapterId: string, integrationId: string, install: boolean, ctx: ChangeContext = SYSTEM_CHANGE) {
     const a = this.registry.get(adapterId);
     if (!a?.install || !a.uninstall) throw new HttpError(404, 'adapter has no installable integration');
+    const kind = a.integrations?.(this.home).find((i) => i.id === integrationId)?.kind;
+    // Removing an integration stops monitoring that agent: a weakening change.
+    if (!install) checkChange(ctx, [`remove the ${a.displayName} ${kind ?? integrationId} integration`]);
+    if (install && kind === 'hooks') {
+      const problem = curlProblem(curlVersionOutput());
+      if (problem) return { ok: false, file: '', backup: null, message: problem };
+    }
     const r = install ? a.install(integrationId, this.home, this.hookContext()) : a.uninstall(integrationId, this.home);
     this.log.info('integrations', `${install ? 'install' : 'uninstall'} ${adapterId}/${integrationId}`, { file: r.file, backup: r.backup, ok: r.ok });
+    this.audit.append({
+      actor: ctx.actor, action: install ? 'integration.installed' : 'integration.removed', category: install ? 'system' : 'protection',
+      target: `${adapterId}/${integrationId}`, subject: adapterId, after: { file: r.file, backup: r.backup, ok: r.ok }, reason: ctx.reason ?? null,
+    });
     return r;
+  }
+
+  /**
+   * Rewrites Cortextrace hook entries left by older installs (literal tokens, old API path or port). Only our own entries
+   * change; the adapter backs the file up before writing, and every rewrite is audited.
+   */
+  refreshHooks() {
+    const ctx = this.hookContext();
+    const ownsLegacy = isPlatformDataDir(this.opts.dataDir);
+    for (const a of this.registry.all()) {
+      for (const i of this.registry.guard(a.id, () => a.integrations?.(this.home) ?? [], [])) {
+        if (i.kind !== 'hooks' || !i.installed || !a.install) continue;
+        const { stale, foreign } = hookOwnership(i.file, ctx, ownsLegacy);
+        if (!stale) continue;
+        // Another instance's hooks live in this file (another data dir, a test run): never rewrite them.
+        if (foreign) { this.log.warn('integrations', `not refreshing ${i.file}: it holds hooks of another Cortextrace data directory`, { stale, foreign }); continue; }
+        const problem = curlProblem(curlVersionOutput());
+        if (problem) { this.log.warn('integrations', `stale hooks in ${i.file} not refreshed`, { problem }); continue; }
+        const r = this.registry.guard(a.id, () => a.install!(i.id, this.home, ctx), null);
+        if (!r) continue;
+        this.log.info('integrations', `refreshed ${stale} hooks`, { file: r.file, backup: r.backup });
+        this.audit.append({
+          actor: SYSTEM_CHANGE.actor, action: 'integration.hooks_refreshed', category: 'system', target: `${a.id}/${i.id}`, subject: a.id,
+          before: { stale_entries: stale }, after: { file: r.file, backup: r.backup, ok: r.ok },
+        });
+      }
+    }
+  }
+
+  // ---------- governance (items 28, 34, 80) ----------
+  setAgentTrust(agentId: string, trust: 'trusted' | 'untrusted' | 'unknown', ctx: ChangeContext) {
+    const before = this.store.listAgents().find((a) => a.agent_id === agentId)?.trust ?? null;
+    if (trust === 'trusted' && before !== 'trusted') checkChange(ctx, [`trust agent ${agentId}`]);
+    this.audit.append({ actor: ctx.actor, action: 'agent.trust_changed', category: 'policy', target: agentId, subject: agentId, before: { trust: before }, after: { trust }, reason: ctx.reason ?? null });
+    this.store.setAgentTrust(agentId, trust);
+  }
+
+  setAlertStatus(alertId: string, status: 'open' | 'acknowledged' | 'suppressed', ctx: ChangeContext) {
+    const before = this.store.getAlert(alertId);
+    if (!before) throw new HttpError(404, 'alert not found');
+    if (status === 'suppressed') checkChange(ctx, ['suppress an alert']);
+    this.audit.append({
+      actor: ctx.actor, action: `alert.${status === 'open' ? 'reopened' : status}`, category: status === 'suppressed' ? 'protection' : 'system',
+      target: alertId, subject: before.agent_id, before: { status: before.status }, after: { status }, reason: ctx.reason ?? null,
+      links: { alert_id: alertId, incident_id: before.incident_id },
+    });
+    this.store.setAlertStatus(alertId, status);
+  }
+
+  auditExport(kind: 'events' | 'diagnostics' | 'audit', file: string, count: number | null, ctx: ChangeContext) {
+    this.audit.append({ actor: ctx.actor, action: `export.${kind}`, category: 'system', target: file, after: { count } });
+  }
+
+  appendAudit(input: AuditInput) { return this.audit.append(input); }
+
+  remoteAnchorConfig(): RemoteAnchorConfig | null {
+    const a = this.cfg().audit;
+    // A URL without a token file or pin is misconfigured: returned anyway so shipping refuses and verification reports CRITICAL.
+    return a.remote_anchor_url ? { url: a.remote_anchor_url, token_file: a.remote_anchor_token_file ?? '', key_sha256: a.remote_anchor_key_sha256, device_id: this.deviceId } : null;
+  }
+
+  anchorAudit() {
+    const a = this.audit.anchor();
+    if (a) void this.shipAnchors();
+    return a;
+  }
+
+  private shipping = false;
+  async shipAnchors(): Promise<SendOutcome | null> {
+    const cfg = this.remoteAnchorConfig();
+    if (!cfg || this.shipping) return null;
+    this.shipping = true;
+    try {
+      const r = await shipAnchors(this.audit, cfg);
+      if (r.status !== 'idle') this.remoteStatus = { ...r, at: Date.now() };
+      if (r.status === 'rejected') {
+        this.log.error('audit', 'remote anchor receiver rejected an anchor', { detail: r.detail });
+        this.raiseSystemAlert('audit.remote_rejected', 'Remote audit anchor rejected', `The anchor receiver refused this device's audit anchor (${r.detail}). The local audit log may have been rolled back or replaced.`);
+      }
+      return r;
+    } catch (e) {
+      this.remoteStatus = { sent: 0, status: 'offline', detail: (e as Error).message, at: Date.now() };
+      return this.remoteStatus;
+    } finally {
+      this.shipping = false;
+    }
+  }
+
+  async verifyAudit(): Promise<VerifyResult> {
+    const r = await verifyAudit(this.audit, this.remoteAnchorConfig());
+    this.lastVerify = r;
+    if (!r.ok) {
+      const first = r.problems.find((p) => p.severity === 'CRITICAL')!;
+      this.log.error('audit', 'audit chain verification failed', { problems: r.problems.slice(0, 5) });
+      this.raiseSystemAlert('audit.chain_broken', 'Audit log verification failed', first.message);
+    }
+    return r;
+  }
+
+  /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
+  private raiseSystemAlert(ruleId: string, title: string, reason: string) {
+    const d: Detection = {
+      detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `cortextrace@${HOST_ID}`,
+      agent_type: 'cortextrace', session_id: null, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
+      severity: 'CRITICAL', confidence: 1, reason, evidence: [reason],
+      recommended_action: 'Run "cortextrace audit verify", compare with your backups and the remote anchors, and treat this device as possibly tampered with.',
+      related_event_ids: [],
+    };
+    this.store.insertDetection(d);
+    this.alerts.process(d);
+  }
+
+  noteRejected(r: RejectedRequest) {
+    this.rejected.push(r);
+    if (this.rejected.length > 50) this.rejected.shift();
+  }
+
+  securityStatus() {
+    return {
+      interfaces: this.interfaces, read_enabled: this.cfg().api.read_enabled, token_issued_at: this.tokens.issued_at,
+      device_id: this.deviceId, ingest_header_file: this.ingestHeaderFile, rejected: [...this.rejected].reverse(),
+      audit: {
+        head: this.audit.head(), last_verify: this.lastVerify,
+        remote: this.remoteAnchorConfig() ? { url: this.cfg().audit.remote_anchor_url, status: this.remoteStatus } : null,
+      },
+    };
   }
 }
 
 export class HttpError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  /** machine-readable code for v2 error bodies; defaults by status */
+  readonly code: string | undefined;
+  constructor(status: number, message: string, code?: string) { super(message); this.status = status; this.code = code; }
 }
 
 const normPath = (p: string) => p.replace(/\\/g, '/').toLowerCase();

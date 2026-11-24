@@ -5,13 +5,21 @@ import { startRuntime, type Runtime } from '../runtime.ts';
 import type { StreamBatch } from '../core/engine.ts';
 import { RULES } from '../detection/rules.ts';
 import { DEFAULT_POLICIES } from '../detection/policy.ts';
-import { SEVERITIES } from '../core/schema.ts';
+import { z } from 'zod';
+import { userInfo } from 'node:os';
+import { SEVERITIES, EVENT_TYPES, SOURCES, AUDIT_CATEGORIES } from '../core/schema.ts';
+import type { ChangeContext } from '../core/config.ts';
+import { CHANNELS, type Channel } from './channels.ts';
 
 const DEV_URL = process.env.CORTEXTRACE_DEV_URL;
 let rt: Runtime | null = null;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+
+// A custom data dir (tests, e2e, side-by-side installs) gets its own Chromium profile and single-instance lock,
+// so it never collides with the user's running monitor.
+if (process.env.CORTEXTRACE_HOME) app.setPath('userData', join(process.env.CORTEXTRACE_HOME, 'electron'));
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -27,6 +35,8 @@ async function boot() {
   const dataDir = process.env.CORTEXTRACE_HOME ?? app.getPath('userData');
   rt = await startRuntime({
     dataDir,
+    // Tests and e2e point agent config discovery and hook installs at a throwaway home, never the real one.
+    ...(process.env.CORTEXTRACE_AGENT_HOME ? { home: process.env.CORTEXTRACE_AGENT_HOME } : {}),
     notify: (a, d) => {
       if (!Notification.isSupported()) return;
       const n = new Notification({ title: `${a.severity}: ${a.title}`, body: `${d.agent_type} — ${d.reason}`.slice(0, 240), urgency: a.severity === 'CRITICAL' ? 'critical' : 'normal' });
@@ -37,6 +47,16 @@ async function boot() {
 
   // Deny every permission request (camera, geolocation, notifications from web content, etc.).
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  // No webviews, no new windows and no navigation away from the app, for every web contents (item 34).
+  app.on('web-contents-created', (_e, wc) => {
+    wc.on('will-attach-webview', (ev) => ev.preventDefault());
+    wc.setWindowOpenHandler(({ url }) => {
+      if (url.startsWith('https://')) void shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    wc.on('will-navigate', (ev, url) => { if (!isTrustedUrl(url)) ev.preventDefault(); });
+  });
   session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
     cb({
       responseHeaders: {
@@ -119,8 +139,21 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   w.webContents.on('render-process-gone', (_e, d) => errors.push(`renderer gone: ${d.reason}`));
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  const shot = async (name: string) => writeFileSync(join(outDir, `${name}.png`), (await w.webContents.capturePage()).toPNG());
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,settings').split(',');
+  // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup).
+  // Up to 2 retries, each logged. Assertions are never retried.
+  const shot = async (name: string) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        writeFileSync(join(outDir, `${name}.png`), (await w.webContents.capturePage()).toPNG());
+        return;
+      } catch (e) {
+        if (attempt >= 2 || !/UnknownVizError/.test(String((e as Error)?.message ?? e))) throw e;
+        console.warn(`e2e: screenshot ${name} failed with UnknownVizError, retry ${attempt + 1} of 2`);
+        await wait(500);
+      }
+    }
+  };
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,settings').split(',');
   await wait(2500);
   await shot('00-onboarding');
   rt!.engine.config.update({ ui: { onboarded: true } });
@@ -169,7 +202,10 @@ function updateTray() {
     { label: `${open} open alerts (24h)`, enabled: false },
     { type: 'separator' },
     { label: 'Open Cortextrace', click: () => showWindow() },
-    { label: paused ? 'Resume monitoring' : 'Pause monitoring', click: () => rt!.engine.config.update({ monitoring: { paused: !paused } }) },
+    // Resuming restores protection and needs no reason; pausing weakens it, so it opens the app where the reason is asked.
+    paused
+      ? { label: 'Resume monitoring', click: () => rt!.engine.config.update({ monitoring: { paused: false } }, asUser('Resumed from the tray menu')) }
+      : { label: 'Pause monitoring…', click: () => { showWindow(); win?.webContents.send('navigate', { page: 'settings', tab: 'general', action: 'pause' }); } },
     { type: 'separator' },
     { label: 'Quit Cortextrace', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -186,41 +222,73 @@ function isTrustedUrl(url: string) {
 }
 
 // ---------- IPC ----------
+// Every channel has a zod schema; arguments that do not parse are refused before any handler runs (item 34).
+const n = z.number().finite();
+const s = z.string().max(4096);
+const reason = z.string().max(2000).nullish();
+const eventQueryArgs = z.object({
+  from: n.optional(), to: n.optional(), agent_id: s.optional(), agent_type: s.optional(), session_id: s.optional(), correlation_id: s.optional(),
+  types: z.array(z.enum(EVENT_TYPES)).max(64).optional(), sources: z.array(z.enum(SOURCES)).max(16).optional(),
+  min_severity: z.enum(SEVERITIES).optional(), search: z.string().max(200).optional(), limit: n.optional(), offset: n.optional(),
+  order: z.enum(['asc', 'desc']).optional(),
+});
+const none = z.object({});
+const range = z.object({ from: n, to: n });
+
+const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
+  overview: range, analytics: range,
+  events: eventQueryArgs, 'events.count': eventQueryArgs,
+  event: z.object({ id: s }),
+  agents: none, processes: none, system: none, rules: none, 'config.get': none, integrations: none,
+  'maintenance.integrity': none, 'maintenance.retention': none, 'maintenance.rediscover': none,
+  'export.diagnostics': none, 'open.dataDir': none, 'app.quit': none, 'security.status': none, 'audit.verify': none, 'audit.export': none,
+  'agent.trust': z.object({ agent_id: s, trust: z.enum(['trusted', 'untrusted', 'unknown']), reason }),
+  sessions: z.object({ agent_id: s.optional(), active_since: n.optional(), limit: n.optional() }),
+  session: z.object({ id: s }),
+  detections: z.object({ from: n.optional(), agent_id: s.optional(), session_id: s.optional(), min_severity: z.enum(SEVERITIES).optional(), limit: n.optional() }),
+  alerts: z.object({ status: z.enum(['open', 'acknowledged', 'suppressed']).optional(), from: n.optional() }),
+  'alert.status': z.object({ alert_id: s, status: z.enum(['open', 'acknowledged', 'suppressed']), reason }),
+  graph: z.object({ from: n.optional(), session_id: s.optional(), agent_id: s.optional() }),
+  inventory: z.object({ kind: z.string().max(64) }),
+  'config.update': z.object({ patch: z.record(z.string(), z.unknown()), reason }),
+  'integration.set': z.object({ adapter_id: s, integration_id: s, install: z.boolean(), reason }),
+  'export.events': z.object({ query: eventQueryArgs.optional(), format: z.enum(['jsonl', 'csv']).optional() }),
+  'open.path': z.object({ path: s }),
+  'audit.list': z.object({ category: z.enum(AUDIT_CATEGORIES).optional(), subject: s.optional(), action: s.optional(), actor: s.optional(), cursor: n.optional(), limit: n.optional() }),
+  'audit.get': z.object({ seq: z.number().int().positive() }),
+};
+
 type Handler = (args: any) => unknown | Promise<unknown>;
+
+/** The person at the desktop owns this machine: in personal mode they hold the admin role. Fleet roles arrive in M4. */
+let desktopUser = 'local-user';
+try { desktopUser = userInfo().username; } catch { /* keep default */ }
+const asUser = (r?: string | null): ChangeContext => ({ actor: { type: 'user', id: desktopUser, role: 'admin', via: 'desktop' }, reason: r ?? null });
 
 function registerIpc() {
   const e = () => rt!.engine;
-  const handlers: Record<string, Handler> = {
-    overview: ({ from, to }) => e().overview(num(from), num(to)),
-    events: (q) => e().store.queryEvents(sanitizeQuery(q)),
-    'events.count': (q) => e().store.countEvents(sanitizeQuery(q)),
-    event: ({ id }) => e().store.getEvent(str(id)),
+  const handlers: Record<Channel, Handler> = {
+    overview: ({ from, to }) => e().overview(from, to),
+    events: (q) => e().store.queryEvents(q),
+    'events.count': (q) => e().store.countEvents(q),
+    event: ({ id }) => e().store.getEvent(id),
     agents: () => e().store.listAgents(),
-    'agent.trust': ({ agent_id, trust }) => {
-      if (!['trusted', 'untrusted', 'unknown'].includes(trust)) throw new Error('invalid trust');
-      e().store.setAgentTrust(str(agent_id), trust);
-      return true;
-    },
-    sessions: (q) => e().store.listSessions({ agent_id: q?.agent_id ? str(q.agent_id) : undefined, active_since: q?.active_since ? num(q.active_since) : undefined, limit: q?.limit ? num(q.limit) : 1000 }),
-    session: ({ id }) => ({ session: e().store.getSession(str(id)), detections: e().store.queryDetections({ session_id: str(id), limit: 2000 }) }),
-    detections: (q) => e().store.queryDetections({ from: q?.from ? num(q.from) : undefined, agent_id: q?.agent_id, session_id: q?.session_id, min_severity: SEVERITIES.includes(q?.min_severity) ? q.min_severity : undefined, limit: q?.limit ? num(q.limit) : 2000 }),
-    alerts: (q) => e().store.listAlerts({ status: q?.status, from: q?.from ? num(q.from) : undefined, limit: 2000 }),
-    'alert.status': ({ alert_id, status }) => {
-      if (!['open', 'acknowledged', 'suppressed'].includes(status)) throw new Error('invalid status');
-      e().store.setAlertStatus(str(alert_id), status);
-      updateTray();
-      return true;
-    },
-    graph: (q) => e().graph({ from: num(q?.from ?? 0), session_id: q?.session_id, agent_id: q?.agent_id }),
+    'agent.trust': ({ agent_id, trust, reason: r }) => { e().setAgentTrust(agent_id, trust, asUser(r)); return true; },
+    sessions: (q) => e().store.listSessions({ agent_id: q.agent_id, active_since: q.active_since, limit: q.limit ?? 1000 }),
+    session: ({ id }) => ({ session: e().store.getSession(id), detections: e().store.queryDetections({ session_id: id, limit: 2000 }) }),
+    detections: (q) => e().store.queryDetections({ ...q, limit: q.limit ?? 2000 }),
+    alerts: (q) => e().store.listAlerts({ status: q.status, from: q.from, limit: 2000 }),
+    'alert.status': ({ alert_id, status, reason: r }) => { e().setAlertStatus(alert_id, status, asUser(r)); updateTray(); return true; },
+    graph: (q) => e().graph({ from: q.from ?? 0, session_id: q.session_id, agent_id: q.agent_id }),
     processes: () => e().processTree(),
     system: () => e().systemHealth(),
-    analytics: ({ from, to }) => analytics(num(from), num(to)),
-    inventory: ({ kind }) => e().store.listInventory(str(kind)),
+    analytics: ({ from, to }) => analytics(from, to),
+    inventory: ({ kind }) => e().store.listInventory(kind),
     rules: () => ({ rules: RULES.map(({ pattern, exclude, ...r }) => ({ ...r, pattern: pattern.source })), default_policies: DEFAULT_POLICIES }),
-    'config.get': () => ({ config: e().cfg(), error: e().config.lastError, data_dir: app.getPath('userData'), api_port: rt!.api ? e().cfg().api.port : null, otlp_port: rt!.otlp ? e().cfg().monitoring.otlp.port : null, startup_errors: rt!.errors, version: app.getVersion(), platform: process.platform }),
-    'config.update': (patch) => e().config.update(patch),
+    'config.get': () => ({ config: e().cfg(), error: e().config.lastError, data_dir: app.getPath('userData'), api_port: rt!.api ? e().cfg().api.port : null, otlp_port: rt!.otlp ? e().cfg().monitoring.otlp.port : null, startup_errors: rt!.errors, version: app.getVersion(), platform: process.platform, device_id: e().deviceId }),
+    'config.update': ({ patch, reason: r }) => e().config.update(patch, asUser(r)),
     integrations: () => e().integrations(),
-    'integration.set': ({ adapter_id, integration_id, install }) => e().installIntegration(str(adapter_id), str(integration_id), !!install),
+    'integration.set': ({ adapter_id, integration_id, install, reason: r }) => e().installIntegration(adapter_id, integration_id, install, asUser(r)),
     'maintenance.integrity': () => e().integrity(),
     'maintenance.retention': () => { e().retention(); return e().store.stats(); },
     'maintenance.rediscover': () => { e().discoverInstalled(); return true; },
@@ -228,23 +296,41 @@ function registerIpc() {
       const fmt = format === 'csv' ? 'csv' : 'jsonl';
       const r = await dialog.showSaveDialog(win!, { defaultPath: `cortextrace-events-${new Date().toISOString().slice(0, 10)}.${fmt}`, filters: [{ name: fmt.toUpperCase(), extensions: [fmt] }] });
       if (r.canceled || !r.filePath) return null;
-      return { file: r.filePath, count: await e().exportEvents(sanitizeQuery(query ?? {}), fmt, r.filePath) };
+      const count = await e().exportEvents(query ?? {}, fmt, r.filePath);
+      e().auditExport('events', r.filePath, count, asUser());
+      return { file: r.filePath, count };
     },
     'export.diagnostics': async () => {
       const r = await dialog.showSaveDialog(win!, { defaultPath: `cortextrace-diagnostics-${Date.now()}.json` });
       if (r.canceled || !r.filePath) return null;
       writeFileSync(r.filePath, JSON.stringify(e().diagnostics(), null, 2), { mode: 0o600 });
+      e().auditExport('diagnostics', r.filePath, null, asUser());
       return { file: r.filePath };
     },
     'open.dataDir': () => shell.openPath(app.getPath('userData')),
-    'open.path': ({ path }) => shell.showItemInFolder(str(path)),
+    'open.path': ({ path }) => shell.showItemInFolder(path),
     'app.quit': () => { quitting = true; app.quit(); },
+    'security.status': () => e().securityStatus(),
+    'audit.list': (q) => e().audit.list(q),
+    'audit.get': ({ seq }) => e().audit.get(seq),
+    'audit.verify': () => e().verifyAudit(),
+    'audit.export': async () => {
+      const r = await dialog.showSaveDialog(win!, { defaultPath: `cortextrace-audit-${new Date().toISOString().slice(0, 10)}.jsonl`, filters: [{ name: 'JSONL', extensions: ['jsonl'] }] });
+      if (r.canceled || !r.filePath) return null;
+      // The export is audited first, so the exported file contains its own export entry.
+      e().auditExport('audit', r.filePath, null, asUser());
+      return { file: r.filePath, ...(await e().audit.export(r.filePath)) };
+    },
   };
 
-  for (const [channel, fn] of Object.entries(handlers)) {
+  for (const channel of CHANNELS) {
+    const fn = handlers[channel];
+    const schema = IPC_SCHEMAS[channel];
     ipcMain.handle(channel, async (ev: IpcMainInvokeEvent, args) => {
       if (!ev.senderFrame || !isTrustedUrl(ev.senderFrame.url)) throw new Error('untrusted sender');
-      return fn(args ?? {});
+      const parsed = schema.safeParse(args ?? {});
+      if (!parsed.success) throw new Error(`invalid arguments for ${channel}: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
+      return fn(parsed.data);
     });
   }
 }
@@ -268,28 +354,6 @@ function analytics(from: number, to: number) {
                                FROM events WHERE ts BETWEEN ? AND ? GROUP BY agent_type ORDER BY events DESC`).all(from, to),
     command_binaries: db.prepare(`SELECT summary key, COUNT(*) n FROM events WHERE ts BETWEEN ? AND ? AND event_type='command_execution' GROUP BY summary ORDER BY n DESC LIMIT 400`).all(from, to),
     baselines: db.prepare('SELECT * FROM baselines').all(),
-  };
-}
-
-const num = (v: unknown) => {
-  const n = Number(v);
-  if (!Number.isFinite(n)) throw new Error('expected number');
-  return n;
-};
-const str = (v: unknown) => {
-  if (typeof v !== 'string' || v.length > 4096) throw new Error('expected string');
-  return v;
-};
-
-function sanitizeQuery(q: any) {
-  return {
-    from: q.from != null ? num(q.from) : undefined, to: q.to != null ? num(q.to) : undefined,
-    agent_id: q.agent_id ? str(q.agent_id) : undefined, agent_type: q.agent_type ? str(q.agent_type) : undefined,
-    session_id: q.session_id ? str(q.session_id) : undefined, correlation_id: q.correlation_id ? str(q.correlation_id) : undefined,
-    types: Array.isArray(q.types) ? q.types.map(str) : undefined, sources: Array.isArray(q.sources) ? q.sources.map(str) : undefined,
-    min_severity: SEVERITIES.includes(q.min_severity) ? q.min_severity : undefined,
-    search: q.search ? str(q.search).slice(0, 200) : undefined, limit: q.limit != null ? num(q.limit) : undefined,
-    offset: q.offset != null ? num(q.offset) : undefined, order: q.order === 'asc' ? 'asc' as const : 'desc' as const,
   };
 }
 

@@ -1,6 +1,7 @@
 ﻿import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { platform } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import type { EventInput, EventType } from '../core/schema.ts';
 import type { AgentAdapter, Capability, HookContext, HookDecision, HookInstallResult, IntegrationStatus, ProcInfo } from './types.ts';
 
@@ -55,10 +56,61 @@ function backupAndWrite(file: string, content: string): string | null {
 }
 
 const curl = IS_WIN ? 'curl.exe' : 'curl';
+const fwd = (p: string) => p.replace(/\\/g, '/'); // curl accepts forward slashes on Windows; avoids shell escaping of backslashes
 export function hookCommand(ctx: HookContext, adapter: string, event: string) {
-  return `${curl} -sS -m 3 -X POST -H "Content-Type: application/json" -H "Authorization: Bearer ${ctx.ingestToken}" --data-binary "@-" "${ctx.apiBase}/v1/hooks/${adapter}/${event}?src=${MARKER}"`;
+  // The token never appears in the agent's config: curl reads the header from a user-only file at call time (curl >= 7.55).
+  const target = ctx.unixSocket && !IS_WIN ? `--unix-socket "${ctx.unixSocket}" "http://localhost` : `"${ctx.apiBase}`;
+  return `${curl} -sS -m 3 -X POST -H "Content-Type: application/json" -H @"${fwd(ctx.ingestHeaderFile)}" --data-binary "@-" ${target}/api/v2/hooks/${adapter}/${event}?src=${MARKER}"`;
 }
 const isOurs = (cmd: unknown) => typeof cmd === 'string' && cmd.includes(`src=${MARKER}`);
+/** Hook entries we installed that still carry a literal token or point at another API base (v0.1 installs, port changes). */
+export const isStaleHook = (cmd: unknown, ctx: HookContext) => {
+  if (!isOurs(cmd)) return false;
+  const c = String(cmd);
+  const dest = ctx.unixSocket && !IS_WIN ? ctx.unixSocket : `${ctx.apiBase}/`;
+  return c.includes('Authorization: Bearer') || !c.includes(fwd(ctx.ingestHeaderFile)) || !c.includes('/api/v2/hooks/') || !c.includes(dest);
+};
+
+/**
+ * Classifies Cortextrace hook commands in a JSON agent config (every string value is checked).
+ * A hook is *ours* (this instance's) when it reads this instance's ingest.header, or, for v0.1 hooks that embed a
+ * literal token, when this instance runs on the default data directory (v0.1 always did). Hooks of any other instance
+ * (another data dir, a test run) are *foreign*: a file holding any foreign hook must not be rewritten.
+ */
+export function hookOwnership(file: string, ctx: HookContext, ownsLegacy: boolean): { stale: number; foreign: number } {
+  let doc: unknown;
+  try { doc = readJson(file); } catch { return { stale: 0, foreign: 0 }; }
+  const r = { stale: 0, foreign: 0 };
+  const walk = (v: unknown) => {
+    if (typeof v === 'string') {
+      if (!isOurs(v)) return;
+      const mine = v.includes(fwd(ctx.ingestHeaderFile)) || (ownsLegacy && v.includes('Authorization: Bearer'));
+      if (!mine) r.foreign++;
+      else if (isStaleHook(v, ctx)) r.stale++;
+    } else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(doc);
+  return r;
+}
+
+export const CURL_MIN = [7, 55] as const;
+/** Parses `curl --version`; null when curl is missing or unparsable. */
+export function parseCurlVersion(out: string): [number, number] | null {
+  const m = /^curl (\d+)\.(\d+)/m.exec(out);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+export function curlProblem(versionOutput: string | null): string | null {
+  const v = versionOutput == null ? null : parseCurlVersion(versionOutput);
+  if (!v) return `Cortextrace hooks need curl ${CURL_MIN.join('.')} or newer, and ${curl} was not found on PATH. Install curl, then enable the integration again.`;
+  if (v[0] < CURL_MIN[0] || (v[0] === CURL_MIN[0] && v[1] < CURL_MIN[1])) {
+    return `Cortextrace hooks need curl ${CURL_MIN.join('.')} or newer (they read the API token from a file with "-H @file"). Found curl ${v.join('.')}. Update curl, then enable the integration again.`;
+  }
+  return null;
+}
+export function curlVersionOutput(): string | null {
+  try { return execFileSync(curl, ['--version'], { encoding: 'utf8', timeout: 3000, windowsHide: true }); } catch { return null; }
+}
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? undefined : JSON.stringify(v));
 const hostOf = (url: unknown) => {
@@ -257,7 +309,7 @@ export const claudeCode: AgentAdapter = {
     if (id === 'hooks') return removeClaudeLikeHooks(file);
     if (!existsSync(file)) return { ok: true, file, backup: null, message: 'Nothing to remove' };
     const doc = readJson(file);
-    for (const k of Object.keys(CLAUDE_OTEL_ENV({ apiBase: '', ingestToken: '', otlpBase: '' }))) if (doc.env) delete doc.env[k];
+    for (const k of Object.keys(CLAUDE_OTEL_ENV({ apiBase: '', ingestHeaderFile: '', otlpBase: '', unixSocket: null }))) if (doc.env) delete doc.env[k];
     return { ok: true, file, backup: backupAndWrite(file, JSON.stringify(doc, null, 2)), message: 'OpenTelemetry settings removed' };
   },
 };

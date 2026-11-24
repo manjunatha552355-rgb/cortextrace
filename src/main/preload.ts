@@ -1,10 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-const CHANNELS = new Set([
-  'overview', 'events', 'events.count', 'event', 'agents', 'agent.trust', 'sessions', 'session', 'detections', 'alerts', 'alert.status',
-  'graph', 'processes', 'system', 'analytics', 'inventory', 'rules', 'config.get', 'config.update', 'integrations', 'integration.set',
-  'maintenance.integrity', 'maintenance.retention', 'maintenance.rediscover', 'export.events', 'export.diagnostics', 'open.dataDir', 'open.path', 'app.quit',
-]);
+import { CHANNELS as LIST } from './channels.ts';
+
+const CHANNELS = new Set<string>(LIST);
 
 // The renderer gets a narrow, allow-listed bridge; no Node or Electron objects cross into the page.
 contextBridge.exposeInMainWorld('cortex', {

@@ -33,8 +33,11 @@ export interface IntegrationStatus {
 
 export interface HookContext {
   apiBase: string;
-  ingestToken: string;
+  /** user-only file holding `Authorization: Bearer <ingest token>`; hooks read it per call so tokens can rotate per launch */
+  ingestHeaderFile: string;
   otlpBase: string;
+  /** when the TCP API is off (POSIX only), hooks talk to this Unix socket instead */
+  unixSocket: string | null;
 }
 
 export interface HookDecision {

@@ -1,39 +1,88 @@
 import type { Server } from 'node:http';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { Engine, type EngineOptions } from './core/engine.ts';
-import { createApiServer, listen } from './api/server.ts';
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, chmodSync, rmSync, existsSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { platformDataDir } from './core/paths.ts';
+import { Engine, socketPath, writeSecretFile, type EngineOptions } from './core/engine.ts';
+import { createApiServer, listen, listenPath } from './api/server.ts';
+import { connect } from 'node:net';
 
 // Matches Electron's userData location for productName "Cortextrace", so the desktop app and headless engine share data.
 export function defaultDataDir() {
-  if (process.env.CORTEXTRACE_HOME) return process.env.CORTEXTRACE_HOME;
-  if (process.platform === 'win32') return join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'Cortextrace');
-  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'Cortextrace');
-  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'Cortextrace');
+  return process.env.CORTEXTRACE_HOME || platformDataDir();
+}
+
+/** True when another Cortextrace process is serving this socket / pipe (desktop app or another headless engine). */
+export function socketAlive(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const c = connect(path);
+    const done = (v: boolean) => { c.destroy(); resolve(v); };
+    c.once('connect', () => done(true));
+    c.once('error', () => done(false));
+    c.setTimeout(1000, () => done(false));
+  });
 }
 
 export interface Runtime {
   engine: Engine;
   api: Server | null;
+  socket: Server | null;
   otlp: Server | null;
   errors: string[];
   stop(): Promise<void>;
 }
 
 export async function startRuntime(opts: EngineOptions): Promise<Runtime> {
+  // A second engine on the same data dir would rotate the live engine's tokens and steal its socket.
+  if (await socketAlive(socketPath(opts.dataDir))) throw new Error(`Cortextrace is already running for ${opts.dataDir} (desktop app or another engine)`);
   const engine = new Engine(opts);
   const errors: string[] = [];
   engine.start();
 
   const cfg = engine.cfg();
-  let api: Server | null = createApiServer(engine, { port: cfg.api.port });
-  try {
-    await listen(api, cfg.api.port);
-  } catch (e) {
-    // Port conflicts degrade functionality (no hooks/API) but must not stop local monitoring.
-    errors.push(`API port ${cfg.api.port} unavailable: ${(e as Error).message}`);
-    engine.log.error('api', errors.at(-1)!);
-    api = null;
+  let api: Server | null = null;
+  engine.interfaces.tcp = { enabled: cfg.api.tcp_enabled, listening: false, port: cfg.api.port };
+  if (cfg.api.tcp_enabled) {
+    api = createApiServer(engine, { port: cfg.api.port, via: 'tcp' });
+    try {
+      await listen(api, cfg.api.port);
+      engine.interfaces.tcp.listening = true;
+    } catch (e) {
+      // Port conflicts degrade functionality (no hooks/API) but must not stop local monitoring.
+      errors.push(`API port ${cfg.api.port} unavailable: ${(e as Error).message}`);
+      engine.log.error('api', errors.at(-1)!);
+      api = null;
+    }
+  }
+
+  // User-only socket: the only place the CLI control path is served, and only by a headless engine.
+  const removeControlToken = () => { try { rmSync(engine.controlTokenFile, { force: true }); } catch { /* best effort */ } };
+  let socket: Server | null = null;
+  const path = socketPath(engine.dataDir);
+  engine.interfaces.socket = { enabled: cfg.api.socket_enabled, listening: false, path };
+  if (cfg.api.socket_enabled) {
+    const controlToken = opts.headless ? randomBytes(32).toString('hex') : null;
+    socket = createApiServer(engine, { via: 'socket', controlToken });
+    try {
+      if (process.platform !== 'win32') {
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+        try { chmodSync(dirname(path), 0o700); } catch { /* best effort */ }
+        if (existsSync(path)) rmSync(path, { force: true }); // stale socket from a crash
+      }
+      await listenPath(socket, path);
+      if (process.platform !== 'win32') { try { chmodSync(path, 0o600); } catch { /* best effort */ } }
+      engine.interfaces.socket.listening = true;
+      if (controlToken) {
+        writeSecretFile(engine.controlTokenFile, controlToken);
+        // Deleted on stop, on any process exit (crash, kill from a parent, process.exit), and on the next start.
+        process.once('exit', removeControlToken);
+        engine.interfaces.control_cli = true;
+      }
+    } catch (e) {
+      errors.push(`local socket ${path} unavailable: ${(e as Error).message}`);
+      engine.log.warn('api', errors.at(-1)!);
+      socket = null;
+    }
   }
 
   let otlp: Server | null = null;
@@ -49,9 +98,11 @@ export async function startRuntime(opts: EngineOptions): Promise<Runtime> {
   }
 
   return {
-    engine, api, otlp, errors,
+    engine, api, socket, otlp, errors,
     async stop() {
-      await Promise.all([api, otlp].map((s) => s && new Promise<void>((r) => { s.closeAllConnections(); s.close(() => r()); })));
+      await Promise.all([api, socket, otlp].map((s) => s && new Promise<void>((r) => { s.closeAllConnections(); s.close(() => r()); })));
+      removeControlToken();
+      process.off('exit', removeControlToken);
       await engine.stop();
     },
   };
