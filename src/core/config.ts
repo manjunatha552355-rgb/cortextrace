@@ -55,6 +55,24 @@ export const configSchema = z.object({
   api: z.object({
     port: z.number().int().min(1024).max(65535).default(47631),
     rate_limit_per_sec: z.number().int().min(1).max(10000).default(500),
+    /** loopback TCP listener; turn off to accept hooks and SDKs on the user-only socket / named pipe only */
+    tcp_enabled: z.boolean().default(true),
+    socket_enabled: z.boolean().default(true),
+    /** GET routes for headless and CLI users; locked-down setups turn them off */
+    read_enabled: z.boolean().default(true),
+  }).prefault({}),
+  audit: z.object({
+    anchor_interval_s: z.number().int().min(10).max(3600).default(300),
+    retention_years: z.number().int().min(1).max(100).default(7),
+    /** off-device anchor receiver (anchor-receiver/); null keeps anchors local only */
+    remote_anchor_url: z.string().url().nullable().default(null),
+    remote_anchor_token_file: z.string().max(1024).nullable().default(null),
+    /**
+     * SHA-256 fingerprint (hex, DER SubjectPublicKeyInfo) of the receiver's signing key, printed at provisioning.
+     * Mandatory whenever remote_anchor_url is set; the key is never fetched and trusted at verify time, and a new key is
+     * accepted only through a rotation record signed by an already-trusted key.
+     */
+    remote_anchor_key_sha256: z.string().regex(/^[0-9a-f]{64}$/).nullable().default(null),
   }).prefault({}),
   privacy: z.object({
     prompts: z.enum(['metadata', 'redacted', 'full']).default('metadata'),
@@ -111,11 +129,83 @@ export type Config = z.infer<typeof configSchema>;
 
 export const defaultConfig = (): Config => configSchema.parse({});
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const addsTo = (a: unknown[], b: unknown[]) => b.some((v) => !a.some((u) => same(u, v)));
+const PROMPT_LEVELS = ['metadata', 'redacted', 'full'];
+
+/**
+ * Changes that weaken protection or privacy (principle 5). Each needs the admin role and a reason, and is audited
+ * under category `protection`. Returns human-readable descriptions; empty when the change is not weakening.
+ */
+export function weakenings(a: Config, b: Config): string[] {
+  const w: string[] = [];
+  if (!a.monitoring.paused && b.monitoring.paused) w.push('pause monitoring');
+  for (const k of ['process', 'network', 'filesystem', 'otlp'] as const) if (a.monitoring[k].enabled && !b.monitoring[k].enabled) w.push(`turn off ${k} monitoring`);
+  if (PROMPT_LEVELS.indexOf(b.privacy.prompts) > PROMPT_LEVELS.indexOf(a.privacy.prompts)) w.push('store more prompt text');
+  if (a.privacy.tool_output === 'metadata' && b.privacy.tool_output === 'redacted') w.push('store tool output');
+  if (addsTo(b.privacy.custom_patterns, a.privacy.custom_patterns)) w.push('remove redaction patterns');
+  if (addsTo(a.detection.disabled_rules, b.detection.disabled_rules)) w.push('disable detection rules');
+  if (addsTo(a.detection.network_allowlist, b.detection.network_allowlist)) w.push('widen the network allowlist');
+  if (addsTo(a.detection.known_mcp_servers, b.detection.known_mcp_servers)) w.push('trust more MCP servers');
+  if (addsTo(a.alerts.suppressions, b.alerts.suppressions)) w.push('suppress alerts');
+  if (SEVERITIES.indexOf(b.alerts.min_severity) > SEVERITIES.indexOf(a.alerts.min_severity)) w.push('raise the alert threshold');
+  if (b.retention.days < a.retention.days || b.retention.max_events < a.retention.max_events) w.push('delete evidence sooner');
+  const enabled = (c: Config) => c.policies.filter((p) => p.enabled).map((p) => p.id);
+  if (enabled(a).some((id) => !enabled(b).includes(id))) w.push('disable or remove policies');
+  if (!a.api.tcp_enabled && b.api.tcp_enabled) w.push('open the TCP API');
+  if (!a.api.read_enabled && b.api.read_enabled) w.push('enable the read API');
+  if (b.audit.anchor_interval_s > a.audit.anchor_interval_s) w.push('anchor the audit log less often');
+  if (a.audit.remote_anchor_url && !same(
+    [a.audit.remote_anchor_url, a.audit.remote_anchor_token_file, a.audit.remote_anchor_key_sha256],
+    [b.audit.remote_anchor_url, b.audit.remote_anchor_token_file, b.audit.remote_anchor_key_sha256],
+  )) w.push('change or remove the remote audit anchor');
+  if (b.alerts.webhook_url && b.alerts.webhook_url !== a.alerts.webhook_url) w.push('send alerts to a new destination');
+  if (b.export.otlp_endpoint && b.export.otlp_endpoint !== a.export.otlp_endpoint) w.push('export events to a new destination');
+  return w;
+}
+
+export interface ChangeActor { type: 'user' | 'device' | 'system'; id: string; role: string | null; via: string }
+export interface ChangeContext { actor: ChangeActor; reason?: string | null }
+export const SYSTEM_CHANGE: ChangeContext = { actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' } };
+
+/** Thrown when a weakening change lacks the role or reason it needs. `code` crosses IPC as the message prefix. */
+export class ChangeRefused extends Error {
+  readonly code: 'reason_required' | 'admin_required';
+  readonly weakenings: string[];
+  constructor(code: 'reason_required' | 'admin_required', weakenings: string[]) {
+    super(`${code}: ${code === 'admin_required' ? 'only an admin can' : 'a reason is required to'} ${weakenings.join(', ')}`);
+    this.code = code;
+    this.weakenings = weakenings;
+  }
+}
+
+/** Human actions must justify weakening changes; in-process system changes are trusted code and are still audited. */
+export function checkChange(ctx: ChangeContext, w: string[]) {
+  if (!w.length || ctx.actor.type === 'system') return;
+  if (ctx.actor.role !== 'admin') throw new ChangeRefused('admin_required', w);
+  if (!ctx.reason?.trim()) throw new ChangeRefused('reason_required', w);
+}
+
+/** Cross-field rules that the per-field schema cannot express. Enforced on every update; a hand-edited file is reported by the engine. */
+export function configProblems(c: Config): string[] {
+  const p: string[] = [];
+  if (c.audit.remote_anchor_url && (!c.audit.remote_anchor_token_file || !c.audit.remote_anchor_key_sha256)) {
+    p.push('audit.remote_anchor_url requires audit.remote_anchor_token_file and audit.remote_anchor_key_sha256 (the key fingerprint printed at provisioning); set those first');
+  }
+  return p;
+}
+function checkInvariants(c: Config) {
+  const p = configProblems(c);
+  if (p.length) throw new Error(p.join('; '));
+}
+
 export class ConfigStore {
   readonly path: string;
   current: Config;
   lastError: string | null = null;
   private listeners = new Set<(c: Config) => void>();
+  /** set by the engine: writes the audit entry for every applied change */
+  onAudit: ((before: Config, after: Config, ctx: ChangeContext, weakenings: string[]) => void) | null = null;
 
   constructor(dataDir: string) {
     this.path = join(dataDir, 'config.json');
@@ -133,9 +223,15 @@ export class ConfigStore {
     }
   }
 
-  update(patch: unknown): Config {
+  update(patch: unknown, ctx: ChangeContext = SYSTEM_CHANGE): Config {
     const merged = deepMerge(this.current, patch);
     const next = configSchema.parse(merged);
+    const before = this.current;
+    const w = weakenings(before, next);
+    checkChange(ctx, w);
+    checkInvariants(next);
+    // Evidence first: if the audit write fails, the change is not applied.
+    if (!same(before, next)) this.onAudit?.(before, next, ctx, w);
     mkdirSync(dirname(this.path), { recursive: true });
     const tmp = `${this.path}.tmp`;
     writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
