@@ -2,7 +2,7 @@
 // HTTP hook/OTLP/API endpoints, lets the app walk every page, then asserts on the renderer report and stored data.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
@@ -14,7 +14,12 @@ const shots = process.env.E2E_OUT ?? join(tmpdir(), `ct-e2e-shots-${Date.now()}`
 const apiPort = 30000 + Math.floor(Math.random() * 10000);
 writeFileSync(join(home, 'config.json'), JSON.stringify({ api: { port: apiPort }, monitoring: { otlp: { port: apiPort + 1 } }, ui: { minimize_to_tray: false } }));
 
-const env = { ...process.env, CORTEXTRACE_HOME: home, CORTEXTRACE_E2E_DIR: shots, CORTEXTRACE_E2E_WAIT: '2200', ...(process.env.E2E_APP ? { CORTEXTRACE_ALLOW_E2E_IN_PACKAGED: '1' } : {}) };
+const agentHome = mkdtempSync(join(tmpdir(), 'ct-e2e-agents-'));
+// Regression guard: an e2e run must never touch the real user's agent configs.
+const realConfigs = ['.claude/settings.json', '.cursor/hooks.json', '.codex/hooks.json', '.codex/config.toml', '.gemini/settings.json'].map((p) => join(homedir(), p));
+const snapshot = () => realConfigs.map((f) => (existsSync(f) ? readFileSync(f, 'utf8') : null));
+const before = snapshot();
+const env = { ...process.env, CORTEXTRACE_HOME: home, CORTEXTRACE_AGENT_HOME: agentHome, CORTEXTRACE_E2E_DIR: shots, CORTEXTRACE_E2E_WAIT: '2200', ...(process.env.E2E_APP ? { CORTEXTRACE_ALLOW_E2E_IN_PACKAGED: '1' } : {}) };
 delete env.ELECTRON_RUN_AS_NODE;
 // E2E_APP runs an installed/packaged binary instead of the source checkout.
 // Headless Linux (xvfb) has no GPU; page capture fails with UnknownVizError unless GPU compositing is off.
@@ -32,6 +37,9 @@ const { simulate, httpSink } = await import(pathToFileURL(join(root, 'src/synthe
 const tokens = JSON.parse(readFileSync(join(home, 'tokens.json'), 'utf8'));
 const sent = await simulate(httpSink(base, `http://127.0.0.1:${apiPort + 1}`, tokens.ingest), { agents: 12, eventsPerMinute: 3000, suspiciousRatio: 0.05, durationSec: 6 });
 console.log(`synthetic actions sent: ${sent}`);
+// M1: a v2 SDK event on /api/v2 (decision must be ignored), and a control route that must be refused over HTTP.
+const v2 = await fetch(`${base}/api/v2/events`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify([{ event_version: 2, event_type: 'command_execution', agent_type: 'sdk-agent', session_id: 'e2e-v2', payload: { command: 'git status' }, decision: 'allow' }]) });
+const control = await fetch(`${base}/api/v2/control/alerts/00000000-0000-4000-8000-000000000000/acknowledge`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.api}` }, body: '{}' });
 
 const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 180_000))]);
 if (code === 'timeout') { app.kill(); throw new Error('app did not finish e2e run'); }
@@ -43,6 +51,24 @@ for (const r of report.results) {
   if (r.text < 20) failures.push(`page ${r.page} rendered almost no content (${r.text} chars)`);
 }
 if (!existsSync(join(shots, '99-session-detail.png'))) failures.push('session detail not captured');
+if (snapshot().some((s, i) => s !== before[i])) failures.push('e2e modified a real agent config under the user home directory');
+if (v2.status !== 200) failures.push(`v2 ingest returned ${v2.status}`);
+if (control.status !== 403) failures.push(`control route over HTTP returned ${control.status}, expected 403`);
+if (!report.results.some((r) => r.page === 'audit' && r.text >= 20)) failures.push('audit page did not render');
+{
+  // After the app has exited: the stored v2 event, and the audit chain with its anchors outside the database.
+  const { Store } = await import(pathToFileURL(join(root, 'src/storage/db.ts')).href);
+  const { AuditLog } = await import(pathToFileURL(join(root, 'src/storage/audit.ts')).href);
+  const store = new Store(join(home, 'cortextrace.db'));
+  const ev = store.queryEvents({ session_id: 'e2e-v2' })[0];
+  if (!ev || ev.event_version !== 2 || ev.decision !== 'none') failures.push(`v2 event not stored as expected: ${JSON.stringify(ev && { v: ev.event_version, d: ev.decision })}`);
+  const audit = new AuditLog(store, join(home, 'audit-anchors.jsonl'));
+  const v = audit.verify();
+  if (!v.ok || v.checked < 1) failures.push(`audit chain: ok=${v.ok} entries=${v.checked} ${JSON.stringify(v.problems)}`);
+  if (!existsSync(join(home, 'audit-anchors.jsonl'))) failures.push('audit-anchors.jsonl not written on shutdown');
+  console.log(`audit chain verified: ${v.checked} entries, ${audit.anchors().length} anchors`);
+  store.close();
+}
 console.log(`screenshots: ${shots}`);
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
 console.log(`e2e ok: ${report.results.length} pages rendered without renderer errors`);

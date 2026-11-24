@@ -11,7 +11,10 @@ The engine does not depend on Electron. Every subsystem can be tested with plain
 
 | Path | Component(s) |
 |---|---|
-| `src/core/schema.ts` | Event schema (versioned, zod-validated), severities, risk dimensions |
+| `src/core/schema/` | Shared zod schemas: `event.ts` (event schema v2, severities, risk dimensions), `audit.ts` (audit entries). `src/core/schema.ts` re-exports both |
+| `src/core/governance.ts` | Maps applied config changes to audit entries (diff, category, action) |
+| `src/core/remote-anchor.ts` | Ships audit anchors to the remote receiver, verifies signed remote anchors |
+| `src/core/paths.ts` | Platform data directory |
 | `src/core/engine.ts` | Event bus / pipeline, correlation, query engine, export engine, analytics |
 | `src/core/config.ts` | Configuration manager (validated, atomic writes, prototype-safe merge) |
 | `src/core/redact.ts` | Secret/PII redaction |
@@ -27,12 +30,15 @@ The engine does not depend on Electron. Every subsystem can be tested with plain
 | `src/detection/risk.ts` | Explainable risk engine |
 | `src/detection/alerts.ts` | Alerting: dedupe, suppression, incidents, webhook, JSONL log |
 | `src/storage/db.ts` | Local storage (SQLite), migrations, retention, integrity |
-| `src/api/` | Local HTTP API, OTLP receiver, OpenAPI document |
-| `src/main/` | Desktop shell: window, tray, notifications, login item, IPC |
+| `src/storage/audit.ts` | Hash-chained, append-only audit log, anchors, verifier, export (items 28, 80) |
+| `src/api/` | Local HTTP API (`/api/v2`, `/v1` aliases): ingest, read and control routers; OTLP receiver; OpenAPI document |
+| `src/main/` | Desktop shell: window, tray, notifications, login item, IPC (`channels.ts` is the single channel list; every channel has a zod schema in `main.ts`) |
 | `src/renderer/` | Dashboard UI (React) |
 | `src/synthetic/` | Safe synthetic agent traffic generator |
 | `tests/` | Unit, integration, API, collector, rule and performance tests |
 | `scripts/` | Build, icons, E2E, license audit |
+| `anchor-receiver/` | Separate package: off-device audit anchor receiver (Lambda + API Gateway + KMS + S3 Object Lock), Terraform in `infra/` |
+| `docs/V2_SPEC.md` | v2.0 build specification (source of truth); `docs/V2_OPEN_QUESTIONS.md` for open points |
 | `build/`, `electron-builder.yml` | Packaging |
 
 ## Data flow
@@ -84,7 +90,9 @@ flowchart TB
       Pipe --> Store[(SQLite)]
       Cfg[Config] & Log[Logger/Metrics]
     end
-    API[Local API :47631] --> Pipe
+    API[Local API :47631<br/>ingest + read] --> Pipe
+    Sock[User-only socket / pipe<br/>ingest + read + headless control] --> Pipe
+    Audit[(Audit chain)] -.-> Anchors[audit-anchors.jsonl] -.-> RX[Remote anchor receiver]
     OTLP[OTLP receiver :4318] --> Pipe
   end
   Renderer["Renderer (sandboxed)"] <-->|allow-listed IPC| IPC --> Engine
@@ -113,7 +121,7 @@ All of these run as the logged-in user with no elevation. Processes owned by oth
 | Tracked sessions in detector memory | evicted after 1 h idle once >5,000 |
 | Timeline UI | virtualised lists; session timeline renders 2,000 rows, full data via export |
 | Event payload strings | truncated at 4 KB after redaction |
-| API bodies | hooks 1 MB, events 5 MB, OTLP 8 MB |
+| API bodies | hooks 1 MB, events 1 MB, OTLP 8 MB on the wire (gzip/deflate accepted, 32 MB decompressed), control 16 KB; 413 beyond any limit |
 
 ## Failure handling
 
@@ -126,6 +134,25 @@ All of these run as the logged-in user with no elevation. Processes owned by oth
 | API/OTLP port in use | engine keeps running; UI banner explains which endpoint is unavailable |
 | Invalid config.json | defaults used, file left untouched, error shown in Settings |
 | Cortextrace not running while an agent calls a hook | curl times out after 3 s; the agent continues (fail-open) |
+| Remote anchor receiver unreachable | anchors stay queued in SQLite (`kv.remote_anchor.last_sent_seq`), retried every minute; Settings › Security shows the last delivery state |
+| Receiver rejects an anchor (lower seq) | CRITICAL alert: the local audit log went backwards |
+| Audit write fails | the change it records is not applied |
+
+## Local interfaces (item 34)
+
+| Router | Where | Token | Purpose |
+|---|---|---|---|
+| meta | TCP, socket | none | `/health`, `/openapi.json` |
+| ingest | TCP, socket | `ingest` (or `api`) | hooks, `POST /events`, OTLP. Can only submit telemetry |
+| read | TCP, socket | `api` | GET views for headless and CLI users. Off with `api.read_enabled=false` |
+| control | socket only, headless engine only | per-run `control.token` | `cortextrace alerts ack`. Never served over TCP |
+| IPC | desktop only | n/a (sender URL check) | everything the UI changes; every channel has a zod schema |
+
+Tokens are 256-bit and rotated on every launch. Hooks read `ingest.header` at call time (`curl -H @file`, curl 7.55 or newer is checked at install), so agent configs never hold a token. On startup the engine rewrites hooks it owns that still point at a literal token, an old port or the `/v1` path, after taking a backup, and audits each rewrite. A second engine on the same data directory refuses to start.
+
+## Governance and audit (items 28, 80)
+
+Every security-relevant action goes through the engine, which appends an audit entry before the change takes effect: config changes (with a before/after diff, and a reason plus the admin role for weakening changes), agent trust, alert triage, integration install and remove, hook refreshes, retention runs and exports. `AuditLog.verify()` runs daily and on demand (`cortextrace audit verify`, Audit page) and raises a CRITICAL alert on failure. Anchors go to the `audit_anchors` table and `audit-anchors.jsonl`, and optionally to the remote anchor receiver. The receiver is identified to by a random device id (`device.json`) and trusted through a key fingerprint pinned at provisioning, plus rotation records signed by the previous key; see [THREAT_MODEL.md](THREAT_MODEL.md#audit-log-tamper-evidence).
 
 ## Self-observability
 

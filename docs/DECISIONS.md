@@ -73,3 +73,27 @@ See RELEASING.md. An updater is a remote code-execution channel and must wait fo
 ## ADR-7: License
 
 Apache-2.0 for the project: permissive, with an explicit patent grant, which suits a security tool companies will embed. The dependency license gate allows only MIT, ISC, BSD, Apache-2.0, 0BSD and Unlicense.
+
+## ADR-8: No control actions over local HTTP (v2, item 34)
+
+**Context.** v0.1 accepted `POST /v1/alerts/:id/acknowledge` with the API token from `tokens.json`. Any process running as the user, a hijacked agent included, can read that file.
+
+**Decision.** The HTTP API is split into ingest, read and meta routers. There is no control router over TCP. The desktop UI controls the engine over Electron IPC. A headless engine also serves the control router on the user-only socket, with a per-run `control.token`, for `cortextrace alerts ack`. Old control routes return 410.
+
+**Consequences.** A same-user process can still read `control.token` while a headless engine runs; the token is new each run, 0600 and deleted on exit. The bearer token is the control: native peer-credential checks (`SO_PEERCRED`, `LOCAL_PEERCRED`, a restricted named-pipe DACL) go into the privileged `sensor/` package in M8, so the core keeps ADR-1 (no native modules). On Windows the default pipe DACL lets other local users open the pipe, so the token is the only gate there. Read routes stay on by default for headless users and can be turned off with `api.read_enabled`.
+
+## ADR-9: Hash-chained audit log in SQLite, anchored locally and optionally off-device (v2, items 28, 80)
+
+**Context.** Item 28 asks for an append-only chain with heads signed and anchored outside the database. In M1 there is no fleet server and no tenant audit key.
+
+**Decision.** `audit_log` lives in the existing SQLite database, append-only through triggers. Heads are anchored to a table and to `audit-anchors.jsonl`. They are not signed locally, because the key would sit next to the data and prove nothing. Real tamper resistance comes from the optional `anchor-receiver/` (KMS-signed, S3 Object Lock COMPLIANCE), and in M4 from fleet-server signing and WORM storage.
+
+**Consequences.** Without the receiver, the chain catches accidents, not a same-user attacker (stated in THREAT_MODEL.md). The verifier streams rows and keeps only anchored hashes in memory.
+
+## ADR-10: Keep `config.json` (v2)
+
+**Context.** The v2 specification names `config.yaml`. v0.1 stores validated JSON with atomic writes.
+
+**Decision.** Keep `config.json` and namespace new keys (`api.*`, `audit.*`, then `gate.*`, `broker.*` and so on). A YAML parser arrives in M2 with policy-as-code (item 2), where YAML is the authoring format.
+
+**Consequences.** No new dependency in M1; existing configs keep working unchanged.

@@ -45,25 +45,31 @@ Restart an agent after connecting an integration.
 git clone … && cd cortextrace && npm ci
 npm run engine -- --data-dir /var/lib/cortextrace          # collectors + API + OTLP
 npm run engine -- --data-dir ./data --no-collectors        # ingest-only (CI, containers)
+
+node src/cli.ts audit verify [--json]                       # check the audit chain (exit 2 on failure)
+node src/cli.ts audit export --out audit.jsonl              # export the chain
+node src/cli.ts alerts ack <alert-id> --reason "triaged"    # acknowledge an alert through a running headless engine
 ```
+
+`alerts ack` talks to the engine over the user-only socket (named pipe on Windows) with the per-run `control.token`. It works only while a headless engine runs; with the desktop app, acknowledge alerts in the app. Agents in containers can reach the engine by mounting the socket (`<data dir>/run/api.sock`) and reading `ingest.header`, or via the loopback TCP port with the ingest token.
 
 ## Ports
 
 | Port | Purpose | Change in |
 |---|---|---|
-| 127.0.0.1:47631 | local API + hooks | `config.json` → `api.port` |
+| 127.0.0.1:47631 | local API + hooks (`/api/v2`, `/v1` aliases) | `config.json` → `api.port`; `api.tcp_enabled=false` to use the socket only |
 | 127.0.0.1:4318 | OTLP/HTTP JSON receiver | `monitoring.otlp.port` (disable if another collector owns 4318) |
 
 ## Connecting agents manually
 
 | Agent | What the integration writes |
 |---|---|
-| Claude Code | `~/.claude/settings.json`: `hooks` entries calling `curl … /v1/hooks/claude-code/<Event>`; optionally `env` with `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` |
+| Claude Code | `~/.claude/settings.json`: `hooks` entries calling `curl -H @<data dir>/ingest.header … /api/v2/hooks/claude-code/<Event>` (curl 7.55 or newer; no token is written into the file); optionally `env` with `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` |
 | Cursor | `~/.cursor/hooks.json`: `version: 1` hooks for prompt, shell, MCP, file read/edit and stop events |
 | Codex | `~/.codex/hooks.json` hooks, and/or an `[otel]` block in `~/.codex/config.toml` with an `otlp-http` JSON exporter |
 | Gemini CLI | `~/.gemini/settings.json`: `telemetry.enabled`, `target: local`, `otlpEndpoint`, `otlpProtocol: http`, `logPrompts: false` |
 | Anything with OTLP | point an OTLP/HTTP **JSON** exporter at `http://127.0.0.1:4318` |
-| Anything else | `POST /v1/events` (see [ADAPTERS.md](ADAPTERS.md)) |
+| Anything else | `POST /api/v2/events` (see [ADAPTERS.md](ADAPTERS.md)) |
 
 ## Uninstall and data removal
 
