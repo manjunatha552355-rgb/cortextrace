@@ -6,7 +6,7 @@ import {
   type AgentEvent, type Severity, type Detection, type AgentRecord, type SessionRecord,
 } from '../core/schema.ts';
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS events (
      id INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, event_version INTEGER NOT NULL, ts INTEGER NOT NULL, host_id TEXT,
      agent_id TEXT NOT NULL, agent_type TEXT NOT NULL, agent_version TEXT, session_id TEXT,
@@ -61,6 +61,31 @@ const MIGRATIONS: string[] = [
      agent_type TEXT NOT NULL, metric TEXT NOT NULL, mean REAL NOT NULL, var REAL NOT NULL, n INTEGER NOT NULL,
      PRIMARY KEY (agent_type, metric)
    );`,
+  // v2 (M1): event schema v2 columns (old rows keep event_version=1 and are upgraded on read), audit chain (items 28, 80).
+  `ALTER TABLE events ADD COLUMN tenant_id TEXT;
+   ALTER TABLE events ADD COLUMN device_id TEXT;
+   ALTER TABLE events ADD COLUMN user_id TEXT;
+   ALTER TABLE events ADD COLUMN classification TEXT;
+   ALTER TABLE events ADD COLUMN decision TEXT;
+   ALTER TABLE events ADD COLUMN attack TEXT;
+   CREATE TABLE audit_log (
+     seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, tenant_id TEXT, actor TEXT NOT NULL, action TEXT NOT NULL,
+     category TEXT NOT NULL, target TEXT NOT NULL, subject TEXT, before TEXT, after TEXT, reason TEXT,
+     request_id TEXT NOT NULL, links TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL
+   );
+   CREATE INDEX ix_audit_category ON audit_log(category, seq);
+   CREATE INDEX ix_audit_subject ON audit_log(subject, seq) WHERE subject IS NOT NULL;
+   CREATE INDEX ix_audit_action ON audit_log(action, seq);
+   CREATE TABLE audit_anchors (
+     seq INTEGER PRIMARY KEY, head_hash TEXT NOT NULL, anchored_at INTEGER NOT NULL, location TEXT NOT NULL
+   );
+   CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+   -- Append-only in the database itself. Stops bugs and accidental edits; a same-user attacker can drop these
+   -- triggers, which is what the anchors (and the remote anchor receiver) exist to detect.
+   CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+   CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+   CREATE TRIGGER audit_anchors_no_update BEFORE UPDATE ON audit_anchors BEGIN SELECT RAISE(ABORT, 'audit_anchors is append-only'); END;
+   CREATE TRIGGER audit_anchors_no_delete BEFORE DELETE ON audit_anchors BEGIN SELECT RAISE(ABORT, 'audit_anchors is append-only'); END;`,
 ];
 
 export interface EventQuery {
@@ -160,7 +185,7 @@ export class Store {
 
   // ---------- events ----------
   insertEvents(events: (AgentEvent & { summary?: string })[]) {
-    const s = this.st(`INSERT OR IGNORE INTO events (event_id,event_version,ts,host_id,agent_id,agent_type,agent_version,session_id,pid,ppid,workspace,event_type,source,fidelity,severity,duration_ms,risk_score,correlation_id,trace_id,span_id,parent_span_id,labels,summary,tool,payload) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const s = this.st(`INSERT OR IGNORE INTO events (event_id,event_version,ts,host_id,agent_id,agent_type,agent_version,session_id,pid,ppid,workspace,event_type,source,fidelity,severity,duration_ms,risk_score,correlation_id,trace_id,span_id,parent_span_id,labels,summary,tool,payload,tenant_id,device_id,user_id,classification,decision,attack) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     this.tx(() => {
       for (const e of events) {
         s.run(
@@ -168,6 +193,7 @@ export class Store {
           e.process_id, e.parent_process_id, e.workspace, e.event_type, e.source, e.fidelity, severityRank(e.severity),
           e.duration_ms, e.risk_score, e.correlation_id, e.trace_id, e.span_id, e.parent_span_id,
           JSON.stringify(e.security_labels), e.summary ?? null, typeof e.payload.tool_name === 'string' ? e.payload.tool_name.slice(0, 200) : null, JSON.stringify(e.payload),
+          e.tenant_id, e.device_id, e.user_id, e.classification, e.decision, e.attack.length ? JSON.stringify(e.attack) : null,
         );
       }
     });
@@ -327,6 +353,11 @@ export class Store {
       .run(status, status, Date.now(), alertId);
   }
 
+  getAlert(alertId: string): AlertRow | null {
+    const r = this.st('SELECT * FROM alerts WHERE alert_id=?').get(alertId) as Row | undefined;
+    return r ? rowToAlert(r) : null;
+  }
+
   listAlerts(q: { status?: string; limit?: number; from?: number } = {}) {
     const w: string[] = [];
     const p: (string | number)[] = [];
@@ -445,6 +476,10 @@ export function rowToEvent(r: Row): AgentEvent & { summary: string | null } {
     fidelity: r.fidelity, severity: SEVERITIES[r.severity] ?? 'INFO', duration_ms: r.duration_ms, payload: JSON.parse(r.payload),
     correlation_id: r.correlation_id, trace_id: r.trace_id, span_id: r.span_id, parent_span_id: r.parent_span_id,
     risk_score: r.risk_score, security_labels: JSON.parse(r.labels),
+    ...(r.event_version >= 2 ? {
+      tenant_id: r.tenant_id, device_id: r.device_id, user_id: r.user_id, classification: r.classification,
+      decision: r.decision ?? 'none', attack: r.attack ? JSON.parse(r.attack) : [],
+    } : {}),
   });
   return { ...e, summary: r.summary ?? null };
 }
