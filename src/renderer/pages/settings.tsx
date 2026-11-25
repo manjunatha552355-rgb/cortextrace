@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, SEVERITIES, agentName, fmtAgo, fmtDateTime } from '../lib.ts';
 import { VerifyBadge } from './audit.tsx';
+import { GateSettings } from './gate.tsx';
 import { Card, Switch, Segmented, AgentChip, Logo, Empty, mutate, ipcMessage } from '../ui.tsx';
 
 function Row({ label, desc, children }: { label: string; desc?: ReactNode; children: ReactNode }) {
@@ -20,7 +21,7 @@ function ListField({ value, onCommit, placeholder }: { value: string[]; onCommit
 
 const TABS = [
   { id: 'general', label: 'General' }, { id: 'integrations', label: 'Integrations' }, { id: 'privacy', label: 'Privacy' },
-  { id: 'detection', label: 'Detection & alerts' }, { id: 'security', label: 'Security' }, { id: 'data', label: 'Data' }, { id: 'custom', label: 'Custom agents' }, { id: 'about', label: 'About' },
+  { id: 'gate', label: 'Gate' }, { id: 'detection', label: 'Detection & alerts' }, { id: 'security', label: 'Security' }, { id: 'data', label: 'Data' }, { id: 'custom', label: 'Custom agents' }, { id: 'about', label: 'About' },
 ];
 
 export function SettingsPage({ route, nav }: PageProps) {
@@ -113,6 +114,7 @@ export function SettingsPage({ route, nav }: PageProps) {
         </Card>
       )}
       {tab === 'security' && <SecurityTab data={data} update={update} nav={nav} />}
+      {tab === 'gate' && <GateSettings c={c} update={update} />}
       {tab === 'custom' && <CustomAgentsTab agents={c.custom_agents} update={update} />}
       {tab === 'about' && (
         <Card title="About">
@@ -271,6 +273,8 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
   const { data: agents } = useQuery<any[]>('agents', null, { interval: 4000 });
   const { data: integrations, refetch } = useQuery<any[]>('integrations', null);
   const [startOnLogin, setStartOnLogin] = useState(cfg.config.ui.start_on_login);
+  // Personal default stays observe; asking before risky actions is recommended and one click away.
+  const [askOnRisky, setAskOnRisky] = useState(false);
   const found = (agents ?? []).filter((a) => a.installed || a.running);
   const relevant = (integrations ?? []).filter((i) => found.some((a) => a.agent_type === i.adapter_id));
 
@@ -325,9 +329,12 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
             <div className="check-item" style={{ alignItems: 'center', marginBottom: 16 }}>
               <Switch label="Start at login" checked={startOnLogin} onChange={setStartOnLogin} /><div><strong>Start at login</strong><div className="dim">Recommended so agent activity is captured from the start of your day.</div></div>
             </div>
+            <div className="check-item" style={{ alignItems: 'center', marginBottom: 16 }} data-testid="onboard-gate">
+              <Switch label="Ask before risky actions" checked={askOnRisky} onChange={setAskOnRisky} /><div><strong>Ask before risky actions <span className="badge">Recommended</span></strong><div className="dim">Commands, file writes and network actions with HIGH or CRITICAL findings wait for your answer. Otherwise Cortextrace only observes. You can change this in Settings › Gate.</div></div>
+            </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button className="btn" onClick={() => setStep(1)}>Back</button>
-              <button className="btn primary" onClick={async () => { await invoke('config.update', { patch: { ui: { start_on_login: startOnLogin } } }); await done(); }}>Open dashboard</button>
+              <button className="btn primary" onClick={async () => { await invoke('config.update', { patch: { ui: { start_on_login: startOnLogin }, ...(askOnRisky ? { gate: { mode: 'ask_on_risky' } } : {}) } }); await done(); }}>Open dashboard</button>
             </div>
           </>
         )}

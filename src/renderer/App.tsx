@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { invoke, useQuery, RANGES, type RangeId } from './lib.ts';
 import { Icon, Logo, Segmented, ReasonHost, mutate } from './ui.tsx';
 import { AuditPage } from './pages/audit.tsx';
+import { GateModal, ApprovalsPage, DecisionsPage, GatePoliciesPage, NetworkControlPage } from './pages/gate.tsx';
 import { OverviewPage, LivePage } from './pages/overview.tsx';
 import { AgentsPage, SessionsPage, SessionDetailPage } from './pages/agents.tsx';
 import { ThreatsPage, PoliciesPage } from './pages/threats.tsx';
@@ -31,6 +32,10 @@ const NAV: { group: string; items: { id: string; label: string; icon: string }[]
   { group: 'Activity', items: [
     { id: 'commands', label: 'Commands', icon: 'commands' }, { id: 'files', label: 'Files', icon: 'files' },
     { id: 'tools', label: 'Tools', icon: 'tools' }, { id: 'network', label: 'Network', icon: 'network' }, { id: 'mcp', label: 'MCP', icon: 'mcp' },
+  ] },
+  { group: 'Control', items: [
+    { id: 'approvals', label: 'Approvals', icon: 'approvals' }, { id: 'decisions', label: 'Gate Decisions', icon: 'gate' },
+    { id: 'gate-policies', label: 'Gate Policies', icon: 'policies' }, { id: 'network-control', label: 'Egress Control', icon: 'network' },
   ] },
   { group: 'Manage', items: [
     { id: 'policies', label: 'Policies', icon: 'policies' }, { id: 'analytics', label: 'Analytics', icon: 'analytics' },
@@ -102,9 +107,13 @@ export function App() {
     case 'health': page = <HealthPage {...props} />; break;
     case 'settings': page = <SettingsPage {...props} />; break;
     case 'audit': page = <AuditPage {...props} />; break;
+    case 'approvals': page = <ApprovalsPage {...props} />; break;
+    case 'decisions': page = <DecisionsPage {...props} />; break;
+    case 'gate-policies': page = <GatePoliciesPage {...props} />; break;
+    case 'network-control': page = <NetworkControlPage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <OverviewPage {...props} />;
   }
-  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
 
   return (
     <div className="app">
@@ -144,6 +153,7 @@ export function App() {
         {sys && !sys.database.ok && <div className="banner warn">Database integrity problem detected ({sys.database.detail}). A fresh database is in use; the damaged file was preserved at {sys.database.recovered_from ?? 'its original location'}.</div>}
         <main className="content" key={route.page + (route.params.id ?? '')}>{page}</main>
         <ReasonHost />
+        <GateModal />
       </div>
     </div>
   );

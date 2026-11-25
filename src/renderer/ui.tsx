@@ -167,6 +167,8 @@ export function Icon({ name, size = 15 }: { name: string; size?: number }) {
     policies: <><path d="M3 2.5h10v11H3z" /><path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" /></>,
     analytics: <><path d="M2.5 13.5h11M4.5 11V7M8 11V3.5M11.5 11V8" /></>,
     health: <><path d="M1.5 8.5h3l1.5-4 3 8 1.5-4h4" /></>,
+    approvals: <><rect x="2.5" y="2.5" width="11" height="11" rx="2" /><path d="m5.2 8.2 1.9 1.9 3.8-4" /></>,
+    gate: <><path d="M8 1.8 13.5 4v4c0 3.2-2.3 5.4-5.5 6.2C4.8 13.4 2.5 11.2 2.5 8V4z" /><path d="m5.6 8 1.7 1.7 3.1-3.3" /></>,
     audit: <><rect x="1.8" y="5.5" width="6" height="5" rx="2.5" /><rect x="8.2" y="5.5" width="6" height="5" rx="2.5" /></>,
     settings: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" /></>,
   };

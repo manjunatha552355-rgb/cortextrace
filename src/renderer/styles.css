@@ -336,3 +336,30 @@ button.barlist-row:hover { background: var(--surface-hover); }
 .verify-badge.ok { border-color: color-mix(in srgb, var(--sev-low) 45%, transparent); background: color-mix(in srgb, var(--sev-low) 8%, var(--surface)); }
 .verify-badge.fail { border-color: color-mix(in srgb, var(--sev-critical) 60%, transparent); background: color-mix(in srgb, var(--sev-critical) 10%, var(--surface)); color: var(--sev-critical); }
 .verify-badge .sym { font-weight: 700; }
+
+/* gate (M2a) */
+.gate-scrim { position: fixed; inset: 0; background: rgb(0 0 0 / 0.35); display: grid; place-items: center; z-index: 50; }
+.gate-modal { width: min(640px, calc(100vw - 40px)); max-height: calc(100vh - 60px); overflow: auto; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; padding: 16px 18px; box-shadow: 0 20px 60px rgb(0 0 0 / 0.3); }
+.gate-title-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.gate-title-row h2 { margin: 0; font-size: 15px; font-weight: 640; }
+.gate-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.gate-target { max-height: 160px; }
+.gate-controls { display: grid; gap: 6px; margin-top: 10px; }
+.gate-controls textarea { width: 100%; padding: 6px 9px; height: auto; }
+.gate-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+details summary { cursor: pointer; color: var(--text-2); margin-top: 8px; }
+.policy-editor { width: 100%; min-height: 340px; height: auto; padding: 8px 10px; font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+.lint { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+.lint.errors { color: var(--sev-critical); }
+.lint.warnings { color: var(--sev-high); }
+li.hit { color: var(--text); font-weight: 560; }
+.check-row { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+.mini-bars { display: flex; gap: 6px; align-items: flex-end; height: 70px; margin: 8px 0; }
+.mini-bars div { display: grid; grid-template-rows: 1fr auto; height: 100%; width: 34px; text-align: center; }
+.mini-bars span { align-self: end; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; }
+.mini-bars em { font-style: normal; font-size: 10px; color: var(--text-3); }
+.badge.decision-deny { color: var(--sev-critical); border-color: color-mix(in srgb, var(--sev-critical) 40%, transparent); }
+.badge.decision-ask { color: var(--sev-high); }
+.badge.mode-enforce { color: var(--sev-critical); }
+.badge.mode-dry_run { color: var(--sev-medium); }
+@media (prefers-reduced-motion: no-preference) { .gate-modal { animation: dlg-in 140ms ease-out; } }

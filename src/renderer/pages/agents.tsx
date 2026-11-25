@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
 import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate } from '../ui.tsx';
+import { KillControls } from './gate.tsx';
 import type { Detection } from '../../core/schema.ts';
 
 export function AgentsPage({ nav }: PageProps) {
@@ -167,7 +168,7 @@ export function SessionDetailPage({ route, nav }: PageProps) {
       </div>
       <div className="grid cols-3" style={{ alignItems: 'start' }}>
         <Card title="Timeline" sub={<span className="mono">{id}</span>} className="span-2"
-          right={<><button className="btn sm" onClick={() => nav('graph', { session_id: id })}>Graph</button><button className="btn sm" onClick={() => void invoke('export.events', { query: { session_id: id }, format: 'jsonl' })}>Export</button></>}>
+          right={<><KillControls session={s} /><button className="btn sm" onClick={() => nav('graph', { session_id: id })}>Graph</button><button className="btn sm" onClick={() => void invoke('export.events', { query: { session_id: id }, format: 'jsonl' })}>Export</button></>}>
           {s.workspace && <div className="dim mono" style={{ marginBottom: 10 }}>{s.workspace}</div>}
           <Timeline events={events ?? []} nav={nav} />
         </Card>

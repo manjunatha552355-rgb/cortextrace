@@ -11,6 +11,7 @@ declare global {
       invoke<T = any>(channel: string, args?: unknown): Promise<T>;
       onStream(fn: (b: StreamBatch) => void): () => void;
       onNavigate(fn: (t: { page: string; [k: string]: unknown }) => void): () => void;
+      onGate(fn: (m: { type: 'held' | 'resolved'; approval: any }) => void): () => void;
     };
   }
 }
