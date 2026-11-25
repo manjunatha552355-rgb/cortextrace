@@ -1,0 +1,41 @@
+// Signed commands (kill, lock, wipe, isolate, release; items 4, 62, 69, 70) and approval verdicts (item 3).
+// HTTPS fallback: GET /v2/devices/self/commands, POST /v2/devices/self/commands/{id}/result.
+syntax = "proto3";
+
+package cortextrace.fleet.v1;
+
+import "cortextrace/fleet/v1/common.proto";
+
+service CommandService {
+  // Server-streaming: pending commands on connect (still within their expiry), then each new one.
+  rpc Watch(WatchCommandsRequest) returns (stream CommandDelivery);
+  rpc Report(CommandResultReport) returns (Ack);
+}
+
+message WatchCommandsRequest {
+  // highest command sequence already received, so reconnects do not replay applied commands
+  uint64 after_seq = 1;
+}
+
+message CommandDelivery {
+  uint64 seq = 1;
+  // payload_type "command" (fleetCommandSchema) or "approval_verdict" (approvalVerdictSchema). The endpoint verifies the
+  // signature, its own device id or tag, expiry, a never-seen command id or nonce, and the two-person rule.
+  SignedEnvelope envelope = 2;
+}
+
+enum CommandStatus {
+  COMMAND_STATUS_UNSPECIFIED = 0;
+  COMMAND_STATUS_RECEIVED = 1;
+  COMMAND_STATUS_APPLIED = 2;
+  COMMAND_STATUS_FAILED = 3;
+  COMMAND_STATUS_REJECTED = 4;
+  COMMAND_STATUS_EXPIRED = 5;
+}
+
+message CommandResultReport {
+  string command_id = 1;
+  CommandStatus status = 2;
+  string detail = 3;
+  int64 at_ms = 4;
+}

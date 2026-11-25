@@ -1,0 +1,53 @@
+// Policy bundle distribution (item 18): 95 percent of online devices on a new bundle within 60 seconds.
+// HTTPS fallback: GET /v2/devices/self/bundles, POST /v2/devices/self/bundle-state.
+syntax = "proto3";
+
+package cortextrace.fleet.v1;
+
+import "cortextrace/fleet/v1/common.proto";
+
+service PolicyService {
+  // Server-streaming: the current bundles for this device on connect, then each new one as it is rolled out.
+  rpc Watch(WatchBundlesRequest) returns (stream BundleUpdate);
+  rpc ReportState(BundleStateReport) returns (Ack);
+}
+
+message WatchBundlesRequest {
+  // bundles the endpoint already has, so the server sends only newer ones
+  repeated AppliedBundle applied = 1;
+  string engine_version = 2;
+}
+
+message AppliedBundle {
+  string scope_type = 1;
+  string scope_id = 2;
+  uint64 sequence = 3;
+  string sha256 = 4;
+}
+
+message BundleUpdate {
+  // payload_type "policy_bundle"; payload is policyBundleSchema JSON
+  SignedEnvelope bundle = 1;
+}
+
+enum ApplyError {
+  APPLY_ERROR_UNSPECIFIED = 0;
+  APPLY_ERROR_NONE = 1;
+  APPLY_ERROR_SIGNATURE_INVALID = 2;
+  APPLY_ERROR_SEQUENCE_ROLLBACK = 3;
+  APPLY_ERROR_SCHEMA_TOO_NEW = 4;
+  APPLY_ERROR_POLICY_INVALID = 5;
+  APPLY_ERROR_SHA256_MISMATCH = 6;
+  APPLY_ERROR_EXPIRED = 7;
+}
+
+message BundleState {
+  string bundle_sha256 = 1;
+  uint64 sequence = 2;
+  int64 applied_at_ms = 3;
+  ApplyError error = 4;
+}
+
+message BundleStateReport {
+  repeated BundleState states = 1;
+}

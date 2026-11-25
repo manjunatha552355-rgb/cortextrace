@@ -34,6 +34,7 @@
     "e2e": "node scripts/build.mjs && node scripts/e2e.mjs",
     "icons": "electron scripts/icons.cjs",
     "licenses": "node scripts/licenses.mjs",
+    "contracts:gen": "node scripts/gen-contracts.ts",
     "dist": "node scripts/build.mjs && electron-builder --publish never",
     "dist:win": "node scripts/build.mjs && electron-builder --win --publish never",
     "dist:mac": "node scripts/build.mjs && electron-builder --mac --publish never",

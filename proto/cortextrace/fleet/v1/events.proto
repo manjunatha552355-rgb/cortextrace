@@ -1,0 +1,39 @@
+// Event ingest (items 17, 21, 22). HTTPS fallback: POST /v2/ingest/events.
+syntax = "proto3";
+
+package cortextrace.fleet.v1;
+
+import "cortextrace/fleet/v1/common.proto";
+
+service EventStream {
+  // Bidirectional: the endpoint pushes batches, the server acknowledges each one. At-least-once: a batch is resent
+  // until acknowledged; event_id de-duplicates. Backpressure: the server stops reading and sends SlowDown.
+  rpc Push(stream EventBatch) returns (stream PushAck);
+}
+
+message EventBatch {
+  // equals the HTTPS Idempotency-Key
+  string batch_id = 1;
+  // strictly increasing per device (gap detection, item 81)
+  uint64 device_seq = 2;
+  // JSON array of AgentEvent (eventSchema), at most 5000, at most 1 MB compressed and 8 MB decoded
+  JsonBody events = 3;
+}
+
+message PushAck {
+  string batch_id = 1;
+  uint32 accepted = 2;
+  uint32 duplicates = 3;
+  repeated Rejected rejected = 4;
+  uint64 acknowledged_seq = 5;
+  SlowDown slow_down = 6;
+}
+
+message Rejected {
+  uint32 index = 1;
+  string code = 2;
+}
+
+message SlowDown {
+  uint32 retry_after_ms = 1;
+}

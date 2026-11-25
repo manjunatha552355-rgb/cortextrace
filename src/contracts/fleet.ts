@@ -1,0 +1,439 @@
+// Contract 5: fleet server API (items 17 to 22, 76 to 81, fleet kill of item 4, bundles of item 18).
+// One route table drives the OpenAPI 3.1 document (fleet-openapi.ts, docs/fleet-openapi.json) and gives the server
+// (WS-C) and the endpoint the zod schema of every request and response body. The endpoint <-> server streaming channel
+// is gRPC (proto/cortextrace/fleet/v1); every gRPC call has an HTTPS JSON fallback below with the same semantics.
+//
+// Conventions (spec "API and IPC conventions"):
+// - HTTPS only, TLS 1.3 only, no plaintext listener. Paths under /v2.
+// - Endpoints authenticate with mTLS device certificates; humans with OIDC access tokens; integrations with scoped
+//   API keys (`ctk_` prefix, stored argon2id-hashed, shown once).
+// - Tenant comes from the authenticated principal (device certificate, token, key), never from a path, query or body.
+//   An id that belongs to another tenant answers 404, exactly like a missing one.
+// - Identity fields (tenant_id, device_id) in device uploads are overwritten from the certificate.
+// - Errors: {"error": {"code", "message", "request_id"}}; every response carries X-Request-Id.
+// - Lists: ?cursor=&limit= (1..500, default 100) -> {items, next_cursor}.
+// - Writes take Idempotency-Key (UUID or 16..128 [A-Za-z0-9_-]); a replay with the same key and body returns the
+//   first response; the same key with a different body is 409 idempotency_conflict. Keys are kept 24 hours.
+// - Real-time: WebSocket /v2/stream with topic subscriptions (STREAM_TOPICS).
+import { z } from 'zod';
+import { eventSchema, SEVERITIES, AUDIT_CATEGORIES, DEVICE_ACTIONS } from '../core/schema.ts';
+import { ACTION_KINDS } from '../gate/action.ts';
+import { GATE_DECISIONS } from '../gate/policy.ts';
+import { BUNDLE_SCOPE_TYPES, PRIVILEGED_CAPABILITIES, SIGNED_PAYLOAD_TYPES, signedEnvelopeSchema } from './policy.ts';
+import { MAX_PAGE } from './storage.ts';
+
+// ---------- primitives ----------
+const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/);
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+const ms = z.number().int().nonnegative();
+const reason = z.string().trim().min(1).max(2000);
+const tags = z.array(z.string().min(1).max(64).regex(/^[a-z0-9._:-]+$/)).max(50);
+const pem = (label: string) => z.string().max(16_384).regex(new RegExp(`^-----BEGIN ${label}-----[\\s\\S]+-----END ${label}-----\\s*$`));
+const b64 = z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/);
+
+export const ROLES = ['owner', 'admin', 'policy_admin', 'responder', 'analyst', 'approver', 'auditor', 'executive', 'developer'] as const;
+export type Role = (typeof ROLES)[number];
+
+export const ERROR_CODES = [
+  'bad_request', 'validation_failed', 'unauthenticated', 'forbidden', 'not_found', 'conflict', 'idempotency_conflict', 'payload_too_large',
+  'unsupported_encoding', 'rate_limited', 'quota_exceeded', 'step_up_required', 'second_approver_required', 'typed_confirmation_mismatch',
+  'enrolment_token_invalid', 'certificate_revoked', 'signature_invalid', 'sequence_rollback', 'chain_gap', 'query_too_large', 'internal', 'unavailable',
+] as const;
+export const errorSchema = z.strictObject({ error: z.strictObject({ code: z.enum(ERROR_CODES), message: z.string().max(2000), request_id: z.string().min(1).max(128) }) });
+export type FleetError = z.infer<typeof errorSchema>;
+
+export const pageQuery = z.strictObject({ cursor: z.string().max(512).optional(), limit: z.coerce.number().int().min(1).max(MAX_PAGE).optional() });
+export const page = <T extends z.ZodType>(item: T) => z.strictObject({ items: z.array(item).max(MAX_PAGE), next_cursor: z.string().max(512).nullable() });
+export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** Which devices (and sessions) a command or rollout targets. At least one field. */
+export const selectorSchema = z.strictObject({
+  device_ids: z.array(id).max(10_000).optional(), device_tags: tags.optional(), groups: z.array(id).max(100).optional(),
+  agent_types: z.array(z.string().min(1).max(64)).max(100).optional(), session_ids: z.array(z.string().min(1).max(200)).max(1000).optional(),
+}).refine((s) => Object.values(s).some((v) => Array.isArray(v) && v.length > 0), 'selector needs at least one target');
+
+// ---------- enrolment and devices (item 17) ----------
+export const OS = ['windows', 'macos', 'linux'] as const;
+export const DEVICE_MODES = ['managed', 'work_profile', 'headless'] as const;
+export const enrolmentTokenCreate = z.strictObject({
+  tags, mode: z.enum(DEVICE_MODES), max_uses: z.number().int().min(1).max(100_000), expires_at: ms, note: z.string().max(500).optional(),
+});
+export const enrolmentToken = z.strictObject({
+  token_id: id, tags, mode: z.enum(DEVICE_MODES), max_uses: z.number().int(), used: z.number().int(), expires_at: ms, created_by: z.string(), created_at: ms,
+  /** only in the create response, never again (stored hashed) */
+  token: z.string().min(32).max(256).optional(),
+  install_commands: z.partialRecord(z.enum(OS), z.string().max(4000)).optional(),
+});
+export const enrolRequest = z.strictObject({
+  token: z.string().min(32).max(256),
+  /** PKCS#10, key generated in the OS keystore (TPM / Secure Enclave where available), never exported */
+  csr_pem: pem('CERTIFICATE REQUEST'),
+  device: z.strictObject({
+    hostname: z.string().min(1).max(255), os: z.enum(OS), os_version: z.string().max(64), arch: z.string().max(32),
+    hardware_serial_sha256: sha256.nullable(), engine_version: z.string().max(32), sensor_version: z.string().max(32).nullable(),
+  }),
+});
+export const serverKey = z.strictObject({ key_id: id, alg: z.literal('Ed25519'), public_key: b64, purposes: z.array(z.enum(SIGNED_PAYLOAD_TYPES)).min(1), not_after: ms.nullable() });
+export const certificateResponse = z.strictObject({
+  certificate_pem: pem('CERTIFICATE'), chain_pem: z.string().max(65_536), serial: z.string().max(64), not_after: ms,
+  /** renew from here on (20 days into a 30-day certificate) */
+  renew_after: ms,
+});
+export const enrolResponse = certificateResponse.extend({
+  device_id: id, tenant_id: id,
+  /** keys that sign bundles, commands and approval verdicts; pinned by the endpoint, rotated only through a bundle signed by a current key */
+  server_keys: z.array(serverKey).min(1).max(16),
+  grpc_endpoint: z.url({ protocol: /^https$/ }), https_endpoint: z.url({ protocol: /^https$/ }),
+});
+export const renewRequest = z.strictObject({ csr_pem: pem('CERTIFICATE REQUEST') });
+export const deviceSchema = z.strictObject({
+  device_id: id, hostname: z.string(), os: z.enum(OS), os_version: z.string(), mode: z.enum(DEVICE_MODES), owner_user_id: id.nullable(), tags,
+  status: z.enum(['active', 'stale', 'revoked', 'retired']), isolation_state: z.enum(['none', 'isolating', 'isolated', 'releasing']),
+  cert_fingerprint: sha256.nullable(), cert_not_after: ms.nullable(), last_seen: ms.nullable(), engine_version: z.string().nullable(),
+  sensor_version: z.string().nullable(), sensor_capabilities: z.array(z.enum(PRIVILEGED_CAPABILITIES)), bundle_sha256: sha256.nullable(),
+  health_score: z.number().min(0).max(100).nullable(), mdm_id: z.string().nullable(), mdm_compliant: z.boolean().nullable(),
+  created_at: ms, updated_at: ms,
+});
+export const deviceListQuery = pageQuery.extend({
+  health: z.enum(['healthy', 'needs_attention', 'at_risk']).optional(), os: z.enum(OS).optional(), group: id.optional(), tag: z.string().max(64).optional(),
+  status: z.enum(['active', 'stale', 'revoked', 'retired']).optional(),
+});
+
+// ---------- policies (item 2, server side) and bundles (item 18) ----------
+export const policyWrite = z.strictObject({ yaml: z.string().min(1).max(256 * 1024), comment: reason });
+export const policySummary = z.strictObject({
+  policy_id: z.string(), name: z.string(), version: z.number().int(), mode: z.enum(['enforce', 'dry_run', 'disabled']), decision: z.enum(GATE_DECISIONS),
+  scope: z.record(z.string(), z.array(z.string())), updated_at: ms, updated_by: z.string(), hits_24h: z.number().int().nonnegative(),
+});
+export const policyVersion = z.strictObject({ policy_id: z.string(), version: z.number().int(), yaml: z.string(), sha256, signature: b64.nullable(), change_comment: z.string(), author: z.string(), created_at: ms });
+export const policySaveResult = z.strictObject({ saved: z.array(z.strictObject({ policy_id: z.string(), version: z.number().int() })), warnings: z.array(z.string()) });
+export const policyTest = z.union([z.strictObject({ event_id: id }), z.strictObject({ event: eventSchema })]);
+export const policyTestResult = z.strictObject({ decision: z.enum(GATE_DECISIONS), matched: z.array(z.string()), winner: z.string().nullable(), explanation: z.string() });
+
+export const bundleBuild = z.strictObject({
+  scope: z.strictObject({ type: z.enum(BUNDLE_SCOPE_TYPES), id }), priority: z.number().int().min(0).max(100_000), comment: reason,
+});
+export const BUNDLE_STATUSES = ['built', 'rolling_out', 'active', 'rolled_back', 'superseded'] as const;
+export const bundleSummary = z.strictObject({
+  bundle_id: id, sha256, sequence: z.number().int().positive(), scope: z.strictObject({ type: z.enum(BUNDLE_SCOPE_TYPES), id }),
+  status: z.enum(BUNDLE_STATUSES), created_by: z.string(), created_at: ms,
+});
+export const rolloutRequest = z.strictObject({
+  /** for example [{percent: 5, selector: {groups: ["canary"]}}, {percent: 100}] */
+  stages: z.array(z.strictObject({ percent: z.number().int().min(1).max(100), selector: selectorSchema.optional(), min_soak_s: z.number().int().min(0).max(604_800).default(600) })).min(1).max(10),
+  auto_rollback_multiplier: z.number().min(1).max(100).default(3),
+});
+export const bundleStatus = bundleSummary.extend({
+  stages: z.array(z.strictObject({ percent: z.number().int(), state: z.enum(['pending', 'active', 'done', 'rolled_back']), applied: z.number().int(), pending: z.number().int(), errors: z.number().int() })),
+  block_rate: z.number().nonnegative().nullable(), baseline_block_rate: z.number().nonnegative().nullable(),
+});
+export const deviceBundles = z.strictObject({ bundles: z.array(signedEnvelopeSchema).max(64) });
+export const BUNDLE_APPLY_ERRORS = ['signature_invalid', 'sequence_rollback', 'schema_too_new', 'policy_invalid', 'sha256_mismatch', 'expired'] as const;
+export const bundleState = z.strictObject({
+  states: z.array(z.strictObject({ bundle_sha256: sha256, sequence: z.number().int().positive(), applied_at: ms.nullable(), error: z.enum(BUNDLE_APPLY_ERRORS).nullable() })).min(1).max(64),
+});
+
+// ---------- commands: fleet kill and device actions (items 4, 62, 69, 70) ----------
+export const COMMAND_TYPES = DEVICE_ACTIONS;
+export type CommandType = (typeof COMMAND_TYPES)[number];
+/** Types that need a second approver (two-person rule), on top of `kill.fleet_requires_second_approver` above 10 devices. */
+export const TWO_PERSON_COMMANDS: readonly CommandType[] = ['wipe_selective', 'wipe_full_mdm'];
+/** Types that need step-up authentication and a typed confirmation of the target name. */
+export const CRITICAL_COMMANDS: readonly CommandType[] = ['wipe_selective', 'wipe_full_mdm', 'isolate'];
+export const commandParams = z.strictObject({ lock_message: z.string().max(200).optional(), pid: z.number().int().positive().optional(), allow_hosts: z.array(z.string().max(253)).max(50).optional() });
+export const commandCreate = z.strictObject({
+  type: z.enum(COMMAND_TYPES), selector: selectorSchema, reason, params: commandParams.default({}),
+  /** user id of the required second approver; null lets any eligible approver confirm */
+  second_approver: id.nullable().default(null),
+  /** the device name (single device) or the number of targeted devices (fleet-wide), typed by the issuer */
+  typed_confirmation: z.string().max(255).optional(),
+  /** kill: 24 hours (spec item 4); device actions: up to 30 days (item 69) */
+  expires_in_s: z.number().int().min(60).max(30 * 86_400).optional(),
+});
+export const deviceActionCreate = z.strictObject({ type: z.enum(COMMAND_TYPES), reason, params: commandParams.default({}), second_approver: id.nullable().default(null), typed_confirmation: z.string().max(255).optional() });
+export const COMMAND_STATUSES = ['pending_approval', 'queued', 'delivering', 'done', 'expired', 'cancelled'] as const;
+export const commandSchema = z.strictObject({
+  command_id: id, type: z.enum(COMMAND_TYPES), selector: z.record(z.string(), z.array(z.string())), reason: z.string(), params: commandParams,
+  issued_by: z.string(), second_approver: z.string().nullable(), approved_by: z.string().nullable(), status: z.enum(COMMAND_STATUSES),
+  created_at: ms, expires_at: ms, cancel_until: ms.nullable(),
+  devices: z.strictObject({ total: z.number().int(), applied: z.number().int(), failed: z.number().int(), pending: z.number().int() }),
+});
+export const COMMAND_RESULT_STATUSES = ['received', 'applied', 'failed', 'rejected', 'expired'] as const;
+export const commandResult = z.strictObject({ status: z.enum(COMMAND_RESULT_STATUSES), detail: z.string().max(2000), at: ms });
+export const commandDeviceResult = commandResult.extend({ device_id: id });
+/**
+ * Payload of a signed `command` envelope. The endpoint applies it only if its own device_id is listed (or one of its
+ * tags matches and device_ids is empty), it has not expired, the command_id was not seen before, and for a
+ * TWO_PERSON_COMMANDS type approved_by is set and differs from issued_by.
+ */
+export const fleetCommandSchema = z.strictObject({
+  command_id: id, tenant_id: id, type: z.enum(COMMAND_TYPES), device_ids: z.array(id).max(10_000), device_tags: tags,
+  session_ids: z.array(z.string().max(200)).max(1000), agent_types: z.array(z.string().max(64)).max(100), params: commandParams,
+  issued_by: z.string().min(1).max(200), approved_by: z.string().max(200).nullable(), reason, issued_at: ms, expires_at: ms, nonce: z.string().min(16).max(64),
+});
+export type FleetCommand = z.infer<typeof fleetCommandSchema>;
+export const deviceCommands = z.strictObject({ commands: z.array(signedEnvelopeSchema).max(100) });
+
+// ---------- ingest (items 17, 22, 35) ----------
+/** Wire limits: 1 MB compressed (gzip or zstd), 8 MB decompressed, 5000 events per batch. */
+export const INGEST_LIMITS = { max_wire_bytes: 1024 * 1024, max_decoded_bytes: 8 * 1024 * 1024, max_events: 5000, encodings: ['gzip', 'zstd'] } as const;
+export const ingestBatch = z.strictObject({
+  /** equals the Idempotency-Key header */
+  batch_id: z.string().regex(IDEMPOTENCY_KEY),
+  /** strictly increasing per device; a gap is flagged (item 81 "device lost before shipping") */
+  device_seq: z.number().int().nonnegative(),
+  events: z.array(eventSchema).min(1).max(INGEST_LIMITS.max_events),
+});
+export const ingestResult = z.strictObject({
+  accepted: z.number().int().nonnegative(), duplicates: z.number().int().nonnegative(),
+  rejected: z.array(z.strictObject({ index: z.number().int().nonnegative(), code: z.enum(['validation_failed', 'too_old', 'too_new', 'quota_exceeded']) })).max(INGEST_LIMITS.max_events),
+  acknowledged_seq: z.number().int().nonnegative(),
+});
+export const ciTokenExchange = z.strictObject({ provider: z.enum(['github', 'gitlab', 'kubernetes']), id_token: z.string().min(20).max(16_384), audience: z.string().max(255) });
+export const ciTokenResponse = z.strictObject({ access_token: z.string(), token_type: z.literal('Bearer'), expires_in: z.number().int().positive().max(3600), workload_id: id });
+
+// ---------- consent, escalation (items 76 to 79) ----------
+export const CONSENT_STATUSES = ['given', 'withdrawn', 'expired', 'superseded'] as const;
+export const consentRecord = z.strictObject({
+  consent_id: id, user_id: id, notice_version: z.string().min(1).max(64), notice_sha256: sha256, language: z.string().max(16),
+  /** one entry per itemised choice; none pre-ticked */
+  choices: z.record(z.string().max(64), z.boolean()), status: z.enum(CONSENT_STATUSES), method: z.enum(['click', 'mdm', 'admin_on_behalf']),
+  given_at: ms.nullable(), withdrawn_at: ms.nullable(), app_version: z.string().max(32),
+  /** Ed25519 by the device key over canonical(record without device_signature) */
+  device_signature: b64,
+  /** only when the user chose to share it (item 79 fair process) */
+  shared_comment: z.string().max(2000).nullable(),
+});
+export const consentView = consentRecord.extend({ device_id: id, audit_seq: z.number().int().positive(), received_at: ms });
+export const consentListQuery = pageQuery.extend({ user: id.optional(), device: id.optional(), status: z.enum(CONSENT_STATUSES).optional(), notice_version: z.string().max(64).optional() });
+export const ESCALATION_TRIGGERS = ['baseline_consent_withdrawn', 'personal_consent_withdrawn', 'optional_consent_withdrawn', 'protection_disabled', 'tamper', 'device_silent'] as const;
+export const escalationSchema = z.strictObject({
+  escalation_id: id, trigger: z.enum(ESCALATION_TRIGGERS), user_id: id.nullable(), device_id: id.nullable(), notified: z.array(z.string()),
+  status: z.enum(['open', 'acknowledged', 'resolved']), acknowledged_by: z.string().nullable(),
+  resolution: z.enum(['re_consented', 'exception_granted', 'device_retired', 'other']).nullable(), created_at: ms, resolved_at: ms.nullable(), sla_due_at: ms,
+});
+export const escalationAck = z.strictObject({ note: z.string().max(2000).optional() });
+export const escalationResolve = z.strictObject({ resolution: z.enum(['re_consented', 'exception_granted', 'device_retired', 'other']), note: reason, exception_expires_at: ms.optional() });
+
+// ---------- audit chain shipping (items 28, 80, 81) ----------
+export const auditEntryWire = z.strictObject({
+  seq: z.number().int().positive(), ts: ms, tenant_id: z.string().nullable(),
+  actor: z.strictObject({ type: z.enum(['user', 'device', 'system']), id: z.string(), role: z.string().nullable(), via: z.string() }),
+  action: z.string(), category: z.enum(AUDIT_CATEGORIES), target: z.string(), subject: z.string().nullable(), before: z.unknown(), after: z.unknown(),
+  reason: z.string().nullable(), request_id: z.string(), links: z.record(z.string(), z.union([z.string(), z.number()])), prev_hash: sha256, hash: sha256,
+});
+export const auditSegment = z.strictObject({
+  /** hash of the entry before entries[0] (genesis = 64 zeros): the server rejects a segment that does not continue its copy */
+  prev_hash: sha256, entries: z.array(auditEntryWire).min(1).max(5000),
+  /** device-key Ed25519 signature over `${last.seq}:${last.hash}` */
+  head_signature: b64,
+});
+export const auditAck = z.strictObject({ acknowledged_seq: z.number().int().nonnegative(), head_hash: sha256 });
+export const auditListQuery = pageQuery.extend({ actor: z.string().max(200).optional(), action: z.string().max(100).optional(), category: z.enum(AUDIT_CATEGORIES).optional(), subject: z.string().max(200).optional(), device: id.optional() });
+export const auditVerifyRequest = z.strictObject({ device_id: id.nullable().default(null) });
+export const auditVerifyResult = z.strictObject({ ok: z.boolean(), checked: z.number().int(), head_seq: z.number().int(), head_hash: sha256, first_bad_seq: z.number().int().nullable(), problems: z.array(z.strictObject({ code: z.string(), seq: z.number().int().nullable(), message: z.string() })) });
+export const auditExportQuery = z.strictObject({ from: z.coerce.number().int().nonnegative(), to: z.coerce.number().int().nonnegative() });
+
+// ---------- approvals inbox (items 3, 56) ----------
+export const APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired', 'abandoned'] as const;
+export const approvalForward = z.strictObject({
+  /** the endpoint's approval id; the server keeps it, so the verdict maps straight back */
+  approval_id: id, decision_id: id, severity: z.enum(SEVERITIES), risk_score: z.number().min(0).max(100),
+  action: z.strictObject({ kind: z.enum(ACTION_KINDS), target: z.string().max(1024), tool_name: z.string().max(200).nullable() }),
+  agent_type: z.string().max(64), session_id: z.string().max(200).nullable(), user_id: id.nullable(),
+  rule_ids: z.array(z.string()).max(200), policy_ids: z.array(z.string()).max(200), approvers: z.array(z.string().max(200)).max(50),
+  explanation: z.strictObject({ what: z.string().max(500), why: z.string().max(1000), next: z.string().max(500) }), expires_at: ms,
+});
+export const approvalSchema = approvalForward.extend({
+  device_id: id, status: z.enum(APPROVAL_STATUSES), approver: z.string().nullable(), channel: z.enum(['desktop', 'console', 'slack', 'teams', 'mobile']).nullable(),
+  reason: z.string().nullable(), asked_info: z.array(z.strictObject({ question: z.string(), asked_by: z.string(), at: ms, answer: z.string().nullable() })),
+  escalation_level: z.number().int().nonnegative(), created_at: ms, decided_at: ms.nullable(),
+});
+export const approvalListQuery = pageQuery.extend({ status: z.enum(APPROVAL_STATUSES).optional(), device: id.optional(), severity: z.enum(SEVERITIES).optional() });
+/** reason is required for deny and for approving HIGH or CRITICAL (server checks the approval's severity) */
+export const approvalApprove = z.strictObject({ reason: z.string().trim().max(2000).optional(), scope: z.enum(['once', 'session']).default('once') });
+export const approvalDeny = z.strictObject({ reason });
+export const approvalAskInfo = z.strictObject({ question: z.string().trim().min(1).max(1000) });
+/** Payload of a signed `approval_verdict` envelope sent back to the device that forwarded the approval. */
+export const approvalVerdictSchema = z.strictObject({
+  approval_id: id, device_id: id, tenant_id: id, verdict: z.enum(['allow_once', 'allow_session', 'deny']), approver: z.string().min(1).max(200),
+  reason: z.string().max(2000).nullable(), decided_at: ms, expires_at: ms, nonce: z.string().min(16).max(64),
+});
+
+// ---------- backups and legal holds (item 81) ----------
+export const backupRun = z.strictObject({ backup_id: id, type: z.enum(['postgres', 'clickhouse', 'audit_anchors', 'evidence', 'endpoint_logs']), started_at: ms, finished_at: ms.nullable(), size: z.number().int().nonnegative(), location: z.string(), status: z.enum(['running', 'ok', 'failed']), verified: z.boolean() });
+export const backupVerify = z.strictObject({ backup_id: id.optional() });
+export const jobAccepted = z.strictObject({ job_id: id, status: z.literal('queued') });
+export const legalHoldCreate = z.strictObject({ scope: z.strictObject({ users: z.array(id).max(1000).optional(), devices: z.array(id).max(1000).optional(), incidents: z.array(id).max(1000).optional() }), reason });
+export const legalHold = legalHoldCreate.extend({ hold_id: id, created_by: z.string(), created_at: ms, released_at: ms.nullable() });
+export const legalHoldRelease = z.strictObject({ reason });
+
+// ---------- identity, tenants, API keys (items 19, 20, 58) ----------
+export const meSchema = z.strictObject({
+  user_id: id, email: z.email(), tenant_id: id, tenants: z.array(z.strictObject({ tenant_id: id, name: z.string() })),
+  roles: z.array(z.enum(ROLES)), permissions: z.array(z.string()), default_view: z.enum(['analyst', 'developer', 'executive']),
+});
+export const switchTenant = z.strictObject({ tenant_id: id });
+export const tokenResponse = z.strictObject({ access_token: z.string(), token_type: z.literal('Bearer'), expires_in: z.number().int().positive() });
+export const tenantCreate = z.strictObject({ name: z.string().min(1).max(200), region: z.string().max(32), parent_tenant_id: id.nullable().default(null), quotas: z.record(z.string(), z.number().int().nonnegative()).default({}) });
+export const tenantSchema = tenantCreate.extend({ tenant_id: id, plan: z.string(), kms_key_id: z.string().nullable(), created_at: ms });
+export const API_KEY_SCOPES = ['ingest', 'read', 'export', 'approvals', 'commands', 'policies', 'admin'] as const;
+export const apiKeyCreate = z.strictObject({ name: z.string().min(1).max(200), scopes: z.array(z.enum(API_KEY_SCOPES)).min(1), expires_at: ms.nullable() });
+export const apiKeySchema = z.strictObject({
+  key_id: id, name: z.string(), scopes: z.array(z.enum(API_KEY_SCOPES)), prefix: z.string().regex(/^ctk_[A-Za-z0-9]{4,12}$/), created_by: z.string(), created_at: ms,
+  expires_at: ms.nullable(), last_used_at: ms.nullable(), revoked_at: ms.nullable(),
+  /** only in the create response; stored as argon2id */
+  secret: z.string().regex(/^ctk_[A-Za-z0-9_-]{32,128}$/).optional(),
+});
+export const roleBindingCreate = z.strictObject({ subject: z.string().min(1).max(200).regex(/^(user|group):.+$/), role: z.enum(ROLES), scope: z.strictObject({ type: z.enum(['tenant', 'device_group', 'business_unit']), id: id.nullable() }) });
+export const roleBinding = roleBindingCreate.extend({ binding_id: id, created_by: z.string(), created_at: ms });
+
+// ---------- query (item 21) ----------
+export const eventFilters = z.strictObject({
+  agent_types: z.array(z.string().max(64)).max(50).optional(), device_ids: z.array(id).max(500).optional(), user_ids: z.array(id).max(500).optional(),
+  session_ids: z.array(z.string().max(200)).max(500).optional(), event_types: z.array(z.string().max(64)).max(64).optional(),
+  min_severity: z.enum(SEVERITIES).optional(), decision: z.enum(['allow', 'deny', 'ask', 'none']).optional(), attack: z.array(z.string().max(32)).max(32).optional(),
+  search: z.string().max(200).optional(),
+});
+export const queryRequest = z.strictObject({
+  from: ms, to: ms, filters: eventFilters.default({}), group_by: z.array(z.enum(['agent_type', 'device_id', 'user_id', 'event_type', 'severity', 'hour', 'day'])).max(3).optional(),
+  /** confirm a query the cost guard refused (query_too_large) */
+  confirm_large: z.boolean().default(false), cursor: z.string().max(512).optional(), limit: z.number().int().min(1).max(MAX_PAGE).default(100),
+});
+export const queryResponse = z.strictObject({
+  items: z.array(eventSchema).max(MAX_PAGE), buckets: z.array(z.strictObject({ key: z.record(z.string(), z.union([z.string(), z.number()])), count: z.number().int() })).optional(),
+  next_cursor: z.string().nullable(), scanned_rows: z.number().int().nonnegative(),
+});
+export const eventListQuery = pageQuery.extend({ from: z.coerce.number().int().optional(), to: z.coerce.number().int().optional(), agent: z.string().max(64).optional(), device: id.optional(), user: id.optional(), min_severity: z.enum(SEVERITIES).optional(), type: z.string().max(64).optional() });
+
+// ---------- inbound integration callbacks (item 26) ----------
+export const INTEGRATION_TYPES = ['slack', 'teams', 'jira', 'servicenow', 'pagerduty', 'canary'] as const;
+
+// ---------- WebSocket /v2/stream ----------
+export const STREAM_TOPICS = ['events', 'approvals', 'alerts', 'incidents', 'devices', 'commands', 'bundles', 'escalations', 'posture'] as const;
+export const streamClientMessage = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('subscribe'), id: z.string().max(64), topics: z.array(z.strictObject({ topic: z.enum(STREAM_TOPICS), filter: eventFilters.optional() })).min(1).max(STREAM_TOPICS.length) }),
+  z.strictObject({ type: z.literal('unsubscribe'), id: z.string().max(64), topics: z.array(z.enum(STREAM_TOPICS)).min(1) }),
+  z.strictObject({ type: z.literal('ping'), id: z.string().max(64) }),
+]);
+export const streamServerMessage = z.discriminatedUnion('type', [
+  /** seq is per connection and gap-free; a client that sees a gap re-reads the list route */
+  z.strictObject({ type: z.literal('message'), topic: z.enum(STREAM_TOPICS), seq: z.number().int().nonnegative(), data: z.record(z.string(), z.unknown()) }),
+  z.strictObject({ type: z.literal('ack'), id: z.string() }),
+  z.strictObject({ type: z.literal('pong'), id: z.string() }),
+  z.strictObject({ type: z.literal('error'), id: z.string().nullable(), error: errorSchema.shape.error }),
+  /** server is shedding load (backpressure); the client reconnects after retry_after_ms */
+  z.strictObject({ type: z.literal('overloaded'), retry_after_ms: z.number().int().positive() }),
+]);
+
+// ---------- route table ----------
+export type Auth = 'device' | 'user' | 'api_key' | 'none' | 'signed_callback';
+export interface FleetRoute {
+  method: 'get' | 'post' | 'put' | 'delete';
+  path: string;
+  op: string;
+  tag: string;
+  summary: string;
+  items: number[];
+  auth: Auth[];
+  /** roles allowed for user and api_key principals; empty for device-only routes */
+  roles: Role[];
+  query?: z.ZodObject;
+  body?: z.ZodType;
+  /** null: 204 No Content; 'ndjson': a signed JSONL stream; 'redirect': 302 */
+  response: z.ZodType | null | 'ndjson' | 'redirect';
+  status?: 200 | 201 | 202;
+  /** writes: required unless the caller is a third party that cannot send it (OIDC, provider callbacks) */
+  idempotency?: 'required' | 'optional';
+  step_up?: boolean;
+  description?: string;
+}
+
+const R = { admin: ['owner', 'admin'] as Role[], policy: ['owner', 'admin', 'policy_admin'] as Role[], respond: ['owner', 'admin', 'responder'] as Role[], read: ['owner', 'admin', 'policy_admin', 'responder', 'analyst', 'auditor'] as Role[], audit: ['owner', 'admin', 'auditor'] as Role[], approve: ['owner', 'admin', 'responder', 'approver'] as Role[] };
+const human: Auth[] = ['user', 'api_key'];
+const write = { idempotency: 'required' as const };
+
+export const FLEET_ROUTES: FleetRoute[] = [
+  // health
+  { method: 'get', path: '/healthz', op: 'healthz', tag: 'meta', summary: 'Liveness', items: [17], auth: ['none'], roles: [], response: z.strictObject({ ok: z.literal(true) }) },
+  { method: 'get', path: '/readyz', op: 'readyz', tag: 'meta', summary: 'Readiness (database, queue, object store reachable)', items: [17], auth: ['none'], roles: [], response: z.strictObject({ ok: z.boolean(), checks: z.record(z.string(), z.boolean()) }) },
+  // enrolment and devices
+  { method: 'post', path: '/v2/enrolment-tokens', op: 'createEnrolmentToken', tag: 'enrolment', summary: 'Create an enrolment token (shown once, stored hashed)', items: [17, 49], auth: human, roles: R.admin, body: enrolmentTokenCreate, response: enrolmentToken, status: 201, ...write },
+  { method: 'get', path: '/v2/enrolment-tokens', op: 'listEnrolmentTokens', tag: 'enrolment', summary: 'List enrolment tokens', items: [17], auth: human, roles: R.admin, query: pageQuery, response: page(enrolmentToken) },
+  { method: 'post', path: '/v2/enrol', op: 'enrol', tag: 'enrolment', summary: 'Enrol a device: enrolment token and CSR in, 30-day device certificate out', items: [17], auth: ['none'], roles: [], body: enrolRequest, response: enrolResponse, status: 201, ...write, description: 'Server-authenticated TLS only (the device has no certificate yet). The token is the credential: single or multi-use with a device cap and expiry, bound to a tenant and tags. Rate limited per source address.' },
+  { method: 'post', path: '/v2/devices/self/renew', op: 'renewCertificate', tag: 'enrolment', summary: 'Renew the device certificate (from 20 days into its 30)', items: [17], auth: ['device'], roles: [], body: renewRequest, response: certificateResponse, ...write },
+  { method: 'get', path: '/v2/devices', op: 'listDevices', tag: 'devices', summary: 'Devices', items: [17, 63], auth: human, roles: R.read, query: deviceListQuery, response: page(deviceSchema) },
+  { method: 'get', path: '/v2/devices/{id}', op: 'getDevice', tag: 'devices', summary: 'One device', items: [17, 63], auth: human, roles: R.read, response: deviceSchema },
+  { method: 'post', path: '/v2/devices/{id}/revoke', op: 'revokeDevice', tag: 'devices', summary: 'Revoke a device certificate (refused within 60 s on every node)', items: [17], auth: human, roles: R.admin, body: z.strictObject({ reason }), response: deviceSchema, ...write },
+  // policies
+  { method: 'get', path: '/v2/policies', op: 'listPolicies', tag: 'policies', summary: 'Policies', items: [2], auth: human, roles: R.read, query: pageQuery, response: page(policySummary) },
+  { method: 'post', path: '/v2/policies', op: 'createPolicies', tag: 'policies', summary: 'Create policies from YAML (lint, regex safety, shadowing, 7-day test run)', items: [2], auth: human, roles: R.policy, body: policyWrite, response: policySaveResult, status: 201, ...write },
+  { method: 'put', path: '/v2/policies/{id}', op: 'updatePolicy', tag: 'policies', summary: 'New version of a policy (weakening needs a reason; disabling an enforce policy needs a second approver when separation of duties is on)', items: [2], auth: human, roles: R.policy, body: policyWrite.extend({ reason: reason.optional() }), response: policySaveResult, ...write },
+  { method: 'get', path: '/v2/policies/{id}/versions', op: 'listPolicyVersions', tag: 'policies', summary: 'Version history', items: [2], auth: human, roles: R.read, query: pageQuery, response: page(policyVersion) },
+  { method: 'post', path: '/v2/policies/{id}/test', op: 'testPolicy', tag: 'policies', summary: 'Decide an event or past event id against this policy', items: [2], auth: human, roles: R.policy, body: policyTest, response: policyTestResult, idempotency: 'optional' },
+  { method: 'post', path: '/v2/policies/{id}/promote', op: 'promotePolicy', tag: 'policies', summary: 'Promote dry_run to enforce', items: [2], auth: human, roles: R.policy, body: z.strictObject({ comment: reason }), response: policySaveResult, ...write },
+  { method: 'post', path: '/v2/policies/{id}/rollback', op: 'rollbackPolicy', tag: 'policies', summary: 'Restore an earlier version as a new version', items: [2], auth: human, roles: R.policy, body: z.strictObject({ version: z.number().int().positive(), comment: reason, reason: reason.optional() }), response: policySaveResult, ...write },
+  // bundles
+  { method: 'post', path: '/v2/bundles/build', op: 'buildBundle', tag: 'bundles', summary: 'Compile and sign a bundle for a scope (Ed25519, tenant signing key in KMS/HSM)', items: [18], auth: human, roles: R.policy, body: bundleBuild, response: bundleSummary, status: 201, ...write },
+  { method: 'post', path: '/v2/bundles/{id}/rollout', op: 'rolloutBundle', tag: 'bundles', summary: 'Staged rollout (canary percentages, automatic rollback multiplier)', items: [18], auth: human, roles: R.policy, body: rolloutRequest, response: bundleStatus, ...write },
+  { method: 'post', path: '/v2/bundles/{id}/rollback', op: 'rollbackBundle', tag: 'bundles', summary: 'Roll back to the previous bundle (re-signed with a higher sequence)', items: [18], auth: human, roles: R.policy, body: z.strictObject({ reason }), response: bundleStatus, ...write },
+  { method: 'get', path: '/v2/bundles/{id}/status', op: 'getBundleStatus', tag: 'bundles', summary: 'Rollout progress and per-stage device counts', items: [18], auth: human, roles: R.read, response: bundleStatus },
+  { method: 'get', path: '/v2/devices/self/bundles', op: 'getDeviceBundles', tag: 'device-channel', summary: 'HTTPS fallback of PolicyService.Watch: the signed bundles that apply to this device', items: [18], auth: ['device'], roles: [], response: deviceBundles },
+  { method: 'post', path: '/v2/devices/self/bundle-state', op: 'reportBundleState', tag: 'device-channel', summary: 'Report applied bundle hashes and apply errors', items: [18], auth: ['device'], roles: [], body: bundleState, response: null, ...write },
+  // commands
+  { method: 'post', path: '/v2/commands', op: 'createCommand', tag: 'commands', summary: 'Fleet command: kill, lock, wipe, isolate, release (signed, second approver per TWO_PERSON_COMMANDS and above 10 devices)', items: [4, 69, 70], auth: human, roles: R.respond, body: commandCreate, response: commandSchema, status: 202, step_up: true, ...write },
+  { method: 'get', path: '/v2/commands/{id}', op: 'getCommand', tag: 'commands', summary: 'Command with per-device counts', items: [4], auth: human, roles: R.read, response: commandSchema },
+  { method: 'get', path: '/v2/commands/{id}/results', op: 'listCommandResults', tag: 'commands', summary: 'Per-device results', items: [4, 69], auth: human, roles: R.read, query: pageQuery, response: page(commandDeviceResult) },
+  { method: 'post', path: '/v2/commands/{id}/approve', op: 'approveCommand', tag: 'commands', summary: 'Second approver confirms (must not be the issuer)', items: [4, 69], auth: ['user'], roles: R.respond, body: z.strictObject({ reason }), response: commandSchema, step_up: true, ...write },
+  { method: 'post', path: '/v2/commands/{id}/cancel', op: 'cancelCommand', tag: 'commands', summary: 'Cancel a queued command (wipes: within the 10-minute cancel window)', items: [69], auth: human, roles: R.respond, body: z.strictObject({ reason }), response: commandSchema, ...write },
+  { method: 'post', path: '/v2/devices/{id}/actions', op: 'createDeviceAction', tag: 'commands', summary: 'Device action (lock, wipe, isolate, release) for one device; same rules as /v2/commands', items: [69, 70], auth: ['user'], roles: R.respond, body: deviceActionCreate, response: commandSchema, status: 202, step_up: true, ...write },
+  { method: 'get', path: '/v2/devices/self/commands', op: 'getDeviceCommands', tag: 'device-channel', summary: 'HTTPS fallback of CommandService.Watch: pending signed commands and approval verdicts', items: [4, 69], auth: ['device'], roles: [], response: deviceCommands },
+  { method: 'post', path: '/v2/devices/self/commands/{id}/result', op: 'reportCommandResult', tag: 'device-channel', summary: 'Acknowledge a command with its result', items: [4, 69], auth: ['device'], roles: [], body: commandResult, response: null, ...write },
+  // ingest
+  { method: 'post', path: '/v2/ingest/events', op: 'ingestEvents', tag: 'ingest', summary: 'HTTPS fallback of EventStream.Push: one event batch', items: [17, 22, 35], auth: ['device', 'api_key'], roles: ['owner', 'admin'], body: ingestBatch, response: ingestResult, ...write, description: 'Content-Encoding gzip or zstd; 1 MB on the wire, 8 MB decoded, 5000 events (413 beyond). Idempotency-Key = batch_id; event_id de-duplicates across batches (at-least-once). tenant_id and device_id are overwritten from the certificate. API keys need the ingest scope (CI workloads use a token from /v2/ci/token-exchange).' },
+  { method: 'post', path: '/v2/ci/token-exchange', op: 'ciTokenExchange', tag: 'ingest', summary: 'Exchange a CI or Kubernetes OIDC token for a short-lived ingest credential', items: [22], auth: ['none'], roles: [], body: ciTokenExchange, response: ciTokenResponse, idempotency: 'optional', description: 'The provider id_token is the credential (signature, issuer, audience and repo/namespace mapping verified).' },
+  { method: 'get', path: '/v2/events', op: 'listEvents', tag: 'query', summary: 'Events (activity feed)', items: [21, 53], auth: human, roles: R.read, query: eventListQuery, response: page(eventSchema) },
+  { method: 'get', path: '/v2/events/{id}', op: 'getEvent', tag: 'query', summary: 'One event', items: [21], auth: human, roles: R.read, response: eventSchema },
+  { method: 'post', path: '/v2/query', op: 'query', tag: 'query', summary: 'Structured query (no raw SQL), time-bounded, with a cost guard', items: [21], auth: human, roles: R.read, body: queryRequest, response: queryResponse, idempotency: 'optional' },
+  // consent and escalation
+  { method: 'post', path: '/v2/devices/self/consents', op: 'shipConsent', tag: 'device-channel', summary: 'Ship a consent record (append-only, linked into the audit chain)', items: [77, 78], auth: ['device'], roles: [], body: consentRecord, response: consentView, status: 201, ...write },
+  { method: 'get', path: '/v2/consents', op: 'listConsents', tag: 'consent', summary: 'Consent records (read-only for every role)', items: [77], auth: human, roles: ['owner', 'admin', 'auditor'], query: consentListQuery, response: page(consentView) },
+  { method: 'get', path: '/v2/escalations', op: 'listEscalations', tag: 'consent', summary: 'Escalation queue', items: [79], auth: human, roles: ['owner', 'admin', 'responder', 'auditor'], query: pageQuery.extend({ status: z.enum(['open', 'acknowledged', 'resolved']).optional() }), response: page(escalationSchema) },
+  { method: 'post', path: '/v2/escalations/{id}/acknowledge', op: 'acknowledgeEscalation', tag: 'consent', summary: 'Acknowledge (within the SLA, default 24 h)', items: [79], auth: ['user'], roles: ['owner', 'admin', 'responder'], body: escalationAck, response: escalationSchema, ...write },
+  { method: 'post', path: '/v2/escalations/{id}/resolve', op: 'resolveEscalation', tag: 'consent', summary: 'Resolve, optionally granting a documented exception with expiry', items: [79], auth: ['user'], roles: ['owner', 'admin', 'responder'], body: escalationResolve, response: escalationSchema, ...write },
+  // audit
+  { method: 'post', path: '/v2/devices/self/audit', op: 'shipAuditSegment', tag: 'device-channel', summary: 'Ship the next segment of the device audit chain (must continue the server copy)', items: [28, 81], auth: ['device'], roles: [], body: auditSegment, response: auditAck, ...write },
+  { method: 'get', path: '/v2/audit', op: 'listAudit', tag: 'audit', summary: 'Audit log (server chain and shipped device chains)', items: [28, 80], auth: human, roles: R.audit, query: auditListQuery, response: page(auditEntryWire) },
+  { method: 'post', path: '/v2/audit/verify', op: 'verifyAudit', tag: 'audit', summary: 'Verify a chain (server or one device)', items: [28], auth: human, roles: R.audit, body: auditVerifyRequest, response: auditVerifyResult, idempotency: 'optional' },
+  { method: 'get', path: '/v2/audit/export', op: 'exportAudit', tag: 'audit', summary: 'Signed JSONL bundle for a time range', items: [28], auth: human, roles: R.audit, query: auditExportQuery, response: 'ndjson' },
+  // approvals
+  { method: 'post', path: '/v2/devices/self/approvals', op: 'forwardApproval', tag: 'device-channel', summary: 'Forward a held action for routing to the console, chat and mobile', items: [3, 56], auth: ['device'], roles: [], body: approvalForward, response: approvalSchema, status: 201, ...write },
+  { method: 'get', path: '/v2/approvals', op: 'listApprovals', tag: 'approvals', summary: 'Approval inbox', items: [3, 56], auth: human, roles: R.approve, query: approvalListQuery, response: page(approvalSchema) },
+  { method: 'get', path: '/v2/approvals/{id}', op: 'getApproval', tag: 'approvals', summary: 'One approval with context', items: [3], auth: human, roles: R.approve, response: approvalSchema },
+  { method: 'post', path: '/v2/approvals/{id}/approve', op: 'approve', tag: 'approvals', summary: 'Approve (first write wins; 409 when already decided)', items: [3], auth: ['user'], roles: R.approve, body: approvalApprove, response: approvalSchema, ...write },
+  { method: 'post', path: '/v2/approvals/{id}/deny', op: 'deny', tag: 'approvals', summary: 'Deny (reason required)', items: [3], auth: ['user'], roles: R.approve, body: approvalDeny, response: approvalSchema, ...write },
+  { method: 'post', path: '/v2/approvals/{id}/ask-info', op: 'askInfo', tag: 'approvals', summary: 'Ask the requester a question (timer pauses up to 10 minutes)', items: [3], auth: ['user'], roles: R.approve, body: approvalAskInfo, response: approvalSchema, ...write },
+  { method: 'post', path: '/v2/integrations/{type}/callback', op: 'integrationCallback', tag: 'integrations', summary: 'Inbound provider callback (Slack, Teams, ticketing, canary service)', items: [3, 26, 38], auth: ['signed_callback'], roles: [], body: z.record(z.string(), z.unknown()), response: z.record(z.string(), z.unknown()), idempotency: 'optional', description: 'Verified with the provider signature (Slack v0 HMAC with a 5-minute replay window, Teams/Bot Framework JWT, HMAC for the others) and, for approvals, a single-use token bound to the approver identity. See src/contracts/connectors.ts.' },
+  // backups and legal holds
+  { method: 'get', path: '/v2/backups', op: 'listBackups', tag: 'backups', summary: 'Backup runs', items: [81], auth: human, roles: R.audit, query: pageQuery, response: page(backupRun) },
+  { method: 'post', path: '/v2/backups/verify', op: 'verifyBackup', tag: 'backups', summary: 'Restore into isolation and verify the audit chain', items: [81], auth: human, roles: R.audit, body: backupVerify, response: jobAccepted, status: 202, ...write },
+  { method: 'get', path: '/v2/legal-holds', op: 'listLegalHolds', tag: 'backups', summary: 'Legal holds', items: [81], auth: human, roles: R.audit, query: pageQuery, response: page(legalHold) },
+  { method: 'post', path: '/v2/legal-holds', op: 'createLegalHold', tag: 'backups', summary: 'Pause deletion for named subjects or incidents', items: [81], auth: ['user'], roles: R.audit, body: legalHoldCreate, response: legalHold, status: 201, ...write },
+  { method: 'post', path: '/v2/legal-holds/{id}/release', op: 'releaseLegalHold', tag: 'backups', summary: 'Release a hold', items: [81], auth: ['user'], roles: R.admin, body: legalHoldRelease, response: legalHold, ...write },
+  // identity, tenants, keys
+  { method: 'get', path: '/v2/auth/oidc/login', op: 'oidcLogin', tag: 'auth', summary: 'Start OIDC (authorization code + PKCE; no implicit flow)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ tenant: id.optional(), return_to: z.string().max(2048).optional() }), response: 'redirect' },
+  { method: 'get', path: '/v2/auth/oidc/callback', op: 'oidcCallback', tag: 'auth', summary: 'OIDC redirect URI (exact-match validation)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ code: z.string().max(4096), state: z.string().max(512) }), response: 'redirect' },
+  { method: 'post', path: '/v2/auth/switch-tenant', op: 'switchTenant', tag: 'auth', summary: 'Tenant switcher token exchange (audited in both tenants)', items: [20], auth: ['user'], roles: ROLES.slice(), body: switchTenant, response: tokenResponse, idempotency: 'optional' },
+  { method: 'get', path: '/v2/me', op: 'getMe', tag: 'auth', summary: 'Roles, permissions and default view of the caller', items: [19, 58], auth: ['user'], roles: ROLES.slice(), response: meSchema },
+  { method: 'get', path: '/v2/tenants', op: 'listTenants', tag: 'tenants', summary: 'Tenants (owner only; MSP parents see their children)', items: [20], auth: ['user'], roles: ['owner'], query: pageQuery, response: page(tenantSchema) },
+  { method: 'post', path: '/v2/tenants', op: 'createTenant', tag: 'tenants', summary: 'Create a tenant', items: [20], auth: ['user'], roles: ['owner'], body: tenantCreate, response: tenantSchema, status: 201, step_up: true, ...write },
+  { method: 'get', path: '/v2/api-keys', op: 'listApiKeys', tag: 'auth', summary: 'Scoped API keys (never the secret)', items: [19], auth: ['user'], roles: R.admin, query: pageQuery, response: page(apiKeySchema) },
+  { method: 'post', path: '/v2/api-keys', op: 'createApiKey', tag: 'auth', summary: 'Create a scoped API key (secret shown once, stored argon2id)', items: [19], auth: ['user'], roles: R.admin, body: apiKeyCreate, response: apiKeySchema, status: 201, step_up: true, ...write },
+  { method: 'post', path: '/v2/api-keys/{id}/revoke', op: 'revokeApiKey', tag: 'auth', summary: 'Revoke an API key', items: [19], auth: ['user'], roles: R.admin, body: z.strictObject({ reason }), response: apiKeySchema, ...write },
+  { method: 'get', path: '/v2/role-bindings', op: 'listRoleBindings', tag: 'auth', summary: 'Role bindings', items: [19], auth: human, roles: R.admin, query: pageQuery, response: page(roleBinding) },
+  { method: 'post', path: '/v2/role-bindings', op: 'createRoleBinding', tag: 'auth', summary: 'Bind a role to a user or group, scoped', items: [19], auth: ['user'], roles: R.admin, body: roleBindingCreate, response: roleBinding, status: 201, step_up: true, ...write },
+  { method: 'delete', path: '/v2/role-bindings/{id}', op: 'deleteRoleBinding', tag: 'auth', summary: 'Remove a role binding', items: [19], auth: ['user'], roles: R.admin, response: null, ...write },
+  // stream
+  { method: 'get', path: '/v2/stream', op: 'stream', tag: 'stream', summary: 'WebSocket upgrade; messages are streamClientMessage / streamServerMessage', items: [3, 53, 56], auth: human, roles: ROLES.slice(), response: null, description: `Topics: ${STREAM_TOPICS.join(', ')}. Server-side filtering per topic; role scoping applies to every message.` },
+];
+

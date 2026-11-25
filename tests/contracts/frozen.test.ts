@@ -15,10 +15,11 @@ const digest = (s: z.ZodType) => createHash('sha256').update(canonical(z.toJSONS
 
 test('contracts: frozen schemas match their pinned digests', () => {
   const now = Object.fromEntries(Object.entries(FROZEN_SCHEMAS).map(([k, s]) => [k, digest(s)]).sort(([a], [b]) => String(a).localeCompare(String(b))));
-  if (process.env.UPDATE_CONTRACT_PINS === '1' || !existsSync(PINS)) {
+  if (process.env.UPDATE_CONTRACT_PINS === '1') {
     writeFileSync(PINS, `${JSON.stringify(now, null, 2)}\n`);
     return;
   }
+  assert.ok(existsSync(PINS), 'tests/contracts/pins.json is missing');
   const pinned = JSON.parse(readFileSync(PINS, 'utf8')) as Record<string, string>;
   const changed = Object.keys({ ...now, ...pinned }).filter((k) => now[k] !== pinned[k]);
   assert.deepEqual(changed, [], `frozen contract changed: ${changed.join(', ')}. Log a decision (docs/V2_DECISIONS.md, Contracts) and re-pin with UPDATE_CONTRACT_PINS=1`);

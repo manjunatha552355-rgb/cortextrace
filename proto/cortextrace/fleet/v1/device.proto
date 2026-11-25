@@ -1,0 +1,55 @@
+// Device lifecycle and governance records over the mTLS channel (items 17, 28, 77, 78, 81, 3).
+// Enrolment itself (no client certificate yet) is HTTPS only: POST /v2/enrol.
+syntax = "proto3";
+
+package cortextrace.fleet.v1;
+
+import "cortextrace/fleet/v1/common.proto";
+
+service DeviceService {
+  // From 20 days into the 30-day certificate. HTTPS fallback: POST /v2/devices/self/renew.
+  rpc Renew(RenewRequest) returns (CertificateResponse);
+  // Liveness for the "device silent" escalation trigger (item 79) and the offline banner.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+}
+
+service GovernanceService {
+  // Next audit-chain segment; must continue the server copy (prev_hash). JSON: auditSegment. HTTPS: POST /v2/devices/self/audit.
+  rpc ShipAudit(JsonBody) returns (AuditAck);
+  // Consent record, append-only. JSON: consentRecord. HTTPS: POST /v2/devices/self/consents.
+  rpc RecordConsent(JsonBody) returns (Ack);
+  // Held action for remote approval. JSON: approvalForward. HTTPS: POST /v2/devices/self/approvals.
+  rpc ForwardApproval(JsonBody) returns (Ack);
+}
+
+message RenewRequest {
+  string csr_pem = 1;
+}
+
+message CertificateResponse {
+  string certificate_pem = 1;
+  string chain_pem = 2;
+  string serial = 3;
+  int64 not_after_ms = 4;
+  int64 renew_after_ms = 5;
+}
+
+message HeartbeatRequest {
+  int64 sent_at_ms = 1;
+  string engine_version = 2;
+  string sensor_version = 3;
+  repeated string sensor_capabilities = 4;
+  uint64 buffered_events = 5;
+  int64 offline_since_ms = 6;
+}
+
+message HeartbeatResponse {
+  int64 server_time_ms = 1;
+  // tells the endpoint its clock is off by more than the 5-minute skew allowance
+  bool clock_skew = 2;
+}
+
+message AuditAck {
+  uint64 acknowledged_seq = 1;
+  string head_hash = 2;
+}
