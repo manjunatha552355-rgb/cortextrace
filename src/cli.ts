@@ -9,12 +9,19 @@ import { Store } from './storage/db.ts';
 import { AuditLog } from './storage/audit.ts';
 import { verifyAudit } from './core/remote-anchor.ts';
 
+const argv = process.argv.slice(2);
+const dashdash = argv.indexOf('--');
+const childArgv = dashdash >= 0 ? argv.slice(dashdash + 1) : [];
 const { values, positionals } = parseArgs({
+  args: dashdash >= 0 ? argv.slice(0, dashdash) : argv,
   allowPositionals: true,
   options: {
     'data-dir': { type: 'string' },
     'no-collectors': { type: 'boolean', default: false },
     reason: { type: 'string' },
+    agent: { type: 'string' },
+    comment: { type: 'string' },
+    event: { type: 'string' },
     out: { type: 'string' },
     json: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
@@ -28,6 +35,15 @@ const HELP = `cortextrace (headless)
                                        exit code 0 = verified, 2 = verification failed
   cortextrace audit export --out FILE  write the audit chain as JSONL
   cortextrace device-id                print this installation's device id (for anchor receiver provisioning)
+  cortextrace run [--agent TYPE] -- <command> [args]
+                                       run an agent through the egress proxy (per-session credential)
+  cortextrace policy lint <file>       validate gate policy YAML (schema, regex safety)
+  cortextrace policy test <file> --event '<ActionRequest JSON>'
+                                       show which policy decides an action
+  cortextrace policy apply <file> --comment TEXT [--reason TEXT]
+                                       store policies through a running headless engine
+  cortextrace sessions kill <session-id> --reason TEXT
+                                       kill a session through a running headless engine
   cortextrace alerts ack <alert-id> [--reason TEXT]
                                        acknowledge an alert through a running headless engine
                                        (user-only socket + per-run control token; not available
@@ -91,6 +107,64 @@ if (cmd === 'engine') {
 } else if (cmd === 'device-id') {
   // The id to enrol with the remote anchor receiver (scripts/provision.ts --device <id>).
   console.log(loadDeviceId(dataDir));
+} else if (cmd === 'run') {
+  // Launch the agent with HTTP(S)_PROXY pointing at the egress proxy. The proxy credential is per session; agents that
+  // ignore proxy settings are not covered (enforcement for those comes with the sensor, M8).
+  if (!childArgv.length) { console.error('usage: cortextrace run [--agent TYPE] -- <command> [args]'); process.exit(1); }
+  const cfg = new ConfigStore(dataDir).current;
+  const tokens = JSON.parse(readFileSync(join(dataDir, 'tokens.json'), 'utf8'));
+  const api = `http://127.0.0.1:${cfg.api.port}`;
+  const agent = values.agent ?? 'custom';
+  const open = await fetch(`${api}/api/v2/egress/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ agent_type: agent }) })
+    .catch((e) => { console.error(`Cortextrace is not reachable at ${api}: ${(e as Error).message}`); process.exit(1); });
+  if (!open.ok) { console.error(`could not open an egress session: ${open.status} ${await open.text()}`); process.exit(1); }
+  const sess = (await open.json()) as { session_id: string; token: string; proxy: string };
+  const u = new URL(sess.proxy);
+  u.username = 'cortextrace';
+  u.password = sess.token;
+  const proxyUrl = u.toString().replace(/\/$/, '');
+  const { spawn } = await import('node:child_process');
+  const child = spawn(childArgv[0]!, childArgv.slice(1), {
+    stdio: 'inherit', shell: process.platform === 'win32', // .cmd shims (npm, npx) need a shell on Windows
+    env: {
+      ...process.env, HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, http_proxy: proxyUrl,
+      NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1', NODE_USE_ENV_PROXY: '1', CORTEXTRACE_SESSION_ID: sess.session_id,
+    },
+  });
+  const close = () => fetch(`${api}/api/v2/egress/sessions/${encodeURIComponent(sess.session_id)}/close`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ token: sess.token }) }).catch(() => {});
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
+  const code = await new Promise<number>((r) => child.on('exit', (c, signal) => r(c ?? (signal ? 1 : 0))));
+  await close();
+  process.exitCode = code;
+} else if (cmd === 'policy' && (sub === 'lint' || sub === 'test') && arg) {
+  // Offline: needs no engine. Files are never loaded live; `policy apply` stores them.
+  const { parsePolicies, shadowed, evaluate } = await import('./gate/policy.ts');
+  const { actionRequestSchema } = await import('./gate/action.ts');
+  const r = parsePolicies(readFileSync(arg, 'utf8'));
+  if (sub === 'lint') {
+    for (const e of r.errors) console.error(`error: ${e}`);
+    for (const w of shadowed(r.policies)) console.warn(`warning: ${w}`);
+    if (!r.errors.length) console.log(`ok: ${r.policies.length} policies`);
+    process.exitCode = r.errors.length ? 1 : 0;
+  } else {
+    if (r.errors.length) { for (const e of r.errors) console.error(`error: ${e}`); process.exit(1); }
+    if (!values.event) { console.error('--event <ActionRequest JSON> is required'); process.exit(1); }
+    const req = actionRequestSchema.parse(JSON.parse(values.event));
+    const all = r.policies.map((x) => ({ ...x, spec: { ...x.spec, mode: 'enforce' as const } }));
+    const out = evaluate(all, req);
+    console.log(out.winner ? `${out.winner.decision} (policy ${out.winner.policy.metadata.id}; matched: ${out.matched.map((x) => x.metadata.id).join(', ')})` : 'no policy matches');
+  }
+} else if ((cmd === 'policy' && sub === 'apply' && arg) || (cmd === 'sessions' && sub === 'kill' && arg)) {
+  const isApply = cmd === 'policy';
+  if (isApply && !values.comment) { console.error('--comment is required'); process.exit(1); }
+  if (!isApply && !values.reason) { console.error('--reason is required'); process.exit(1); }
+  const tokenFile = join(dataDir, 'control.token');
+  if (!existsSync(tokenFile)) { console.error('No headless engine is running for this data directory (control.token missing). With the desktop app, use the app.'); process.exit(1); }
+  const path = isApply ? '/api/v2/control/policies/apply' : `/api/v2/control/sessions/${encodeURIComponent(arg)}/kill`;
+  const payload = isApply ? { yaml: readFileSync(arg, 'utf8'), comment: values.comment, ...(values.reason ? { reason: values.reason } : {}) } : { reason: values.reason };
+  const r = await controlCall(path, payload, readFileSync(tokenFile, 'utf8').trim());
+  if (r.status === 200) console.log(r.text);
+  else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
 } else if (cmd === 'alerts' && sub === 'ack' && arg) {
   const tokenFile = join(dataDir, 'control.token');
   if (!existsSync(tokenFile)) {
@@ -118,4 +192,21 @@ if (cmd === 'engine') {
 } else {
   console.error(HELP);
   process.exit(1);
+}
+
+function controlCall(path: string, payload: unknown, token: string) {
+  const body = JSON.stringify(payload);
+  return new Promise<{ status: number; text: string }>((resolve) => {
+    const r = request({ socketPath: socketPath(dataDir), path, method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'content-length': Buffer.byteLength(body) } }, (m) => {
+      let t = '';
+      m.on('data', (c) => (t += c));
+      m.on('end', () => resolve({ status: m.statusCode ?? 0, text: t }));
+    });
+    r.on('error', (e) => resolve({ status: 0, text: e.message }));
+    r.end(body);
+  });
+}
+
+function errorText(t: string) {
+  try { return JSON.parse(t).error?.message ?? t; } catch { return t; }
 }

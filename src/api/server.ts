@@ -25,7 +25,8 @@ interface Route {
   maxBody?: number;
   /** accepts gzip / deflate bodies (OTLP exporters compress) */
   otlp?: boolean;
-  handler: (ctx: { engine: Engine; params: string[]; query: URLSearchParams; body: unknown }) => unknown;
+  /** may return a promise (held gate decisions); `signal` aborts when the client disconnects */
+  handler: (ctx: { engine: Engine; params: string[]; query: URLSearchParams; body: unknown; signal: AbortSignal }) => unknown;
 }
 
 const MB = 1024 * 1024;
@@ -81,6 +82,11 @@ export const apiEventSchema = z.object({
 });
 
 const controlBody = z.object({ reason: z.string().max(2000).optional() }).strict();
+function cliActor(reason: string | null) {
+  let user = 'local-user';
+  try { user = userInfo().username; } catch { /* keep default */ }
+  return { actor: { type: 'user' as const, id: user, role: 'admin', via: 'cli' }, reason };
+}
 
 /** `/api/v2/<path>` plus the v1 alias kept for 12 months (installed v0.1 hooks and scripts call /v1). */
 const both = (path: string) => new RegExp(`^(?:/api/v2|/v1)${path}$`);
@@ -90,9 +96,9 @@ export const ROUTES: Route[] = [
   { method: 'GET', pattern: both('/openapi\\.json'), router: 'meta', handler: () => OPENAPI },
   {
     method: 'POST', pattern: both('/hooks/([a-z0-9._-]{1,80})/([A-Za-z0-9_.-]{1,80})'), router: 'ingest', maxBody: MB,
-    handler: ({ engine, params, body }) => {
+    handler: async ({ engine, params, body, signal }) => {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'hook payload must be a JSON object');
-      return engine.handleHook(params[0]!, params[1]!, body as Record<string, unknown>).response ?? undefined;
+      return (await engine.handleHook(params[0]!, params[1]!, body as Record<string, unknown>, signal)).response ?? undefined;
     },
   },
   {
@@ -124,6 +130,48 @@ export const ROUTES: Route[] = [
   { method: 'GET', pattern: both('/alerts'), router: 'read', handler: ({ engine, query }) => engine.store.listAlerts({ status: query.get('status') ?? undefined, from: intParam(query, 'from'), limit: intParam(query, 'limit') }) },
   { method: 'GET', pattern: both('/overview'), router: 'read', handler: ({ engine, query }) => { const to = intParam(query, 'to') ?? Date.now(); return engine.overview(intParam(query, 'from') ?? to - 3600_000, to); } },
   { method: 'GET', pattern: both('/system'), router: 'read', handler: ({ engine }) => engine.systemHealth() },
+  // ---- gate (item 1): agents submit actions; they can never answer a held one (answers come only over IPC) ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/gate\/decide$/, router: 'ingest', maxBody: 64 * 1024,
+    handler: async ({ engine, body, signal }) => engine.decideAction(body, signal),
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/gate\/decisions$/, router: 'read', handler: ({ engine, query }) => engine.gate.decisions({ cursor: intParam(query, 'cursor'), limit: intParam(query, 'limit'), session_id: query.get('session_id') ?? undefined, decision: query.get('decision') ?? undefined }) },
+  { method: 'GET', pattern: /^\/api\/v2\/policies$/, router: 'read', handler: ({ engine }) => engine.policies.list() },
+  // ---- egress (item 15): `cortextrace run` opens a proxy session for the child it launches ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/egress\/sessions$/, router: 'ingest', maxBody: 4096,
+    handler: ({ engine, body }) => {
+      const b = z.object({ agent_type: z.string().min(1).max(64) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"agent_type": "..."}');
+      return engine.openProxySession(b.data.agent_type);
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/egress\/sessions\/([^/]{1,200})\/close$/, router: 'ingest', maxBody: 4096,
+    handler: ({ engine, params, body }) => {
+      const b = z.object({ token: z.string().min(32).max(128) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"token": "..."}');
+      return engine.closeProxySession(decodeURIComponent(params[0]!), b.data.token);
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
+  // ---- control router (headless socket only): kill and policy apply ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/sessions\/([^/]{1,200})\/kill$/, router: 'control', maxBody: 16 * 1024,
+    handler: async ({ engine, params, body }) => {
+      const b = z.object({ reason: z.string().min(1).max(2000) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"reason": "..."} (a reason is required)');
+      return engine.killSession(decodeURIComponent(params[0]!), cliActor(b.data.reason));
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/policies\/apply$/, router: 'control', maxBody: 256 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ yaml: z.string().min(1).max(256 * 1024), comment: z.string().min(1).max(2000), reason: z.string().max(2000).optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"yaml": "...", "comment": "...", "reason"?: "..."}');
+      return engine.savePolicies(b.data.yaml, b.data.comment, cliActor(b.data.reason ?? null));
+    },
+  },
   {
     method: 'POST', pattern: /^\/api\/v2\/control\/alerts\/([0-9a-f-]{36})\/(acknowledge|reopen)$/, router: 'control', maxBody: 16 * 1024,
     handler: ({ engine, params, body }) => {
@@ -297,7 +345,10 @@ export function createApiServer(engine: Engine, opts: ListenOptions): Server {
         if (!ct.startsWith('application/json')) throw new HttpError(415, 'content-type must be application/json');
         body = await readBody(req, route.maxBody ?? 64 * 1024, route.otlp ? { max: OTLP_MAX_DECOMPRESSED } : undefined);
       }
-      const result = route.handler({ engine, params, query: url.searchParams, body });
+      // A client that disconnects while its gate decision is held (agent killed, hook timed out) aborts the hold.
+      const ac = new AbortController();
+      res.once('close', () => { if (!res.writableFinished) ac.abort(); });
+      const result = await route.handler({ engine, params, query: url.searchParams, body, signal: ac.signal });
       engine.metrics.inc('api.requests');
       send(res, 200, result);
     } catch (e) {

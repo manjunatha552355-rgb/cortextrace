@@ -45,6 +45,20 @@ const V2_PATHS: Record<string, any> = {
     },
   },
   '/control/alerts/{id}/reopen': { post: { summary: 'Reopen an alert (control router)', tags: ['control'], security: bearer, parameters: [path('id')], responses: ok('ok') } },
+  '/gate/decide': {
+    post: {
+      summary: 'Pre-execution gate decision for an action (item 1)', tags: ['ingest'], security: bearer,
+      description: 'Body: ActionRequest {kind, target, arguments?, agent_type, session_id?, workspace?, tool_name?}. Long-polls up to gate.timeout_s when the action is held for a human. Identity and classification fields are engine-assigned. Held actions can only be answered in the desktop app.',
+      requestBody: json({ type: 'object', required: ['kind', 'target', 'agent_type'] }), responses: ok('GateResult {decision: allow|deny|ask, would_decision, decided_by, rule_ids, policy_ids, reason, latency_ms}'),
+    },
+  },
+  '/gate/decisions': { get: { summary: 'Gate decision history', tags: ['read'], security: bearer, parameters: [q('cursor', 'integer', 'epoch ms of the last item'), q('limit', 'integer', 'max 500'), q('session_id', 'string', ''), q('decision', 'string', 'allow|ask|deny')], responses: ok('{items, next_cursor}') } },
+  '/policies': { get: { summary: 'Gate policies (read only; writes go through the desktop app or the headless control socket)', tags: ['read'], security: bearer, responses: ok('Policies', { type: 'array' }) } },
+  '/egress/sessions': { post: { summary: 'Open an egress proxy session (used by cortextrace run)', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object', required: ['agent_type'] }), responses: ok('{session_id, token, proxy}') } },
+  '/egress/sessions/{id}/close': { post: { summary: 'Close your own proxy session (needs its token)', tags: ['ingest'], security: bearer, parameters: [path('id')], requestBody: json({ type: 'object', required: ['token'] }), responses: ok('ok') } },
+  '/egress/learned': { get: { summary: 'Destinations recorded in learning mode', tags: ['read'], security: bearer, parameters: [q('agent', 'string', 'agent type')], responses: ok('Learned destinations', { type: 'array' }) } },
+  '/control/sessions/{id}/kill': { post: { summary: 'Kill a session (control router, headless only)', tags: ['control'], security: bearer, parameters: [path('id')], requestBody: json({ type: 'object', required: ['reason'] }), responses: ok('{session_id, pids, survivors, soft}') } },
+  '/control/policies/apply': { post: { summary: 'Store gate policies (control router, headless only)', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['yaml', 'comment'] }), responses: ok('{saved, warnings}') } },
 };
 
 const aliases = (only: string[]) => Object.fromEntries(Object.entries(V2_PATHS).filter(([p]) => only.includes(p)).map(([p, ops]) => [

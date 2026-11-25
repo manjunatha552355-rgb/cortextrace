@@ -29,7 +29,8 @@ export interface Runtime {
   socket: Server | null;
   otlp: Server | null;
   errors: string[];
-  stop(): Promise<void>;
+  /** `onStep` reports shutdown progress (diagnostics); each listener gets at most 5 s to close */
+  stop(onStep?: (step: string) => void): Promise<void>;
 }
 
 export async function startRuntime(opts: EngineOptions): Promise<Runtime> {
@@ -85,6 +86,19 @@ export async function startRuntime(opts: EngineOptions): Promise<Runtime> {
     }
   }
 
+  // Egress proxy (item 15): loopback only; used by agents launched through `cortextrace run`.
+  let proxy: Server | null = null;
+  if (cfg.features.egress) {
+    proxy = engine.proxy.server;
+    try {
+      await listen(proxy, cfg.egress.port);
+    } catch (e) {
+      errors.push(`egress proxy port ${cfg.egress.port} unavailable: ${(e as Error).message}`);
+      engine.log.warn('egress', errors.at(-1)!);
+      proxy = null;
+    }
+  }
+
   let otlp: Server | null = null;
   if (cfg.monitoring.otlp.enabled) {
     otlp = createApiServer(engine, { port: cfg.monitoring.otlp.port, otlpOpen: true });
@@ -99,11 +113,18 @@ export async function startRuntime(opts: EngineOptions): Promise<Runtime> {
 
   return {
     engine, api, socket, otlp, errors,
-    async stop() {
-      await Promise.all([api, socket, otlp].map((s) => s && new Promise<void>((r) => { s.closeAllConnections(); s.close(() => r()); })));
+    async stop(onStep: (step: string) => void = () => {}) {
+      // A listener whose close() waits on a connection closeAllConnections() does not track (an upgraded CONNECT tunnel,
+      // a held long-poll) must not keep the app from quitting: each gets at most 5 s, and overruns are logged.
+      const closeOne = (name: string, s: Server | null) => s && Promise.race([
+        new Promise<void>((r) => { s.closeAllConnections(); s.close(() => r()); }).then(() => onStep(`${name} closed`)),
+        new Promise<void>((r) => setTimeout(r, 5000).unref()).then(() => { onStep(`${name} close timed out`); engine.log.warn('runtime', `${name} listener did not close within 5 s`); }),
+      ]);
+      await Promise.all([closeOne('api', api), closeOne('socket', socket), closeOne('otlp', otlp), closeOne('proxy', proxy)]);
       removeControlToken();
       process.off('exit', removeControlToken);
       await engine.stop();
+      onStep('engine stopped');
     },
   };
 }

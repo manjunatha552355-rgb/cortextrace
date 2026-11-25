@@ -117,7 +117,11 @@ test('hook install is idempotent, preserves user hooks and backs up', () => {
     const doc = JSON.parse(readFileSync(file, 'utf8'));
     assert.equal(doc.model, 'opus');
     const pre = doc.hooks.PreToolUse.flatMap((g: any) => g.hooks);
-    assert.equal(pre.filter((h: any) => h.command.includes('src=cortextrace')).length, 1, 'no duplicate hooks after reinstall');
+    // v2: one read-only (fail-open) and one risky (gated) PreToolUse entry, and no duplicates after reinstall
+    const ours = pre.filter((h: any) => h.command.includes('src=cortextrace'));
+    assert.equal(ours.length, 2, 'no duplicate hooks after reinstall');
+    assert.equal(ours.filter((h: any) => h.command.includes('&g=o')).length, 1);
+    assert.equal(ours.filter((h: any) => h.command.includes('&g=r')).length, 1);
     assert.ok(pre.some((h: any) => h.command === 'my-own-hook'));
     assert.ok(claudeCode.integrations!(home).find((i) => i.id === 'hooks')!.installed);
     claudeCode.uninstall!('hooks', home);

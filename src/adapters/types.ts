@@ -38,6 +38,10 @@ export interface HookContext {
   otlpBase: string;
   /** when the TCP API is off (POSIX only), hooks talk to this Unix socket instead */
   unixSocket: string | null;
+  /** gate: risky pre-execution hooks block (exit 2) when Cortextrace cannot be reached; false in observe mode */
+  failClosed?: boolean;
+  /** gate: how long a pre-execution hook may wait for a held decision (gate.timeout_s) */
+  holdSeconds?: number;
 }
 
 export interface HookDecision {
@@ -58,6 +62,8 @@ export interface AgentAdapter {
   otlpServiceNames?: string[];
   /** Maps a raw hook payload into normalized event inputs. */
   normalizeHook?(eventName: string, payload: Record<string, unknown>): EventInput[];
+  /** Hook events the gate decides before the action runs (they wait for allow / deny / ask). */
+  gatedHooks?: string[];
   /** Serialises a policy decision into the response body the runtime expects from its hook. */
   hookResponse?(eventName: string, decision: HookDecision | null): unknown;
   integrations?(home: string): IntegrationStatus[];

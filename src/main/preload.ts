@@ -15,6 +15,12 @@ contextBridge.exposeInMainWorld('cortex', {
     ipcRenderer.on('stream', h);
     return () => ipcRenderer.removeListener('stream', h);
   },
+  /** held / resolved gate approvals pushed by the main process (the answer goes back only through gate.respond) */
+  onGate: (fn: (msg: unknown) => void) => {
+    const h = (_e: unknown, m: unknown) => fn(m);
+    ipcRenderer.on('gate', h);
+    return () => ipcRenderer.removeListener('gate', h);
+  },
   onNavigate: (fn: (target: unknown) => void) => {
     const h = (_e: unknown, t: unknown) => fn(t);
     ipcRenderer.on('navigate', h);

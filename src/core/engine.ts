@@ -4,7 +4,16 @@ import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } fr
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { ConfigStore, checkChange, configProblems, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
+import { ConfigStore, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
+import { stringify as yamlStringify } from 'yaml';
+import { Gate, type GateResult } from '../gate/gate.ts';
+import { PolicyStore } from '../gate/policy-store.ts';
+import { killTree } from '../gate/kill.ts';
+import { actionFromEvent, actionRequestSchema, type ActionInput, type ActionRequest } from '../gate/action.ts';
+import { evaluate, policyMatches, parsePolicies, type GatePolicy } from '../gate/policy.ts';
+import type { Approval } from '../gate/approvals.ts';
+import { EgressPolicy, EGRESS_TEMPLATES } from '../egress/egress.ts';
+import { EgressProxy, type ProxySession } from '../egress/proxy.ts';
 import { configAuditEntry } from './governance.ts';
 import { AuditLog } from '../storage/audit.ts';
 import { shipAnchors, verifyAudit, type RemoteAnchorConfig, type SendOutcome } from './remote-anchor.ts';
@@ -130,6 +139,14 @@ export class Engine extends EventEmitter {
   readonly registry: AdapterRegistry;
   readonly detector: Detector;
   readonly alerts: AlertManager;
+  readonly policies: PolicyStore;
+  readonly gate: Gate;
+  readonly egress: EgressPolicy;
+  readonly proxy: EgressProxy;
+  /** set by the desktop app: a human can answer held actions here; notified when an action is held or resolved */
+  gateUi: { attached: boolean; held: (a: Approval) => void; resolved: (a: Approval) => void } = { attached: false, held: () => {}, resolved: () => {} };
+  private blocked: { id: string; ts: number; session_id: string; agent_type: string; host: string; port: number; reason: string; requested: string | null }[] = [];
+  private dohFlagged = new Set<string>();
   readonly tokens: { api: string; ingest: string; issued_at: number };
   readonly audit: AuditLog;
   readonly home: string;
@@ -184,7 +201,24 @@ export class Engine extends EventEmitter {
     this.tokens = this.issueTokens();
     this.registry = new AdapterRegistry(this.cfg().custom_agents);
     this.config.onChange((c) => this.registry.setCustom(c.custom_agents));
+    // Gate settings shape the installed hook commands (fail-closed fallback, hold time): rewrite ours when they change.
+    let gateShape = JSON.stringify([this.cfg().gate, this.cfg().features.gate]);
+    this.config.onChange((c) => {
+      const next = JSON.stringify([c.gate, c.features.gate]);
+      if (next !== gateShape) { gateShape = next; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after gate change failed', { error: (e as Error).message }); } }
+    });
     this.detector = new Detector(this.store, () => this.cfg());
+    this.policies = new PolicyStore(this.store);
+    this.policies.onIntegrityProblem = (m) => this.raiseSystemAlert('policy.integrity', 'Gate policy failed its integrity check', m);
+    this.policies.reload();
+    this.gate = this.makeGate(); // closures reach alerts/audit lazily
+    this.egress = new EgressPolicy(this.store);
+    this.proxy = new EgressProxy({
+      decide: (sess, host, port, url) => this.egressDecide(sess, host, port, url),
+      onBlocked: (sess, host, port, reason) => this.egressBlocked(sess, host, port, reason),
+      onResolved: (host, ips) => this.egress.noteResolved(host, ips),
+      selfPorts: () => [this.cfg().api.port, this.cfg().monitoring.otlp.port, this.cfg().egress.port],
+    });
     this.alerts = new AlertManager(this.store, () => this.cfg(), this.log, join(opts.dataDir, 'alerts.jsonl'), (a, d) => {
       this.opts.notify?.(a, d);
       this.emit('notify', a, d);
@@ -193,6 +227,20 @@ export class Engine extends EventEmitter {
 
   cfg(): Config {
     return this.config.current;
+  }
+
+  private makeGate(): Gate {
+    return new Gate({
+      store: this.store, cfg: () => this.cfg(), policies: this.policies, v1Policies: () => effectivePolicies(this.cfg()),
+      audit: (a) => { this.audit.append(a); },
+      alert: (ruleId, title, reason, severity, sessionId, agentType) => this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType),
+      emit: (e) => this.enqueue({ ...e, adapter_id: e.agent_type }),
+      hasApprover: () => this.gateUi.attached,
+      onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); },
+      onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
+      killSession: (id, ctx) => this.killSession(id, ctx),
+      onAccessGranted: (a, ctx) => this.grantAccess(a, ctx),
+    });
   }
 
   private openStore(path: string): Store {
@@ -232,11 +280,18 @@ export class Engine extends EventEmitter {
   get controlTokenFile() { return join(this.opts.dataDir, 'control.token'); }
   get dataDir() { return this.opts.dataDir; }
 
-  hookContext(): HookContext {
+  /**
+   * Hook context for one agent. failClosed follows the gate: in observe mode (the personal default) hooks stay fail-open
+   * exactly as in v0.1; in ask_on_risky and enforce, risky pre-execution hooks block when Cortextrace is unreachable.
+   */
+  hookContext(adapterId?: string): HookContext {
     const c = this.cfg();
+    const mode = adapterId ? gateModeFor(c, adapterId) : c.gate.mode;
     return {
       apiBase: `http://127.0.0.1:${c.api.port}`, ingestHeaderFile: this.ingestHeaderFile, otlpBase: `http://127.0.0.1:${c.monitoring.otlp.port}`,
       unixSocket: !c.api.tcp_enabled && c.api.socket_enabled && process.platform !== 'win32' ? socketPath(this.opts.dataDir) : null,
+      failClosed: c.features.gate && mode !== 'observe' && c.gate.fail_mode === 'closed_for_risky',
+      holdSeconds: c.gate.timeout_s,
     };
   }
 
@@ -270,7 +325,14 @@ export class Engine extends EventEmitter {
     this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir });
   }
 
+  /** true from the start of stop(): work deferred from engine events must check it before touching the store */
+  stopped = false;
+
   async stop() {
+    this.stopped = true;
+    // Held gate actions resolve first, and their records are written before anything is flushed or closed.
+    this.gate.shutdown();
+    await new Promise((r) => setImmediate(r));
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.supervisor?.stop();
@@ -297,25 +359,44 @@ export class Engine extends EventEmitter {
     else if (!this.flushTimer) this.flushTimer = setTimeout(() => void this.flush(), 200);
   }
 
-  handleHook(adapterId: string, eventName: string, payload: Record<string, unknown>): { accepted: number; response: unknown } {
+  async handleHook(adapterId: string, eventName: string, payload: Record<string, unknown>, signal?: AbortSignal): Promise<{ accepted: number; response: unknown; gate: GateResult[] }> {
     const adapter = this.registry.get(adapterId);
     if (!adapter?.normalizeHook) throw new HttpError(404, `unknown adapter ${adapterId}`);
     const inputs = this.registry.guard(adapterId, () => adapter.normalizeHook!(eventName, payload), null);
     if (!inputs) throw new HttpError(422, 'adapter could not normalize payload');
+    const gated = adapter.gatedHooks?.includes(eventName) ?? false;
     let decision: HookDecision | null = null;
+    const results: GateResult[] = [];
     for (const i of inputs) {
       const pending: Pending = { ...i, adapter_id: adapterId };
-      // Synchronous policy check so require_approval policies can answer the runtime before the action runs.
       const preview = this.buildEvent(pending);
       if (preview) {
-        const hits = evaluatePolicies(effectivePolicies(this.cfg()), preview.event).filter((p) => p.mode === 'require_approval');
-        if (hits.length) decision = { decision: 'ask', reason: hits.map((h) => h.name).join('; ') };
+        const req = gated ? actionFromEvent(preview.event) : null;
+        if (req) {
+          // Pre-execution gate (item 1): waits here for held actions; the agent's hook waits with us.
+          const r = await this.gate.decide({ ...req, device_id: this.deviceId }, { event: preview.event, signal, event_id: preview.event.event_id });
+          results.push(r);
+          pending.event_id = preview.event.event_id;
+          pending.decision = r.decision;
+          if (r.decision !== 'allow') decision = { decision: r.decision, reason: r.reason };
+        } else {
+          // Not a gated action: v1 require_approval policies still answer through the agent's own prompt.
+          const hits = evaluatePolicies(effectivePolicies(this.cfg()), preview.event).filter((p) => p.mode === 'require_approval');
+          if (hits.length) decision = { decision: 'ask', reason: hits.map((h) => h.name).join('; ') };
+        }
       }
       this.enqueue(pending);
     }
     this.registry.noteEvent(adapterId);
     const response = decision && adapter.hookResponse ? this.registry.guard(adapterId, () => adapter.hookResponse!(eventName, decision), null) : null;
-    return { accepted: inputs.length, response };
+    return { accepted: inputs.length, response, gate: results };
+  }
+
+  /** POST /api/v2/gate/decide: an action submitted directly (SDK, scripts). Identity fields are engine-assigned. */
+  decideAction(input: unknown, signal?: AbortSignal) {
+    const parsed = actionRequestSchema.safeParse(input);
+    if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+    return this.gate.decide({ ...parsed.data, user_id: null, device_id: this.deviceId, classification: null }, { signal });
   }
 
   ingestApiEvents(items: Record<string, any>[]) {
@@ -555,7 +636,11 @@ export class Engine extends EventEmitter {
       for (const [sid, s] of sessionCounts) {
         this.store.touchSession({ session_id: sid, agent_id: s.e.agent_id, agent_type: s.e.agent_type, process_id: s.e.process_id, workspace: s.e.workspace, user: userName(), started_at: s.first, last_activity: s.last }, s.n);
       }
-      for (const e of events) if (e.event_type === 'session_completed' && e.session_id) this.store.endSession(e.session_id, e.timestamp);
+      for (const e of events) {
+        if (e.event_type !== 'session_completed' || !e.session_id) continue;
+        this.store.endSession(e.session_id, e.timestamp);
+        this.gate.sessionEnded(e.session_id);
+      }
       for (const d of detections) {
         this.store.insertDetection(d);
         if (d.session_id) this.dirtySessions.add(d.session_id);
@@ -981,16 +1066,238 @@ export class Engine extends EventEmitter {
   }
 
   /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
-  private raiseSystemAlert(ruleId: string, title: string, reason: string) {
+  private raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     const d: Detection = {
-      detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `cortextrace@${HOST_ID}`,
-      agent_type: 'cortextrace', session_id: null, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
-      severity: 'CRITICAL', confidence: 1, reason, evidence: [reason],
-      recommended_action: 'Run "cortextrace audit verify", compare with your backups and the remote anchors, and treat this device as possibly tampered with.',
+      detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,
+      agent_type: agentType, session_id: sessionId, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
+      severity, confidence: 1, reason, evidence: [reason],
+      recommended_action: ruleId.startsWith('audit.') || ruleId.startsWith('policy.')
+        ? 'Run "cortextrace audit verify", compare with your backups and the remote anchors, and treat this device as possibly tampered with.'
+        : 'Review the held actions for this session; deny and kill the session if they were not expected.',
       related_event_ids: [],
     };
     this.store.insertDetection(d);
     this.alerts.process(d);
+  }
+
+  // ---------- kill switch (item 4) ----------
+  /**
+   * Stops a session: audited first, then the session is marked killed (the gate denies everything it asks from now on),
+   * its proxy credential and tunnels are revoked, its agent type is blocked for kill.respawn_block_min, and its process
+   * tree is terminated (SIGTERM, then SIGKILL after kill.grace_s). Hook-only sessions without a known process get the
+   * gate-level kill only (soft).
+   */
+  async killSession(sessionId: string, ctx: ChangeContext) {
+    const s = this.store.getSession(sessionId);
+    if (!s) throw new HttpError(404, 'session not found');
+    if (ctx.actor.type === 'user' && !ctx.reason?.trim()) throw new HttpError(422, 'a reason is required to kill a session');
+    // ponytail: hook sessions are matched to process roots by agent type and working directory; exact pid mapping comes with the sensor (M8)
+    const roots = [...(this.tracker?.roots.values() ?? [])].filter((r) => r.session_id === sessionId || (r.adapter_id === s.agent_type && !!s.workspace && r.cwd === s.workspace));
+    const pids = roots.flatMap((r) => [...r.descendants.keys(), r.pid]);
+    const cfg = this.cfg();
+    this.audit.append({ actor: ctx.actor, action: 'session.killed', category: 'protection', target: sessionId, subject: s.agent_type, reason: ctx.reason ?? null, after: { pids, respawn_block_min: cfg.kill.respawn_block_min } });
+    this.store.db.prepare(`UPDATE sessions SET status = 'killed', ended_at = COALESCE(ended_at, ?) WHERE session_id = ?`).run(Date.now(), sessionId);
+    this.gate.markKilled(sessionId, s.agent_type, cfg.kill.respawn_block_min);
+    this.proxy.closeSession(sessionId);
+    const { survivors } = await killTree(pids, cfg.kill.grace_s * 1000);
+    if (survivors.length) this.log.warn('kill', 'processes survived the kill', { sessionId, survivors });
+    this.enqueue({ event_type: 'agent_stopped', source: 'engine', agent_type: s.agent_type, adapter_id: s.agent_type, session_id: sessionId, severity: 'MEDIUM', payload: { killed: true, by: ctx.actor.id, reason: ctx.reason, pids, survivors } });
+    return { session_id: sessionId, pids, survivors, soft: pids.length === 0 };
+  }
+
+  // ---------- gate policies (item 2) ----------
+  private policyCtx(ctx: ChangeContext) { return ctx.actor.id; }
+
+  lintPolicies(yamlText: string) {
+    const r = this.policies.lint(yamlText);
+    const backtest = r.errors.length ? [] : r.policies.map((p) => ({ policy_id: p.metadata.id, ...this.dryRunReport(p, 7) }));
+    return { ...r, backtest };
+  }
+
+  /** Saves one or more documents as new versions. Weakening changes need the admin role and a reason; all are audited first. */
+  savePolicies(yamlText: string, comment: string, ctx: ChangeContext) {
+    if (!comment.trim()) throw new HttpError(422, 'a change comment is required');
+    const r = this.policies.lint(yamlText);
+    if (r.errors.length) throw new HttpError(422, r.errors.slice(0, 5).join('; '));
+    const w = r.policies.flatMap((p) => this.policies.weakenings(p));
+    checkChange(ctx, w);
+    for (const p of r.policies) {
+      const prev = this.policies.version(p.metadata.id);
+      this.audit.append({
+        actor: ctx.actor, action: prev ? 'policy.changed' : 'policy.created', category: w.length ? 'protection' : 'policy', target: p.metadata.id, subject: p.metadata.id,
+        before: prev ? { version: prev.version, sha256: prev.sha256, mode: prev.mode } : null, after: { mode: p.spec.mode, decision: p.spec.decision, priority: p.spec.priority, weakens: w },
+        reason: ctx.reason ?? comment,
+      });
+    }
+    const saved = this.policies.save(r.policies, (p) => yamlStringify(p), comment, this.policyCtx(ctx));
+    return { saved, warnings: r.warnings };
+  }
+
+  promotePolicy(id: string, ctx: ChangeContext) {
+    const cur = this.policies.current(id);
+    if (!cur) throw new HttpError(404, 'policy not found');
+    if (cur.spec.mode === 'enforce') return { saved: [], warnings: ['already enforced'] };
+    return this.savePolicies(yamlStringify({ ...cur, spec: { ...cur.spec, mode: 'enforce' } }), `promoted from ${cur.spec.mode} to enforce`, ctx);
+  }
+
+  rollbackPolicy(id: string, version: number, comment: string, ctx: ChangeContext) {
+    const v = this.policies.version(id, version);
+    if (!v) throw new HttpError(404, 'version not found');
+    return this.savePolicies(v.yaml, `rollback to v${version}: ${comment}`, ctx);
+  }
+
+  removePolicy(id: string, ctx: ChangeContext) {
+    const cur = this.policies.current(id);
+    if (!cur) throw new HttpError(404, 'policy not found');
+    const w = cur.spec.mode === 'enforce' ? [`remove enforced policy ${id}`] : [];
+    checkChange(ctx, w);
+    this.audit.append({ actor: ctx.actor, action: 'policy.removed', category: w.length ? 'protection' : 'policy', target: id, subject: id, before: { mode: cur.spec.mode, decision: cur.spec.decision }, reason: ctx.reason ?? null });
+    this.policies.remove(id, ctx.actor.id);
+  }
+
+  /** Test panel: which policy decides this action, and which parts of it matched. */
+  testPolicies(yamlText: string, input: { action?: ActionInput; event_id?: string }) {
+    const r = parsePolicies(yamlText);
+    if (r.errors.length) return { errors: r.errors, decision: null, matched: [] as string[], explanation: [] as string[] };
+    let req: ActionRequest | null = null;
+    if (input.event_id) { const e = this.store.getEvent(input.event_id); if (!e) throw new HttpError(404, 'event not found'); req = actionFromEvent(e); }
+    else if (input.action) req = actionRequestSchema.parse(input.action);
+    if (!req) throw new HttpError(422, 'that event is not an action the gate decides');
+    const enforce = evaluate(r.policies.map((p) => ({ ...p, spec: { ...p.spec, mode: 'enforce' as const } })), req);
+    const explanation = r.policies.map((p) => {
+      const parts = [
+        p.spec.match.action ? `match.action ${p.spec.match.action.includes(req!.kind) ? 'matches' : 'does not match'} ${req!.kind}` : null,
+        p.spec.match.target ? `match.target ${policyMatches({ ...p, spec: { ...p.spec, conditions: [], scope: {} } }, req!) ? 'matches' : 'does not match'}` : null,
+      ].filter(Boolean);
+      return `${p.metadata.id}: ${policyMatches({ ...p, spec: { ...p.spec, mode: 'enforce' } }, req!) ? 'MATCHES' : 'no match'} (${parts.join(', ') || 'no match section'})`;
+    });
+    return { errors: [], decision: enforce.winner?.decision ?? null, winner: enforce.winner?.policy.metadata.id ?? null, matched: enforce.matched.map((p) => p.metadata.id), explanation, action: req };
+  }
+
+  /** Dry-run report: what a policy would have decided over the last N days of stored events. */
+  dryRunReport(policy: GatePolicy | string, days = 7) {
+    const p = typeof policy === 'string' ? this.policies.current(policy) : policy;
+    if (!p) throw new HttpError(404, 'policy not found');
+    const asEnforce = { ...p, spec: { ...p.spec, mode: 'enforce' as const } };
+    const from = Date.now() - days * 86400_000;
+    let scanned = 0, matched = 0;
+    const byDay = new Map<string, number>();
+    const agents = new Map<string, number>();
+    // ponytail: scans up to 100k recent events; an index on action kind would help beyond that
+    for (const e of this.store.iterateEvents({ from })) {
+      if (++scanned > 100_000) break;
+      const req = actionFromEvent(e);
+      if (!req || !policyMatches(asEnforce, req)) continue;
+      matched++;
+      const day = new Date(e.timestamp).toISOString().slice(0, 10);
+      byDay.set(day, (byDay.get(day) ?? 0) + 1);
+      agents.set(e.agent_type, (agents.get(e.agent_type) ?? 0) + 1);
+    }
+    return { days, scanned: Math.min(scanned, 100_000), matched, would_decision: p.spec.decision, by_day: [...byDay].sort(), agents: [...agents].sort((a, b) => b[1] - a[1]) };
+  }
+
+  // ---------- egress (item 15) ----------
+  openProxySession(agentType: string) {
+    if (!/^[a-zA-Z0-9._-]{1,64}$/.test(agentType)) throw new HttpError(422, 'invalid agent type');
+    const sessionId = `run:${agentType}:${randomUUID().slice(0, 8)}`;
+    const s = this.proxy.openSession(sessionId, agentType);
+    // The learning period (egress.learn_days) starts with the first proxied session.
+    if (this.cfg().egress.mode === 'learn' && this.cfg().egress.learn_started_at == null) this.config.update({ egress: { learn_started_at: Date.now() } });
+    this.enqueue({ event_type: 'session_started', source: 'api', agent_type: agentType, adapter_id: agentType, session_id: sessionId, payload: { via: 'cortextrace run' } });
+    return { session_id: sessionId, token: s.token, proxy: `http://127.0.0.1:${this.cfg().egress.port}` };
+  }
+
+  closeProxySession(sessionId: string, token: string) {
+    const own = this.proxy.activeSessions().find((x) => x.session_id === sessionId);
+    if (!own) return { ok: true };
+    // only the holder of the session credential may close it
+    if (!this.proxySessionToken(sessionId, token)) throw new HttpError(403, 'not your session');
+    this.proxy.closeSession(sessionId);
+    this.gate.sessionEnded(sessionId);
+    this.enqueue({ event_type: 'session_completed', source: 'api', agent_type: own.agent_type, adapter_id: own.agent_type, session_id: sessionId, payload: { via: 'cortextrace run' } });
+    return { ok: true };
+  }
+
+  private proxySessionToken(sessionId: string, token: string) {
+    return (this.proxy as unknown as { sessions: Map<string, ProxySession> }).sessions.get(token)?.session_id === sessionId;
+  }
+
+  private async egressDecide(sess: ProxySession, host: string, port: number, url: string | null) {
+    const cfg = this.cfg();
+    if (!cfg.features.egress) return { allowed: true, reason: 'egress control disabled' };
+    if (this.gate.isKilled(sess.session_id)) return { allowed: false, reason: 'this session was killed' };
+    const v = this.egress.check(sess.agent_type, host, port, cfg.egress.mode, cfg.egress.block_doh);
+    if (v.doh && !this.dohFlagged.has(`${sess.agent_type}|${host}`)) {
+      this.dohFlagged.add(`${sess.agent_type}|${host}`);
+      this.raiseSystemAlert('egress.doh', 'Agent used a DNS-over-HTTPS resolver', `${sess.agent_type} connected to ${host}, a DNS-over-HTTPS resolver that hides lookups from network monitoring.`, 'MEDIUM', sess.session_id, sess.agent_type);
+    }
+    if (!v.allowed) return { allowed: false, reason: v.reason };
+    // Gate policies on network actions also apply (deny wins). Proxied connections are never held: an ask is a block
+    // with "Request access".
+    const r = await this.gate.decide({ kind: 'network', target: `${host}:${port}`, arguments: url ? { url } : {}, agent_type: sess.agent_type, session_id: sess.session_id, device_id: this.deviceId }, { hold: false });
+    if (r.decision !== 'allow') return { allowed: false, reason: r.reason };
+    this.enqueue({ event_type: 'network_connection_metadata', source: 'network', agent_type: sess.agent_type, adapter_id: sess.agent_type, session_id: sess.session_id, payload: { host, remote_port: port, url: url ?? undefined, direction: 'outbound', via: 'egress_proxy', egress_mode: v.mode } });
+    return { allowed: true, reason: v.reason };
+  }
+
+  private egressBlocked(sess: ProxySession, host: string, port: number, reason: string) {
+    const b = { id: randomUUID(), ts: Date.now(), session_id: sess.session_id, agent_type: sess.agent_type, host, port, reason, requested: null as string | null };
+    this.blocked.unshift(b);
+    if (this.blocked.length > 200) this.blocked.pop();
+    this.enqueue({ event_type: 'egress_blocked', source: 'network', agent_type: sess.agent_type, adapter_id: sess.agent_type, session_id: sess.session_id, severity: 'MEDIUM', decision: 'deny', payload: { host, remote_port: port, reason, blocked_id: b.id } });
+  }
+
+  blockedConnections() { return this.blocked; }
+
+  /** Developer's "Request access" on a blocked destination: opens an approval; approving adds an allow rule. */
+  requestEgressAccess(blockedId: string) {
+    const b = this.blocked.find((x) => x.id === blockedId);
+    if (!b) throw new HttpError(404, 'blocked connection not found');
+    if (b.requested) return this.gate.approvals.get(b.requested);
+    const a = this.gate.requestAccess({ kind: 'network', target: `${b.host}:${b.port}`, arguments: { host: b.host, port: b.port }, agent_type: b.agent_type, session_id: b.session_id, workspace: null, tool_name: null, classification: null, user_id: null, device_id: this.deviceId }, `${b.agent_type} was blocked from ${b.host}:${b.port}: ${b.reason}`);
+    b.requested = a.approval_id;
+    return a;
+  }
+
+  private grantAccess(a: Approval, ctx: ChangeContext) {
+    const host = String(a.request.arguments.host ?? ''), port = Number(a.request.arguments.port ?? 0);
+    if (!host || !port) return;
+    this.addEgressRule({ scope: a.agent_type, host_pattern: host, cidr: null, port, action: 'allow', expires_at: null, source: 'approval' }, { ...ctx, reason: ctx.reason ?? `access request ${a.approval_id} approved` });
+  }
+
+  addEgressRule(r: { scope: string; host_pattern: string | null; cidr: string | null; port: number | null; action: 'allow' | 'deny'; expires_at: number | null; source: 'template' | 'learned' | 'approval' | 'manual' }, ctx: ChangeContext) {
+    if (r.action === 'allow') checkChange(ctx, [`allow ${r.scope} to reach ${r.host_pattern ?? r.cidr}${r.port ? `:${r.port}` : ''}`]);
+    this.audit.append({ actor: ctx.actor, action: 'egress.rule_added', category: r.action === 'allow' ? 'protection' : 'policy', target: `${r.scope} ${r.action} ${r.host_pattern ?? r.cidr}:${r.port ?? '*'}`, subject: r.scope, after: r, reason: ctx.reason ?? null });
+    return this.egress.addRule({ ...r, created_by: ctx.actor.id });
+  }
+
+  removeEgressRule(ruleId: string, ctx: ChangeContext) {
+    const r = this.egress.rules().find((x) => x.rule_id === ruleId);
+    if (!r) throw new HttpError(404, 'rule not found');
+    if (r.action === 'deny') checkChange(ctx, [`remove a deny rule for ${r.host_pattern ?? r.cidr}`]);
+    this.audit.append({ actor: ctx.actor, action: 'egress.rule_removed', category: r.action === 'deny' ? 'protection' : 'policy', target: ruleId, subject: r.scope, before: r, reason: ctx.reason ?? null });
+    this.egress.removeRule(ruleId);
+  }
+
+  /** Learning view: destinations seen per agent, plus the template, as the proposed allowlist. */
+  egressProposal(agentType: string) {
+    const learned = this.egress.proposal(agentType);
+    const template = [...(EGRESS_TEMPLATES[agentType] ?? []), ...EGRESS_TEMPLATES['*']!].map((t) => { const [host, port] = t.split(':'); return { host: host!, port: Number(port) }; });
+    return { learned, template };
+  }
+
+  /** "Switch to Enforce": the accepted destinations become allow rules, then enforcement starts (audited). */
+  enforceEgress(accept: { scope: string; host: string; port: number; source: 'learned' | 'template' }[], ctx: ChangeContext) {
+    const existing = new Set(this.egress.rules().map((r) => `${r.scope}|${r.host_pattern}|${r.port}`));
+    let added = 0;
+    for (const a of accept) {
+      if (existing.has(`${a.scope}|${a.host}|${a.port}`)) continue;
+      this.egress.addRule({ scope: a.scope, host_pattern: a.host, cidr: null, port: a.port, action: 'allow', expires_at: null, source: a.source, created_by: ctx.actor.id });
+      added++;
+    }
+    this.audit.append({ actor: ctx.actor, action: 'egress.enforced', category: 'policy', target: 'egress', after: { rules_added: added, destinations: accept.length }, reason: ctx.reason ?? null });
+    this.config.update({ egress: { mode: 'enforce' } }, ctx);
+    return { added };
   }
 
   noteRejected(r: RejectedRequest) {

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, appendFileSync } from 'node:fs';
 import { startRuntime, type Runtime } from '../runtime.ts';
 import type { StreamBatch } from '../core/engine.ts';
 import { RULES } from '../detection/rules.ts';
@@ -10,12 +10,25 @@ import { userInfo } from 'node:os';
 import { SEVERITIES, EVENT_TYPES, SOURCES, AUDIT_CATEGORIES } from '../core/schema.ts';
 import type { ChangeContext } from '../core/config.ts';
 import { CHANNELS, type Channel } from './channels.ts';
+import { VERDICTS, type Approval } from '../gate/approvals.ts';
+import { actionHash } from '../gate/action.ts';
 
 const DEV_URL = process.env.CORTEXTRACE_DEV_URL;
 let rt: Runtime | null = null;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+/** Every live OS notification, so they can be closed before quitting (see will-quit below). */
+const liveNotifications = new Set<Notification>();
+function showNotification(opts: Electron.NotificationConstructorOptions, onClick: () => void) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification(opts);
+  n.on('click', onClick);
+  n.on('close', () => liveNotifications.delete(n));
+  n.on('failed', () => liveNotifications.delete(n));
+  liveNotifications.add(n);
+  n.show();
+}
 
 // A custom data dir (tests, e2e, side-by-side installs) gets its own Chromium profile and single-instance lock,
 // so it never collides with the user's running monitor.
@@ -38,10 +51,8 @@ async function boot() {
     // Tests and e2e point agent config discovery and hook installs at a throwaway home, never the real one.
     ...(process.env.CORTEXTRACE_AGENT_HOME ? { home: process.env.CORTEXTRACE_AGENT_HOME } : {}),
     notify: (a, d) => {
-      if (!Notification.isSupported()) return;
-      const n = new Notification({ title: `${a.severity}: ${a.title}`, body: `${d.agent_type} — ${d.reason}`.slice(0, 240), urgency: a.severity === 'CRITICAL' ? 'critical' : 'normal' });
-      n.on('click', () => { showWindow(); win?.webContents.send('navigate', { page: 'threats', alert_id: a.alert_id }); });
-      n.show();
+      showNotification({ title: `${a.severity}: ${a.title}`, body: `${d.agent_type} — ${d.reason}`.slice(0, 240), urgency: a.severity === 'CRITICAL' ? 'critical' : 'normal' },
+        () => { showWindow(); win?.webContents.send('navigate', { page: 'threats', alert_id: a.alert_id }); });
     },
   });
 
@@ -69,6 +80,7 @@ async function boot() {
   });
 
   registerIpc();
+  attachGateUi();
   createTray();
   applyLoginItem();
   rt.engine.config.onChange(() => { applyLoginItem(); updateTray(); });
@@ -81,8 +93,10 @@ async function boot() {
     if (pending.events.length > 1000) pending.events = pending.events.slice(-1000);
     pending.detections.push(...b.detections);
     pending.alerts.push(...b.alerts);
+    if (rt!.engine.stopped) return;
     timer ??= setTimeout(() => {
       timer = null;
+      if (!rt || rt.engine.stopped) return;
       if (win && !win.isDestroyed() && win.isVisible()) win.webContents.send('stream', pending);
       pending = { events: [], detections: [], alerts: [] };
       updateTray();
@@ -132,28 +146,36 @@ function createWindow() {
 
 // Test-only: visits every page, screenshots it and records renderer errors, then exits. Enabled solely by env var.
 async function runE2E(w: BrowserWindow, outDir: string) {
-  const { mkdirSync } = await import('node:fs');
+  const { mkdirSync, appendFileSync } = await import('node:fs');
   mkdirSync(outDir, { recursive: true });
+  // Step log for diagnosing a run that never finishes (scripts/e2e.mjs prints its tail on timeout).
+  const progress = (m: string) => { try { appendFileSync(join(outDir, 'progress.log'), `${new Date().toISOString()} ${m}\n`); } catch { /* diagnostics only */ } };
+  progress('runE2E start');
+  // An uncaught main-process error would otherwise open a modal dialog that nobody clicks; record it and fail the run.
+  process.on('uncaughtException', (err) => progress(`UNCAUGHT ${err?.stack ?? err}`));
+  process.on('unhandledRejection', (err) => progress(`UNCAUGHT (rejection) ${(err as Error)?.stack ?? err}`));
   const errors: string[] = [];
   w.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
   w.webContents.on('render-process-gone', (_e, d) => errors.push(`renderer gone: ${d.reason}`));
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup).
-  // Up to 2 retries, each logged. Assertions are never retried.
+  // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
+  // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
   const shot = async (name: string) => {
     for (let attempt = 0; ; attempt++) {
       try {
-        writeFileSync(join(outDir, `${name}.png`), (await w.webContents.capturePage()).toPNG());
+        const img = await Promise.race([w.webContents.capturePage(), wait(15_000).then(() => { throw new Error('UnknownVizError: capturePage did not settle within 15 s'); })]);
+        writeFileSync(join(outDir, `${name}.png`), (img as Electron.NativeImage).toPNG());
         return;
       } catch (e) {
         if (attempt >= 2 || !/UnknownVizError/.test(String((e as Error)?.message ?? e))) throw e;
-        console.warn(`e2e: screenshot ${name} failed with UnknownVizError, retry ${attempt + 1} of 2`);
+        console.warn(`e2e: screenshot ${name} failed (${String((e as Error)?.message ?? e).slice(0, 80)}), retry ${attempt + 1} of 2`);
+        progress(`screenshot ${name} retry ${attempt + 1}`);
         await wait(500);
       }
     }
   };
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,settings').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,settings').split(',');
   await wait(2500);
   await shot('00-onboarding');
   rt!.engine.config.update({ ui: { onboarded: true } });
@@ -167,6 +189,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     const probe = await w.webContents.executeJavaScript('({ text: document.querySelector("main.content")?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") })');
     results.push({ page: p, ...probe });
     await shot(`${String(i + 1).padStart(2, '0')}-${p}`);
+    progress(`page ${p}`);
   }
   const firstSession = rt!.engine.store.listSessions({ limit: 1 })[0];
   if (firstSession) {
@@ -174,9 +197,55 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     await wait(3000);
     await shot('99-session-detail');
   }
-  writeFileSync(join(outDir, 'report.json'), JSON.stringify({ errors, results }, null, 2));
+  // M2a acceptance: drive the held-action modal through all four buttons in the real renderer.
+  const engine = rt!.engine;
+  engine.config.update({ gate: { mode: 'enforce' } });
+  for (const sid of ['e2e-gate', 'e2e-kill']) engine.store.touchSession({ session_id: sid, agent_id: 'sdk-agent@e2e', agent_type: 'sdk-agent', process_id: null, workspace: null, user: null, started_at: Date.now(), last_activity: Date.now() }, 1);
+  await w.webContents.executeJavaScript(`location.hash = '#/approvals'`);
+  await wait(800);
+  const gate: { verdict: string; decision: string; decided_by: string; modal: boolean }[] = [];
+  const typeReason = `(() => { const t = document.querySelector('[data-testid=gate-modal] [data-testid=gate-reason]'); if (!t) return false; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'e2e reason'); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`;
+  for (const [verdict, testid] of [['allow_once', 'gate-allow-once'], ['allow_always', 'gate-allow-always'], ['deny', 'gate-deny'], ['deny_kill', 'gate-deny-kill']] as const) {
+    const held = engine.decideAction({ kind: 'command', target: `git push --force origin e2e-${verdict}`, agent_type: 'sdk-agent', session_id: verdict === 'deny_kill' ? 'e2e-kill' : 'e2e-gate' });
+    let modal = false;
+    // wait for the modal showing THIS action (every modal has the same buttons; the previous one may still be on screen)
+    for (let i = 0; i < 40 && !modal; i++) { await wait(100); modal = await w.webContents.executeJavaScript(`(document.querySelector('[data-testid=gate-modal] [data-testid=gate-target]')?.textContent ?? '').endsWith('e2e-${verdict}') && !!document.querySelector('[data-testid=gate-modal] [data-testid=${testid}]')`); }
+    if (modal) {
+      if (verdict === 'allow_once') await shot('98-gate-modal');
+      await w.webContents.executeJavaScript(typeReason);
+      await wait(100);
+      await w.webContents.executeJavaScript(`document.querySelector('[data-testid=gate-modal] [data-testid=${testid}]').click()`);
+    }
+    const r = await Promise.race([held, wait(10_000).then(() => ({ decision: 'timeout', decided_by: 'e2e' }))]) as { decision: string; decided_by: string };
+    gate.push({ verdict, decision: r.decision, decided_by: r.decided_by, modal });
+    progress(`gate ${verdict}: modal=${modal} decision=${r.decision}`);
+  }
+  const killed = engine.store.getSession('e2e-kill')?.status === 'killed';
+  writeFileSync(join(outDir, 'report.json'), JSON.stringify({ errors, results, gate, killed }, null, 2));
+  progress('report written, quitting');
   quitting = true;
   app.quit();
+}
+
+/**
+ * The desktop app is the approver in personal mode. Held actions are pushed to the renderer (in-app modal) and, when the
+ * window is not focused, shown as an OS notification. Answers come back only through the gate.respond IPC channel.
+ */
+function attachGateUi() {
+  const engine = rt!.engine;
+  engine.gateUi = {
+    attached: true,
+    held: (a: Approval) => {
+      win?.webContents.send('gate', { type: 'held', approval: a });
+      if (!win || !win.isFocused()) {
+        showNotification({
+          title: a.request.arguments.access_request ? `Access requested: ${a.agent_type}` : `${a.severity}: ${a.agent_type} wants to run an action`,
+          body: `${a.kind}: ${a.request.target}`.slice(0, 240), urgency: a.severity === 'CRITICAL' ? 'critical' : 'normal',
+        }, () => { showWindow(); win?.webContents.send('navigate', { page: 'approvals' }); });
+      }
+    },
+    resolved: (a: Approval) => win?.webContents.send('gate', { type: 'resolved', approval: a }),
+  };
 }
 
 function showWindow() {
@@ -193,7 +262,8 @@ function createTray() {
 }
 
 function updateTray() {
-  if (!tray || !rt) return;
+  // The final flush in engine.stop() emits a batch whose deferred tray update would otherwise query the closed store.
+  if (!tray || !rt || rt.engine.stopped) return;
   const paused = rt.engine.cfg().monitoring.paused;
   const open = rt.engine.store.countAlerts('open', Date.now() - 24 * 3600_000);
   tray.setToolTip(`Cortextrace — ${paused ? 'monitoring paused' : 'monitoring active'}${open ? ` · ${open} open alerts` : ''}`);
@@ -256,6 +326,30 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'open.path': z.object({ path: s }),
   'audit.list': z.object({ category: z.enum(AUDIT_CATEGORIES).optional(), subject: s.optional(), action: s.optional(), actor: s.optional(), cursor: n.optional(), limit: n.optional() }),
   'audit.get': z.object({ seq: z.number().int().positive() }),
+  'gate.pending': none,
+  'gate.respond': z.object({ approval_id: s, verdict: z.enum(VERDICTS), reason, confirmed: z.boolean().optional() }),
+  'gate.bulk': z.object({ approval_ids: z.array(s).min(1).max(100), verdict: z.enum(VERDICTS), reason }),
+  'gate.decisions': z.object({ cursor: n.optional(), limit: n.optional(), session_id: s.optional(), decision: z.enum(['allow', 'ask', 'deny']).optional() }),
+  'gate.similar': z.object({ approval_id: s }),
+  'policy.list': none,
+  'policy.get': z.object({ policy_id: s, version: z.number().int().positive().optional() }),
+  'policy.versions': z.object({ policy_id: s }),
+  'policy.lint': z.object({ yaml: z.string().max(256 * 1024) }),
+  'policy.save': z.object({ yaml: z.string().min(1).max(256 * 1024), comment: z.string().min(1).max(2000), reason }),
+  'policy.test': z.object({ yaml: z.string().max(256 * 1024), action: z.record(z.string(), z.unknown()).optional(), event_id: s.optional() }),
+  'policy.promote': z.object({ policy_id: s }),
+  'policy.rollback': z.object({ policy_id: s, version: z.number().int().positive(), comment: z.string().min(1).max(2000), reason }),
+  'policy.remove': z.object({ policy_id: s, reason }),
+  'policy.dryrun': z.object({ policy_id: s, days: z.number().int().min(1).max(30).optional() }),
+  'session.kill': z.object({ session_id: s, reason: z.string().min(1).max(2000), confirm: z.literal(true) }),
+  'egress.status': none,
+  'egress.rules': z.object({ scope: s.optional() }),
+  'egress.rule_add': z.object({ scope: z.string().min(1).max(64), host_pattern: z.string().max(253).nullable(), cidr: z.string().max(64).nullable(), port: z.number().int().min(1).max(65535).nullable(), action: z.enum(['allow', 'deny']), reason }),
+  'egress.rule_remove': z.object({ rule_id: s, reason }),
+  'egress.proposal': z.object({ agent_type: z.string().min(1).max(64) }),
+  'egress.enforce': z.object({ accept: z.array(z.object({ scope: z.string().min(1).max(64), host: z.string().min(1).max(253), port: z.number().int().min(1).max(65535), source: z.enum(['learned', 'template']) })).max(2000), reason }),
+  'egress.blocked': none,
+  'egress.request_access': z.object({ blocked_id: s }),
 };
 
 type Handler = (args: any) => unknown | Promise<unknown>;
@@ -321,10 +415,42 @@ function registerIpc() {
       e().auditExport('audit', r.filePath, null, asUser());
       return { file: r.filePath, ...(await e().audit.export(r.filePath)) };
     },
+    // ---- gate and approvals (items 1, 3): the only place a held action can be answered ----
+    'gate.pending': () => e().gate.pending(),
+    'gate.respond': ({ approval_id, verdict, reason: r, confirmed }) => e().gate.respond(approval_id, verdict, { ...asUser(r), confirmed, channel: 'desktop' }),
+    'gate.bulk': ({ approval_ids, verdict, reason: r }) => e().gate.respondBulk(approval_ids, verdict, asUser(r)),
+    'gate.decisions': (q) => e().gate.decisions(q),
+    'gate.similar': ({ approval_id }) => {
+      const a = e().gate.approvals.get(approval_id);
+      return a ? e().gate.similar(actionHash(a.request)) : [];
+    },
+    // ---- gate policies (item 2) ----
+    'policy.list': () => ({ policies: e().policies.list(), integrity: e().policies.integrityProblems, dir: e().cfg().policy.dir ?? join(e().dataDir, 'policies') }),
+    'policy.get': ({ policy_id, version }) => e().policies.version(policy_id, version),
+    'policy.versions': ({ policy_id }) => e().policies.versions(policy_id),
+    'policy.lint': ({ yaml }) => e().lintPolicies(yaml),
+    'policy.save': ({ yaml, comment, reason: r }) => e().savePolicies(yaml, comment, asUser(r)),
+    'policy.test': ({ yaml, action, event_id }) => e().testPolicies(yaml, { action: action as any, event_id }),
+    'policy.promote': ({ policy_id }) => e().promotePolicy(policy_id, asUser()),
+    'policy.rollback': ({ policy_id, version, comment, reason: r }) => e().rollbackPolicy(policy_id, version, comment, asUser(r)),
+    'policy.remove': ({ policy_id, reason: r }) => { e().removePolicy(policy_id, asUser(r)); return true; },
+    'policy.dryrun': ({ policy_id, days }) => e().dryRunReport(policy_id, days ?? 7),
+    // ---- kill switch (item 4): reason and explicit confirmation required ----
+    'session.kill': ({ session_id, reason: r }) => e().killSession(session_id, asUser(r)),
+    // ---- egress (item 15) ----
+    'egress.status': () => ({ mode: e().cfg().egress.mode, port: e().cfg().egress.port, listening: e().proxy.server.listening, sessions: e().proxy.activeSessions(), learn_days: e().cfg().egress.learn_days, learn_started_at: e().cfg().egress.learn_started_at }),
+    'egress.rules': ({ scope }) => e().egress.rules(scope),
+    'egress.rule_add': ({ reason: r, ...rule }) => e().addEgressRule({ ...rule, expires_at: null, source: 'manual' }, asUser(r)),
+    'egress.rule_remove': ({ rule_id, reason: r }) => { e().removeEgressRule(rule_id, asUser(r)); return true; },
+    'egress.proposal': ({ agent_type }) => e().egressProposal(agent_type),
+    'egress.enforce': ({ accept, reason: r }) => e().enforceEgress(accept, asUser(r)),
+    'egress.blocked': () => e().blockedConnections(),
+    'egress.request_access': ({ blocked_id }) => e().requestEgressAccess(blocked_id),
   };
 
   for (const channel of CHANNELS) {
     const fn = handlers[channel];
+    if (!fn) throw new Error(`no handler for IPC channel ${channel}`);
     const schema = IPC_SCHEMAS[channel];
     ipcMain.handle(channel, async (ev: IpcMainInvokeEvent, args) => {
       if (!ev.senderFrame || !isTrustedUrl(ev.senderFrame.url)) throw new Error('untrusted sender');
@@ -365,5 +491,16 @@ app.on('will-quit', (ev) => {
   if (stopped || !rt) return;
   ev.preventDefault();
   stopped = true;
-  void rt.stop().finally(() => app.exit(0));
+  // Bounded shutdown: never hang on quit. SQLite (WAL) keeps committed data even if we exit before stop() finishes.
+  const e2eDir = process.env.CORTEXTRACE_E2E_DIR;
+  const step = (m: string) => { if (e2eDir) { try { appendFileSync(join(e2eDir, 'progress.log'), `${new Date().toISOString()} quit: ${m}\n`); } catch { /* diagnostics only */ } } };
+  step('stopping');
+  const bound = setTimeout(() => { step('stop exceeded 15 s, exiting'); rt?.engine.log.warn('runtime', 'shutdown exceeded 15 s'); app.exit(0); }, 15_000);
+  void rt.stop(step).finally(() => {
+    clearTimeout(bound);
+    step('exit');
+    for (const n of liveNotifications) n.close();
+    liveNotifications.clear();
+    app.exit(0);
+  });
 });
