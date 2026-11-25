@@ -2,6 +2,7 @@
 // Changing anything re-exported here needs a logged decision in docs/V2_DECISIONS.md (section Contracts).
 import { z } from 'zod';
 import * as fleet from './fleet.ts';
+import * as connectors from './connectors.ts';
 import { eventSchema, auditInputSchema, PAYLOAD_SCHEMAS, DETECTION_DETAIL_SCHEMAS } from '../core/schema.ts';
 import { actionRequestSchema } from '../gate/action.ts';
 import { gatePolicySchema } from '../gate/policy.ts';
@@ -19,6 +20,8 @@ export * from './storage.ts';
 // 5. fleet server API (OpenAPI in ./fleet-openapi.ts, gRPC in proto/cortextrace/fleet/v1)
 export * from './fleet.ts';
 export { FLEET_OPENAPI } from './fleet-openapi.ts';
+// 6. connector interfaces (vault, SIEM/OCSF, IdP, MDM, ticketing/chat, mail)
+export * from './connectors.ts';
 
 const zodExports = (prefix: string, mod: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(mod).filter(([, v]) => v instanceof z.ZodType).map(([k, v]) => [`${prefix}.${k}`, v as z.ZodType]));
@@ -35,4 +38,5 @@ export const FROZEN_SCHEMAS: Record<string, z.ZodType> = {
   policy_bundle: policyBundleSchema,
   signed_envelope: signedEnvelopeSchema,
   ...zodExports('fleet', fleet),
+  ...zodExports('connectors', connectors),
 };
