@@ -3,6 +3,7 @@
 import { z } from 'zod';
 import * as fleet from './fleet.ts';
 import * as connectors from './connectors.ts';
+import { SENSOR_MIRRORS } from './sensor.ts';
 import { eventSchema, auditInputSchema, PAYLOAD_SCHEMAS, DETECTION_DETAIL_SCHEMAS } from '../core/schema.ts';
 import { actionRequestSchema } from '../gate/action.ts';
 import { gatePolicySchema } from '../gate/policy.ts';
@@ -22,6 +23,9 @@ export * from './fleet.ts';
 export { FLEET_OPENAPI } from './fleet-openapi.ts';
 // 6. connector interfaces (vault, SIEM/OCSF, IdP, MDM, ticketing/chat, mail)
 export * from './connectors.ts';
+// 7. UI library and tokens: src/renderer/ui/ (React; not re-exported here so server code stays React-free)
+// 8. sensor <-> engine protocol (wire format in proto/cortextrace/sensor/v1)
+export * from './sensor.ts';
 
 const zodExports = (prefix: string, mod: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(mod).filter(([, v]) => v instanceof z.ZodType).map(([k, v]) => [`${prefix}.${k}`, v as z.ZodType]));
@@ -39,4 +43,5 @@ export const FROZEN_SCHEMAS: Record<string, z.ZodType> = {
   signed_envelope: signedEnvelopeSchema,
   ...zodExports('fleet', fleet),
   ...zodExports('connectors', connectors),
+  ...Object.fromEntries(Object.entries(SENSOR_MIRRORS).map(([k, v]) => [`sensor.${k}`, v])),
 };

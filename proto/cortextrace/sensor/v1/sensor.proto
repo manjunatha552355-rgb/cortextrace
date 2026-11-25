@@ -1,0 +1,361 @@
+// Privileged sensor <-> local engine protocol (items 62 to 75; contract 8 in docs/V2_CONTRACTS.md).
+//
+// Transport: a local stream socket created by the sensor (Linux /run/cortextrace/sensor.sock, macOS
+// /var/run/cortextrace/sensor.sock, Windows named pipe \\.\pipe\cortextrace-sensor), owned by root / LocalSystem.
+// Framing: each Frame is preceded by its length as a 4-byte unsigned big-endian integer; frames over 4 MiB close the
+// connection. Versioning: Frame.protocol_version is the major version; Hello/HelloAck negotiate it.
+//
+// Mutual authentication:
+//  1. Both sides check the peer with the OS before reading a frame: the sensor checks the connecting process
+//     (SO_PEERCRED / audit token / GetNamedPipeClientProcessId) is a Cortextrace engine binary with a valid publisher
+//     signature, running as a logged-in user; the engine checks the socket is owned by root / LocalSystem and the
+//     serving process is the signed sensor.
+//  2. Hello carries a fresh engine nonce. HelloAck carries a sensor nonce and an Ed25519 signature by the sensor's
+//     install key over "cortextrace/sensor-hello/v1\n" || engine_nonce || sensor_nonce || big-endian u32 engine_pid.
+//     The engine verifies it against the sensor key pinned in the signed policy bundle.
+//  3. The engine runs at user level, so any secret it holds is readable by the same user's agents. The sensor
+//     therefore never trusts the engine for privileged decisions: activation needs a fleet-signed bundle plus the
+//     user's signed consent record, and every enforcement command needs either a fleet-signed command envelope or a
+//     rule from the applied signed bundle.
+//
+// Privileged-mode consent gate (items 75, 76): the sensor collects and enforces nothing until a PrivilegedActivation
+// is accepted. Until then it answers only Hello, Heartbeat and CapabilityReport.
+//
+// Field numbers are frozen: never reuse or renumber; retire with `reserved`.
+syntax = "proto3";
+
+package cortextrace.sensor.v1;
+
+import "cortextrace/fleet/v1/common.proto";
+
+message Frame {
+  uint32 protocol_version = 1;
+  // per direction, strictly increasing from 1; a repeated or lower seq closes the connection
+  uint64 seq = 2;
+  int64 sent_at_ms = 3;
+  oneof body {
+    Hello hello = 10;
+    HelloAck hello_ack = 11;
+    Heartbeat heartbeat = 12;
+    CapabilityReport capability_report = 13;
+    PrivilegedActivation privileged_activation = 14;
+    ActivationState activation_state = 15;
+    SensorEvent event = 20;
+    EnforcementCommand command = 30;
+    CommandResult command_result = 31;
+    Goodbye goodbye = 40;
+  }
+}
+
+// ---------- handshake and health ----------
+message Hello {
+  uint32 min_protocol_version = 1;
+  uint32 max_protocol_version = 2;
+  string engine_version = 3;
+  bytes nonce = 4;
+  string device_id = 5;
+  string os_user = 6;
+  uint32 engine_pid = 7;
+}
+
+message HelloAck {
+  uint32 protocol_version = 1;
+  string sensor_version = 2;
+  bytes nonce = 3;
+  string sensor_key_id = 4;
+  bytes signature = 5;
+  ActivationStatus activation = 6;
+}
+
+// Both directions every 5 seconds. Three missed heartbeats from the sensor raise protection_disabled (item 79).
+message Heartbeat {
+  uint64 events_sent = 1;
+  uint64 events_dropped = 2;
+  uint32 queue_depth = 3;
+  double cpu_percent = 4;
+  uint64 rss_bytes = 5;
+  repeated string degraded = 6;
+}
+
+enum Capability {
+  CAPABILITY_UNSPECIFIED = 0;
+  CAPABILITY_EDR = 1;
+  CAPABILITY_DEVICE_CONTROL = 2;
+  CAPABILITY_DLP_CONTENT_INSPECTION = 3;
+  CAPABILITY_ISOLATION = 4;
+  CAPABILITY_RANSOMWARE_PROTECTION = 5;
+}
+
+// Capability negotiation: what this OS and install can do, what is active, and which OS approvals are missing.
+message CapabilityReport {
+  repeated Capability available = 1;
+  repeated Capability active = 2;
+  repeated MissingApproval missing_approvals = 3;
+  // item 62: another EDR was found; prevention is reduced to detection only
+  bool compat_mode = 4;
+  string other_edr = 5;
+}
+
+message MissingApproval {
+  string approval = 1;
+  string detail = 2;
+}
+
+// ---------- privileged-mode consent gate (items 75, 76) ----------
+message PrivilegedActivation {
+  // policy_bundle envelope whose privileged_mode is enabled and lists the capabilities
+  cortextrace.fleet.v1.SignedEnvelope bundle = 1;
+  // consentRecord JSON for os_user covering the bundle's privileged_mode.notice_version, signed by the device key
+  bytes consent_record = 2;
+  string os_user = 3;
+  repeated Capability requested = 4;
+}
+
+enum ActivationStatus {
+  ACTIVATION_STATUS_UNSPECIFIED = 0;
+  ACTIVATION_STATUS_INACTIVE = 1;
+  ACTIVATION_STATUS_AWAITING_CONSENT = 2;
+  ACTIVATION_STATUS_AWAITING_OS_APPROVAL = 3;
+  ACTIVATION_STATUS_ACTIVE = 4;
+  ACTIVATION_STATUS_DEGRADED = 5;
+  ACTIVATION_STATUS_DISABLED = 6;
+}
+
+message ActivationState {
+  ActivationStatus status = 1;
+  repeated Capability active = 2;
+  string reason = 3;
+}
+
+// ---------- telemetry (sensor -> engine). Field names mirror sensorEventPayloadSchema in src/core/schema/payloads.ts;
+// string fields with a fixed vocabulary take exactly the zod enum values. ----------
+message SensorEvent {
+  string event_id = 1;
+  int64 observed_at_ms = 2;
+  oneof kind {
+    ProcessStart process_start = 10;
+    ProcessExit process_exit = 11;
+    ImageLoad image_load = 12;
+    FileActivity file_activity = 13;
+    RegistryChange registry_change = 14;
+    NetworkConnect network_connect = 15;
+    DnsQuery dns_query = 16;
+    PrivilegeChange privilege_change = 17;
+    ScriptActivity script_activity = 18;
+    DlpEvent dlp = 19;
+    PostureCheck posture_check = 20;
+    AppControl app_control = 21;
+    RansomwareSignal ransomware_signal = 22;
+    ExtensionChange extension_change = 23;
+    // becomes a removable_media event (item 66)
+    UsbEvent usb = 24;
+  }
+}
+
+message ProcessStart {
+  int64 pid = 1;
+  optional int64 ppid = 2;
+  string exe = 3;
+  optional string sha256 = 4;
+  optional string signer = 5;
+  optional string user = 6;
+  string cmdline = 7;
+  repeated string parent_chain = 8;
+}
+
+message ProcessExit {
+  int64 pid = 1;
+  optional int32 exit_code = 2;
+}
+
+message ImageLoad {
+  int64 pid = 1;
+  string path = 2;
+  optional string sha256 = 3;
+  optional string signer = 4;
+}
+
+message FileActivity {
+  int64 pid = 1;
+  string op = 2;
+  string path = 3;
+  optional string new_path = 4;
+  optional string sha256 = 5;
+  optional double entropy = 6;
+}
+
+message RegistryChange {
+  int64 pid = 1;
+  string key = 2;
+  optional string value_name = 3;
+  string op = 4;
+}
+
+message NetworkConnect {
+  int64 pid = 1;
+  string direction = 2;
+  string remote_ip = 3;
+  uint32 remote_port = 4;
+  string protocol = 5;
+  optional string host = 6;
+  optional uint64 bytes_out = 7;
+}
+
+message DnsQuery {
+  optional int64 pid = 1;
+  string name = 2;
+  string qtype = 3;
+  repeated string answers = 4;
+}
+
+message PrivilegeChange {
+  int64 pid = 1;
+  optional string from_user = 2;
+  string to_user = 3;
+  string method = 4;
+}
+
+// content hash and length only, never the script text
+message ScriptActivity {
+  int64 pid = 1;
+  string engine = 2;
+  string content_sha256 = 3;
+  uint64 length = 4;
+  string verdict = 5;
+}
+
+// rule hits and hashes only leave the sensor, never file content (item 68)
+message DlpEvent {
+  string channel = 1;
+  string rule_id = 2;
+  string action = 3;
+  optional string file_sha256 = 4;
+  optional string classification = 5;
+  optional string destination = 6;
+  bool justification_given = 7;
+}
+
+message PostureCheck {
+  string check_id = 1;
+  string status = 2;
+  string evidence = 3;
+}
+
+message AppControl {
+  int64 pid = 1;
+  optional int64 ppid = 2;
+  string exe = 3;
+  optional string sha256 = 4;
+  optional string signer = 5;
+  optional string user = 6;
+  optional string rule_id = 7;
+  string action = 8;
+  string mode = 9;
+}
+
+message RansomwareSignal {
+  int64 pid = 1;
+  string signal = 2;
+  uint64 files_affected = 3;
+  uint64 cached_files = 4;
+}
+
+message ExtensionChange {
+  string browser = 1;
+  string ext_id = 2;
+  string version = 3;
+  string change = 4;
+  repeated string permissions = 5;
+}
+
+// names, sizes and hashes only, never content (item 66)
+message UsbEvent {
+  string action = 1;
+  string device_class = 2;
+  optional string vendor_id = 3;
+  optional string product_id = 4;
+  optional string serial_sha256 = 5;
+  uint64 files_count = 6;
+  uint64 bytes = 7;
+}
+
+// ---------- enforcement (engine -> sensor) ----------
+enum CommandKind {
+  COMMAND_KIND_UNSPECIFIED = 0;
+  COMMAND_KIND_ISOLATE_NETWORK = 1;
+  COMMAND_KIND_RELEASE_ISOLATION = 2;
+  COMMAND_KIND_BLOCK_APP = 3;
+  COMMAND_KIND_UNBLOCK_APP = 4;
+  COMMAND_KIND_SET_USB_POLICY = 5;
+  COMMAND_KIND_KILL_PROCESS = 6;
+  COMMAND_KIND_QUARANTINE_FILE = 7;
+  COMMAND_KIND_RESTORE_FILE = 8;
+  COMMAND_KIND_SUSPEND_WRITES = 9;
+}
+
+message EnforcementCommand {
+  string command_id = 1;
+  CommandKind kind = 2;
+  // Authority, exactly one: a fleet-signed command envelope (always required for isolate, release and restore),
+  // or the applied bundle's sha256 plus the rule id that calls for this action.
+  cortextrace.fleet.v1.SignedEnvelope fleet_command = 3;
+  string bundle_sha256 = 4;
+  string rule_id = 5;
+  oneof params {
+    IsolateParams isolate = 10;
+    AppRule app = 11;
+    UsbPolicy usb = 12;
+    ProcessTarget process = 13;
+    FileTarget file = 14;
+  }
+}
+
+message IsolateParams {
+  // the fleet server and DNS to it are always allowed
+  repeated string allow_hosts = 1;
+}
+
+message AppRule {
+  string match_type = 1;
+  string value = 2;
+  string action = 3;
+}
+
+message UsbPolicy {
+  string device_class = 1;
+  string mode = 2;
+  optional string vendor_id = 3;
+  optional string product_id = 4;
+  optional int64 expires_at_ms = 5;
+}
+
+message ProcessTarget {
+  int64 pid = 1;
+  optional string sha256 = 2;
+  bool tree = 3;
+}
+
+message FileTarget {
+  string path = 1;
+  optional string sha256 = 2;
+  optional string quarantine_id = 3;
+}
+
+enum ResultStatus {
+  RESULT_STATUS_UNSPECIFIED = 0;
+  RESULT_STATUS_APPLIED = 1;
+  RESULT_STATUS_FAILED = 2;
+  RESULT_STATUS_REJECTED_UNAUTHORISED = 3;
+  RESULT_STATUS_REJECTED_INACTIVE = 4;
+  RESULT_STATUS_UNSUPPORTED = 5;
+}
+
+message CommandResult {
+  string command_id = 1;
+  ResultStatus status = 2;
+  string detail = 3;
+}
+
+message Goodbye {
+  string reason = 1;
+}
