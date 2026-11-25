@@ -86,6 +86,42 @@ export const MIGRATIONS: string[] = [
    CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
    CREATE TRIGGER audit_anchors_no_update BEFORE UPDATE ON audit_anchors BEGIN SELECT RAISE(ABORT, 'audit_anchors is append-only'); END;
    CREATE TRIGGER audit_anchors_no_delete BEFORE DELETE ON audit_anchors BEGIN SELECT RAISE(ABORT, 'audit_anchors is append-only'); END;`,
+  // v2 (M2a): pre-execution gate, approvals, gate policies, egress allowlists, killed sessions.
+  `ALTER TABLE sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+   CREATE TABLE gate_decisions (
+     decision_id TEXT PRIMARY KEY, ts INTEGER NOT NULL, event_id TEXT, session_id TEXT, agent_id TEXT NOT NULL, agent_type TEXT NOT NULL,
+     action_kind TEXT NOT NULL, action_hash TEXT NOT NULL, target TEXT NOT NULL, rule_ids TEXT NOT NULL, policy_ids TEXT NOT NULL,
+     decision TEXT NOT NULL, would_decision TEXT NOT NULL, decided_by TEXT NOT NULL, mode TEXT NOT NULL, severity TEXT NOT NULL,
+     risk_score REAL NOT NULL, latency_ms REAL NOT NULL, reason TEXT NOT NULL, approval_id TEXT
+   );
+   CREATE INDEX ix_gate_ts ON gate_decisions(ts);
+   CREATE INDEX ix_gate_hash ON gate_decisions(action_hash, ts);
+   CREATE INDEX ix_gate_session ON gate_decisions(session_id, ts);
+   CREATE TABLE approvals (
+     approval_id TEXT PRIMARY KEY, decision_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+     status TEXT NOT NULL, kind TEXT NOT NULL, request TEXT NOT NULL, severity TEXT NOT NULL, risk_score REAL NOT NULL,
+     reasons TEXT NOT NULL, session_id TEXT, agent_type TEXT NOT NULL, requester TEXT, approver TEXT, channel TEXT,
+     verdict TEXT, reason TEXT, decided_at INTEGER
+   );
+   CREATE INDEX ix_approvals_status ON approvals(status, created_at);
+   CREATE TABLE gate_policies (
+     policy_id TEXT PRIMARY KEY, name TEXT NOT NULL, current_version INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL
+   );
+   CREATE TABLE gate_policy_versions (
+     policy_id TEXT NOT NULL, version INTEGER NOT NULL, yaml TEXT NOT NULL, sha256 TEXT NOT NULL, mode TEXT NOT NULL,
+     change_comment TEXT NOT NULL, author TEXT NOT NULL, created_at INTEGER NOT NULL, signature TEXT,
+     PRIMARY KEY (policy_id, version)
+   );
+   CREATE TABLE egress_rules (
+     rule_id TEXT PRIMARY KEY, scope TEXT NOT NULL, host_pattern TEXT, cidr TEXT, port INTEGER, protocol TEXT NOT NULL DEFAULT 'tcp',
+     action TEXT NOT NULL, expires_at INTEGER, source TEXT NOT NULL, created_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE INDEX ix_egress_rules_scope ON egress_rules(scope);
+   CREATE TABLE egress_learned (
+     agent_type TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+     count INTEGER NOT NULL, PRIMARY KEY (agent_type, host, port)
+   );`,
 ];
 
 export interface EventQuery {
@@ -117,7 +153,13 @@ export interface AlertRow {
 type Row = Record<string, any>;
 
 export class Store {
-  readonly db: DatabaseSync;
+  private _db: DatabaseSync;
+  private closed = false;
+  /** The connection. After close() any use throws a clear error instead of failing deep inside SQLite. */
+  get db(): DatabaseSync {
+    if (this.closed) throw new Error('store is closed');
+    return this._db;
+  }
   private stmts = new Map<string, StatementSync>();
 
   readonly path: string;
@@ -126,7 +168,7 @@ export class Store {
     this.path = path;
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     const fresh = path === ':memory:' || !existsSync(path);
-    this.db = new DatabaseSync(path);
+    this._db = new DatabaseSync(path);
     if (fresh && path !== ':memory:') {
       try { chmodSync(path, 0o600); } catch { /* best effort */ }
     }
@@ -180,7 +222,10 @@ export class Store {
   }
 
   close() {
-    this.db.close();
+    if (this.closed) return;
+    this.closed = true;
+    this.stmts.clear();
+    this._db.close();
   }
 
   // ---------- events ----------

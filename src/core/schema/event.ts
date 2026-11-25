@@ -174,4 +174,6 @@ export interface SessionRecord {
   ended_at: number | null;
   event_count: number;
   risk_score: number;
+  /** v2: "killed" after the kill switch (item 4) */
+  status?: 'active' | 'killed';
 }

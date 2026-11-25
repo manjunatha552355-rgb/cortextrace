@@ -38,6 +38,9 @@ export const customAgentSchema = z.object({
 });
 export type CustomAgentDef = z.infer<typeof customAgentSchema>;
 
+export const GATE_MODES = ['observe', 'ask_on_risky', 'enforce'] as const;
+const GATE_RANK = { observe: 0, ask_on_risky: 1, enforce: 2 } as const;
+
 export const configSchema = z.object({
   version: z.literal(1).default(1),
   monitoring: z.object({
@@ -118,6 +121,48 @@ export const configSchema = z.object({
   }).prefault({}),
   policies: z.array(policySchema).default([]),
   custom_agents: z.array(customAgentSchema).default([]),
+  /** Milestone feature flags: M2a ships enabled, but every new behaviour still starts in its least intrusive mode. */
+  features: z.object({
+    gate: z.boolean().default(true),
+    egress: z.boolean().default(true),
+  }).prefault({}),
+  gate: z.object({
+    /**
+     * observe: decisions are computed and recorded, nothing is held or blocked (v0.1 behaviour; v1 require_approval
+     * policies still ask through the agent's own prompt). ask_on_risky: risky actions with HIGH or CRITICAL findings are
+     * held for a human. enforce: CRITICAL findings are denied, HIGH and MEDIUM risky findings are held.
+     * Enforce-mode gate policies apply in every mode.
+     */
+    mode: z.enum(GATE_MODES).default('observe'),
+    agent_modes: z.record(z.string().max(64), z.enum(GATE_MODES)).default({}),
+    timeout_s: z.number().int().min(5).max(600).default(120),
+    default_on_timeout: z.enum(['deny', 'allow']).default('deny'),
+    fail_mode: z.enum(['closed_for_risky', 'open']).default('closed_for_risky'),
+    cache_hours: z.number().min(0).max(24).default(8),
+    fatigue_max_asks: z.number().int().min(1).max(100).default(5),
+    fatigue_window_s: z.number().int().min(10).max(3600).default(60),
+  }).prefault({}),
+  approvals: z.object({
+    /** personal mode: the device owner is the only approver ("all"). CRITICAL still needs a reason and a second confirmation. */
+    self_approval: z.enum(['all', 'low_only', 'none']).default('all'),
+    require_reason: z.boolean().default(true),
+  }).prefault({}),
+  kill: z.object({
+    grace_s: z.number().int().min(0).max(60).default(5),
+    respawn_block_min: z.number().int().min(0).max(1440).default(15),
+  }).prefault({}),
+  policy: z.object({
+    /** where policy files are authored and linted; they are never loaded live from here (D5) */
+    dir: z.string().max(1024).nullable().default(null),
+    require_signature: z.boolean().default(false),
+  }).prefault({}),
+  egress: z.object({
+    port: z.number().int().min(1024).max(65535).default(47633),
+    mode: z.enum(['learn', 'enforce']).default('learn'),
+    learn_days: z.number().int().min(1).max(90).default(7),
+    learn_started_at: z.number().int().nullable().default(null),
+    block_doh: z.boolean().default(true),
+  }).prefault({}),
   ui: z.object({
     theme: z.enum(['system', 'light', 'dark']).default('system'),
     start_on_login: z.boolean().default(false),
@@ -126,6 +171,9 @@ export const configSchema = z.object({
   }).prefault({}),
 });
 export type Config = z.infer<typeof configSchema>;
+export type GateMode = (typeof GATE_MODES)[number];
+/** Effective gate mode for an agent type (per-agent override, else the default). */
+export const gateModeFor = (c: Config, agentType: string): GateMode => c.gate.agent_modes[agentType] ?? c.gate.mode;
 
 export const defaultConfig = (): Config => configSchema.parse({});
 
@@ -161,6 +209,25 @@ export function weakenings(a: Config, b: Config): string[] {
   )) w.push('change or remove the remote audit anchor');
   if (b.alerts.webhook_url && b.alerts.webhook_url !== a.alerts.webhook_url) w.push('send alerts to a new destination');
   if (b.export.otlp_endpoint && b.export.otlp_endpoint !== a.export.otlp_endpoint) w.push('export events to a new destination');
+  // gate and egress (M2a)
+  if (a.features.gate && !b.features.gate) w.push('turn off the policy gate');
+  if (a.features.egress && !b.features.egress) w.push('turn off the egress proxy');
+  if (GATE_RANK[b.gate.mode] < GATE_RANK[a.gate.mode]) w.push('relax the default gate mode');
+  for (const [agent, mode] of Object.entries(a.gate.agent_modes)) {
+    const next = b.gate.agent_modes[agent] ?? b.gate.mode;
+    if (GATE_RANK[next] < GATE_RANK[mode]) w.push(`relax the gate mode for ${agent}`);
+  }
+  if (a.gate.default_on_timeout === 'deny' && b.gate.default_on_timeout === 'allow') w.push('allow held actions when nobody answers');
+  if (a.gate.fail_mode === 'closed_for_risky' && b.gate.fail_mode === 'open') w.push('let risky actions run when the gate is unavailable');
+  if (b.gate.cache_hours > a.gate.cache_hours) w.push('remember "allow always" for longer');
+  if (b.gate.fatigue_max_asks > a.gate.fatigue_max_asks || b.gate.fatigue_window_s < a.gate.fatigue_window_s) w.push('loosen approval-fatigue protection');
+  const SELF = { none: 0, low_only: 1, all: 2 } as const;
+  if (SELF[b.approvals.self_approval] > SELF[a.approvals.self_approval]) w.push('widen self-approval');
+  if (a.approvals.require_reason && !b.approvals.require_reason) w.push('stop requiring reasons for approvals');
+  if (b.kill.respawn_block_min < a.kill.respawn_block_min) w.push('shorten the block after a kill');
+  if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
+  if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
+  if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
   return w;
 }
 

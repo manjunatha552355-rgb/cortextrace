@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 // Runtime code that ends up inside the application bundle.
-const bundled = ['zod', 'd3-force', 'd3-dispatch', 'd3-quadtree', 'd3-timer', 'react', 'react-dom', 'scheduler'];
+const bundled = ['zod', 'yaml', 'd3-force', 'd3-dispatch', 'd3-quadtree', 'd3-timer', 'react', 'react-dom', 'scheduler'];
 const shipped = ['electron'];
 
 function info(name) {
