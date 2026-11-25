@@ -13,6 +13,8 @@ export * from '../core/schema.ts';
 export * from './gate.ts';
 // 3. policy YAML v2 and signed bundles
 export * from './policy.ts';
+// 4. storage interfaces (local adapters in src/storage/adapters.ts and src/storage/blobs.ts)
+export * from './storage.ts';
 
 /** Every frozen zod schema, by name. tests/contracts/frozen.test.ts pins a digest of each one's JSON Schema. */
 export const FROZEN_SCHEMAS: Record<string, z.ZodType> = {
