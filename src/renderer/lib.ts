@@ -120,9 +120,7 @@ export const DIM_LABEL: Record<string, string> = {
   persistence: 'Persistence', data_access: 'Data access', mcp_tool: 'MCP / tool', anomaly: 'Anomaly', policy: 'Policy',
 };
 
-export function riskLevel(score: number) {
-  return score >= 85 ? 'CRITICAL' : score >= 65 ? 'HIGH' : score >= 40 ? 'MEDIUM' : score >= 15 ? 'LOW' : 'INFO';
-}
+export { riskLevel } from './ui/tokens.ts';
 
 export function agentName(type: string) {
   const names: Record<string, string> = {

@@ -136,7 +136,7 @@ function SecurityTab({ data, update, nav }: { data: any; update: (p: unknown) =>
   const state = (enabled: boolean, listening: boolean) => !enabled
     ? <span className="dim">Off</span>
     : listening ? <span className="chip"><span className="dot" />Listening</span>
-      : <span className="chip" style={{ color: 'var(--sev-high)' }}><span aria-hidden="true">!</span> Not listening</span>;
+      : <span className="chip" style={{ color: 'var(--sev-high-text)' }}><span aria-hidden="true">!</span> Not listening</span>;
   const remote = sec.audit.remote;
   const delivery = remote?.status ? `${remote.status.status}, ${remote.status.sent} sent ${fmtAgo(remote.status.at)}${remote.status.detail ? ` (${remote.status.detail})` : ''}` : 'Nothing sent yet';
   return (
