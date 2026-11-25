@@ -9,7 +9,9 @@ import { evaluate, mostRestrictive, type Decision } from './policy.ts';
 import { ApprovalStore, maxSeverity, severityAtLeast, verdictProblem, type Approval, type Verdict } from './approvals.ts';
 import type { PolicyStore } from './policy-store.ts';
 
-export type DecidedBy = 'policy' | 'rule' | 'mode' | 'user' | 'timeout' | 'cache' | 'kill' | 'fatigue' | 'no_approver' | 'abandoned' | 'v1_policy';
+/** Who or what produced a gate decision. Frozen contract (docs/V2_CONTRACTS.md, contract 2). */
+export const DECIDED_BY = ['policy', 'rule', 'mode', 'user', 'timeout', 'cache', 'kill', 'fatigue', 'no_approver', 'abandoned', 'v1_policy'] as const;
+export type DecidedBy = (typeof DECIDED_BY)[number];
 
 export interface GateResult {
   decision_id: string;
