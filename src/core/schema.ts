@@ -2,3 +2,4 @@
 // keeps every existing `core/schema.ts` import working.
 export * from './schema/event.ts';
 export * from './schema/audit.ts';
+export * from './schema/payloads.ts';

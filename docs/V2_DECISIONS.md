@@ -56,3 +56,14 @@ Spec ambiguities for M1 are in [V2_OPEN_QUESTIONS.md](V2_OPEN_QUESTIONS.md) (all
 | M2a-16 | YAML parsing caps alias expansion (`maxAliasCount: 50`) and refuses unknown fields (strict schema) | billion-laughs and tag-injection guards |
 | M2a-17 | `yaml` (ISC, zero dependencies) is the only new runtime dependency in M2a | approved in M2-D5/ADR-10 |
 | M2a-18 | Shutdown order: `engine.stopped` → gate resolves held actions (recorded) → flush → close; the store throws "store is closed" after close; desktop timers check `stopped`. Listener close is bounded at 5 s and the desktop quit at 15 s as a safety net only | root cause of the e2e quit hang (owner rule: fix root causes, timeouts only as a net) |
+
+## Contracts (STEP 1, frozen interfaces for the parallel workstreams)
+
+Contracts are listed in [V2_CONTRACTS.md](V2_CONTRACTS.md). From here on, changing any of them needs a new entry in this table and an update to every affected workstream.
+
+| # | Decision | Rationale |
+|---|---|---|
+| C-1 | Contracts that already had a home stay there (`src/core/schema/`, `src/gate/`, `src/api/`, `src/main/channels.ts`); new ones go in `src/contracts/`; `src/contracts/index.ts` re-exports all of them | adopt, do not reinvent; one import path for workstreams |
+| C-2 | Three event types added: `integrity_failed` (item 31), `browser_action` (item 43), `removable_media` (item 66) | named in those items' Data parts but missing from the v2 type list; additive, no `event_version` bump |
+| C-3 | Every v2 event type is engine-only: `POST /api/v2/events` (and `/v1/events`) refuses them with 422. The 27 v1 types are accepted exactly as before | an agent must not forge a `gate_decision`, `consent_given`, `device_action` or `secret_issued`; v1 clients never sent these types, so nothing breaks |
+| C-4 | Payload contract per event type in `src/core/schema/payloads.ts`: v1 types loose (known keys typed, adapter keys allowed), v2 types strict (unknown keys refused). Detection types (`exfil_correlation`, `prompt_injection`, `anomaly`, `email_exfil`) travel as `security_detection` payload `detection_type` + `details` until WS-G adds detection columns | v1 ingest compatibility; strict v2 payloads stop a producer from slipping a raw value into an event (secrets only as fingerprints) |

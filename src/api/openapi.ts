@@ -1,4 +1,4 @@
-import { EVENT_TYPES, SEVERITIES, DATA_CLASSES, DECISIONS } from '../core/schema.ts';
+import { EVENT_TYPES, AGENT_EVENT_TYPES, SEVERITIES, DATA_CLASSES, DECISIONS } from '../core/schema.ts';
 
 const bearer = [{ bearer: [] }];
 const json = (schema: object) => ({ content: { 'application/json': { schema } } });
@@ -83,12 +83,13 @@ export const OPENAPI = {
     schemas: {
       Severity: { type: 'string', enum: SEVERITIES },
       EventType: { type: 'string', enum: EVENT_TYPES },
+      IngestEventType: { type: 'string', enum: AGENT_EVENT_TYPES, description: 'v2 event types are engine-assigned and refused on ingest (422)' },
       Error: { type: 'object', properties: { error: { type: 'object', required: ['code', 'message', 'request_id'], properties: { code: { type: 'string' }, message: { type: 'string' }, request_id: { type: 'string' } } } } },
       IngestEvent: {
         type: 'object', required: ['event_type', 'agent_type'],
         properties: {
           event_version: { type: 'integer', enum: [1, 2] },
-          event_type: { $ref: '#/components/schemas/EventType' }, agent_type: { type: 'string', pattern: '^[a-zA-Z0-9._-]+$' },
+          event_type: { $ref: '#/components/schemas/IngestEventType' }, agent_type: { type: 'string', pattern: '^[a-zA-Z0-9._-]+$' },
           agent_version: { type: 'string' }, session_id: { type: 'string' }, workspace: { type: 'string' }, timestamp: { type: 'integer', description: 'epoch ms' },
           duration_ms: { type: 'number' }, severity: { $ref: '#/components/schemas/Severity' }, process_id: { type: 'integer' }, correlation_id: { type: 'string' },
           trace_id: { type: 'string' }, span_id: { type: 'string' }, parent_span_id: { type: 'string' }, payload: { type: 'object', additionalProperties: true },

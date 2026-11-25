@@ -5,7 +5,7 @@ import { gunzip, inflate as inflateFn } from 'node:zlib';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { HttpError, VERSION, type Engine } from '../core/engine.ts';
-import { SEVERITIES, EVENT_TYPES, DATA_CLASSES, DECISIONS } from '../core/schema.ts';
+import { SEVERITIES, EVENT_TYPES, AGENT_EVENT_TYPES, DATA_CLASSES, DECISIONS, type EventType } from '../core/schema.ts';
 import { OPENAPI } from './openapi.ts';
 
 /**
@@ -58,7 +58,8 @@ const eventQuery = (q: URLSearchParams) => {
 // validate, but they are engine-assigned: a client can never claim `decision: allow` or another tenant.
 export const apiEventSchema = z.object({
   event_version: z.union([z.literal(1), z.literal(2)]).optional(),
-  event_type: z.enum(EVENT_TYPES),
+  // v2 event types are engine-assigned (contract C-3): an agent cannot forge a gate decision, consent or device action.
+  event_type: z.enum(AGENT_EVENT_TYPES as [EventType, ...EventType[]], { message: 'not an agent event type (v2 types are engine-assigned)' }),
   agent_type: z.string().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/),
   agent_version: z.string().max(64).optional(),
   session_id: z.string().max(200).optional(),

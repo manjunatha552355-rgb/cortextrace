@@ -22,6 +22,8 @@ export const EVENT_TYPES = [
   'gate_decision', 'secret_requested', 'secret_issued', 'secret_revoked', 'redaction_applied', 'egress_blocked',
   'mcp_server_discovered', 'mcp_manifest_changed', 'package_installed', 'canary_triggered', 'rollback_performed',
   'consent_given', 'consent_withdrawn', 'protection_disabled', 'device_action', 'sensor_event',
+  // v2 contracts (C-2): named in items 31, 43 and 66
+  'integrity_failed', 'browser_action', 'removable_media',
 ] as const;
 
 export const DATA_CLASSES = ['public', 'internal', 'confidential', 'restricted'] as const;
