@@ -41,10 +41,23 @@ console.log(`synthetic actions sent: ${sent}`);
 const v2 = await fetch(`${base}/api/v2/events`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify([{ event_version: 2, event_type: 'command_execution', agent_type: 'sdk-agent', session_id: 'e2e-v2', payload: { command: 'git status' }, decision: 'allow' }]) });
 const control = await fetch(`${base}/api/v2/control/alerts/00000000-0000-4000-8000-000000000000/acknowledge`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.api}` }, body: '{}' });
 
-const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 180_000))]);
-if (code === 'timeout') { app.kill(); throw new Error('app did not finish e2e run'); }
+const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 180_000).unref())]);
+if (code === 'timeout') {
+  if (process.platform === 'win32') {
+    // Diagnostics: the app's whole process tree at the moment it failed to exit.
+    const { execFileSync } = await import('node:child_process');
+    const ps = `$all = Get-CimInstance Win32_Process; function T($p,$d){ $all | ? { $_.ParentProcessId -eq $p } | % { ('  ' * $d) + $_.ProcessId + ' ' + $_.Name + ' ' + ($_.CommandLine -replace '.*--type=([a-z-]+).*','type=$1').Substring(0,[Math]::Min(80,(($_.CommandLine -replace '.*--type=([a-z-]+).*','type=$1')).Length)); T $_.ProcessId ($d+1) } }; '${app.pid} main'; T ${app.pid} 1`;
+    try { console.error(`process tree at timeout:\n${execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8' })}`); } catch (e) { console.error('tree dump failed', e.message); }
+  }
+  app.kill();
+  const log = existsSync(join(shots, 'progress.log')) ? readFileSync(join(shots, 'progress.log'), 'utf8').trim().split('\n').slice(-8).join('\n  ') : '(no progress log)';
+  throw new Error(`app did not finish e2e run; last steps:\n  ${log}`);
+}
 const report = JSON.parse(readFileSync(join(shots, 'report.json'), 'utf8'));
 const failures = [];
+// Regression: an uncaught main-process error (e.g. using the store after shutdown) must fail the run, not hide behind a dialog.
+const progressLog = existsSync(join(shots, 'progress.log')) ? readFileSync(join(shots, 'progress.log'), 'utf8') : '';
+for (const line of progressLog.split('\n').filter((l) => l.includes('UNCAUGHT'))) failures.push(`main process: ${line.slice(0, 400)}`);
 if (report.errors.length) failures.push(`renderer errors:\n  ${report.errors.join('\n  ')}`);
 for (const r of report.results) {
   if (!r.sidebar || !r.title) failures.push(`page ${r.page} did not render the dashboard shell`);
@@ -55,6 +68,14 @@ if (snapshot().some((s, i) => s !== before[i])) failures.push('e2e modified a re
 if (v2.status !== 200) failures.push(`v2 ingest returned ${v2.status}`);
 if (control.status !== 403) failures.push(`control route over HTTP returned ${control.status}, expected 403`);
 if (!report.results.some((r) => r.page === 'audit' && r.text >= 20)) failures.push('audit page did not render');
+// M2a: all four modal buttons, in order: allow once, allow always, deny, deny and kill
+const wantGate = [['allow_once', 'allow'], ['allow_always', 'allow'], ['deny', 'deny'], ['deny_kill', 'deny']];
+for (const [verdict, decision] of wantGate) {
+  const g = (report.gate ?? []).find((x) => x.verdict === verdict);
+  if (!g || !g.modal || g.decision !== decision || g.decided_by !== 'user') failures.push(`gate modal ${verdict}: ${JSON.stringify(g)}`);
+}
+if (!report.killed) failures.push('"Deny and kill session" did not kill the session');
+if (!existsSync(join(shots, '98-gate-modal.png'))) failures.push('gate modal not captured');
 {
   // After the app has exited: the stored v2 event, and the audit chain with its anchors outside the database.
   const { Store } = await import(pathToFileURL(join(root, 'src/storage/db.ts')).href);

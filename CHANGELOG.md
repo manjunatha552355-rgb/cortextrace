@@ -2,6 +2,45 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 M2a Enforcement core (gate, policies, approvals, kill switch, egress)
+
+Personal mode is unchanged by default: the gate starts in `observe` (nothing is held or blocked, hooks stay fail-open), and the egress proxy only applies to agents started with `cortextrace run`. First run and Settings › Gate recommend "Ask on risky actions" with a one-click switch.
+
+### Added
+- **Pre-execution gate (item 1)**:
+  - Claude Code, Codex and Cursor pre-execution hooks wait for allow, deny or a held decision, and so does `POST /api/v2/gate/decide`.
+  - Gate modes are `observe`, `ask_on_risky` and `enforce`, per agent.
+  - "Allow always" caches per agent and session. Approval-fatigue detection, timeouts on the monotonic clock (default deny), and `abandoned` when the agent stops waiting.
+  - Risky hooks fail closed (`|| exit 2`) in ask/enforce modes; read-only hooks fail open.
+  - `gate_decisions` table and `gate_decision` events; read-only actions decide in well under 15 ms p99.
+- **Held-action modal and Approvals page (items 1, 3)**:
+  - The modal queues held actions with a counter, countdown, "Why held?", and Allow once, Allow always, Deny, and Deny and kill.
+  - A reason is required to deny and to allow HIGH/CRITICAL. CRITICAL needs a second confirmation; "allow always" is not offered for HIGH or higher.
+  - First write wins between approvers; bulk decisions only for identical low-risk requests; an OS notification when the window isn't focused.
+  - Answers only over IPC.
+- **Gate policies as code (item 2)**:
+  - YAML `cortextrace.io/v2` policies with `eq neq in not_in glob regex gt lt contains exists any all`. Highest priority wins; ties go to the most restrictive decision.
+  - RE2-subset regex safety, strict schema, a YAML alias cap, shadowed-rule warnings and a 7-day backtest.
+  - Immutable versions with SHA-256 integrity checks: the last good version keeps applying. Dry run with would-decisions, promote, rollback, removal.
+  - Weakening needs admin + reason; everything is audited. Gate Policies page with editor, test panel, dry-run report and history.
+  - CLI: `policy lint|test|apply`.
+- **Kill switch (item 4)**: kills the process tree (SIGTERM then SIGKILL, `taskkill /T` on Windows), marks the session killed, denies its further actions, revokes its proxy access and blocks the agent type for 15 minutes. Reason and confirmation required; audited. CLI: `sessions kill` (headless).
+- **Egress control (item 15)**:
+  - `cortextrace run` with a loopback proxy and per-session credentials. CONNECT is decided on the host, with no TLS interception.
+  - Learning mode with a proposed allowlist and agent templates; enforce mode with host, wildcard, CIDR and port rules; DNS-aware raw-IP matching; DoH flagged and blocked.
+  - Blocked connections get `egress_blocked` events and Request access; approving adds a rule.
+  - Egress Control page.
+- Settings › Gate; first-run recommendation; Gate Decisions page; `yaml` (ISC) dependency.
+- Docs: GATE.md, EGRESS.md, V2_DECISIONS.md, V2_MANUAL_CHECKS.md, V2_PROGRESS.md, threat model T21–T27.
+
+### Changed
+- Hook commands carry `v=2` markers. Gated hooks wait up to `gate.timeout_s` (agent-side timeout = hold + 15 s). Installed hooks are upgraded automatically (backup, only Cortextrace entries, audited), including when the gate mode changes.
+- Claude Code and Codex get two `PreToolUse` entries: read-only tools (fail open) and everything else (gated).
+- `Engine.handleHook` is asynchronous; API route handlers may be asynchronous and are aborted when the client disconnects.
+
+### Fixed
+- Quitting could show "A JavaScript error occurred in the main process: statement has been finalized" and hang: the final event flush scheduled a tray update that ran after the database closed (present since v0.1). Held gate actions are resolved before shutdown, the store refuses use after close, and shutdown of each listener is bounded at 5 s as a safety net.
+
 ## [Unreleased] - v2.0 M1 Foundations
 
 Builds on v0.1.0 toward v2.0 (`docs/V2_SPEC.md`). Personal mode keeps working unchanged: `/v1` API aliases stay for 12 months, v1 events stay readable, and installed hooks are upgraded automatically.

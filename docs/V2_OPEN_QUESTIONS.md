@@ -24,13 +24,6 @@ All M1 questions are decided.
 | Q14 | TLS version for the receiver | fleet API: TLS 1.3 only | **Decided.** TLS 1.2 or newer is accepted for the anchor receiver test deployment (API Gateway). The M4 fleet server is self-hosted (item 17) and must enforce TLS 1.3 itself, not rely on a cloud front end |
 | Q15 | Lambda runtime | Node 24 | **Resolved.** `nodejs24.x` is available in all regions, ap-south-1 included; kept as the default |
 
-## Verification the owner runs (M1)
+## Verification the owner runs
 
-These are run by the project owner outside the agent environment.
-
-| Check | How to run |
-|---|---|
-| Electronegativity scan (item 34 acceptance: zero high findings) | `npx @doyensec/electronegativity -i src/main` |
-| LocalStack test of the receiver | `docker run --rm -p 4566:4566 localstack/localstack`, then `cd anchor-receiver && npm test` |
-| `terraform validate` | `cd anchor-receiver/infra && terraform init && terraform validate` |
-| Audit verifier at 100 million rows in under 10 minutes (dev machine at 200k rows: 194k rows/s, projected 8.6 min) | `node tests/perf/audit.bench.ts 100000000` |
+Moved to [V2_MANUAL_CHECKS.md](V2_MANUAL_CHECKS.md). Decisions taken during implementation are logged in [V2_DECISIONS.md](V2_DECISIONS.md).

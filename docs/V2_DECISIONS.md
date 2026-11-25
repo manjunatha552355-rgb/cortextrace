@@ -1,0 +1,58 @@
+# v2 decisions log
+
+Every decision taken while building v2, with who decided it and why. Owner decisions came from the project owner; agent decisions were made during implementation under the standing rules (secure by default, fail closed for risky actions, no control actions over local HTTP, no new dependency without a reason, personal mode stays unprivileged). Agent decisions that would weaken security, break v1 users, add a paid service or contradict the spec are escalated to the owner instead.
+
+Spec ambiguities for M1 are in [V2_OPEN_QUESTIONS.md](V2_OPEN_QUESTIONS.md) (all decided).
+
+## M1 Foundations
+
+| # | Decision | By | Rationale |
+|---|---|---|---|
+| M1-D1 | Read routes stay on HTTP behind the API token; `api.read_enabled` (default on) turns them off | owner | headless and CLI users need them; locked-down setups can disable |
+| M1-D2 | Keep `config.json`; YAML arrives with M2 policies | owner | no dependency for a format change |
+| M1-D3 | Local signing of chain heads and fleet-locked settings deferred to M4 | owner | a key next to the data proves nothing; no fleet yet |
+| M1-A1 | Headless-only CLI control path (`alerts ack`) on the user-only socket with a per-run token, deleted on exit | owner | headless users lost the HTTP ack route |
+| M1-A2 | Remote anchor receiver with KMS signing and S3 Object Lock; mandatory key pinning; rotation only via records signed by the old key; random per-installation device id | owner | real tamper evidence against a same-user attacker |
+| M1-A3 | Secret files get an explicit user-only DACL on Windows (by SID), mode 0600 on POSIX | owner | not relying on inheritance |
+
+## M2 (plan decisions, approved by the owner)
+
+| # | Decision | Notes |
+|---|---|---|
+| M2-D1 | Control actions (kill, policy writes, rule changes, token revoke) go through IPC and the headless control socket; only `gate/decide`, `egress/sessions` (and in M2b `broker/request`) are agent-facing HTTP | item 34 |
+| M2-D2 | Fail closed through split hook matchers and `curl … \|\| exit 2`, no helper binary | owner added: auto-upgrade backs up configs, touches only Cortextrace entries, audits each rewrite |
+| M2-D3 | Headless engines have no local approver: held asks resolve to `default_on_timeout` immediately | the CLI must never be able to approve: an agent could read `control.token` |
+| M2-D4 | Regex safety via a checked RE2-style subset, no new dependency | |
+| M2-D5 | Policies load only from the database; `policy.dir` defaults to `<data dir>/policies` for authoring | an agent running as the user could edit live files |
+| M2-D6 | v1 `config.policies` stay detection policies; `require_approval` keeps asking through the agent's own prompt | v1 compatibility |
+| M2-D7 | Self-approval `all` in personal mode, `low_only` managed; **CRITICAL needs a reason and a second confirmation** (owner addition) | |
+| M2-D8 | Reversible redaction built in M2b, default off until the streamed-response tests pass | |
+| M2-D9 | `@peculiar/x509` for the opt-in local CA; **Name Constraints limited to the allowlisted LLM/redaction hosts; on Linux with the `basic_text` safeStorage backend the CA key goes to the ACL'd 0600 file with a visible warning** (owner additions) | M2b |
+| M2-D10 | AWS SigV4 written by hand, tested against the published vectors | M2b |
+| M2-D11 | Split into M2a (1, 2, 3, 4, 15) and M2b (8, 5, 6, 7) | |
+| M2-A1 | THREAT_MODEL states that secrets injected with `cortextrace run --secret` are readable by other same-user processes; the Secrets UI labels static secrets "lease only, not revocable" | owner, M2b |
+| M2-A2 | Broker caller check needs the per-session credential as well as the PID check | owner, M2b |
+| M2-A3 | Personal default stays `observe`; first run and Settings recommend `ask_on_risky` with a one-click switch | owner |
+
+## M2a implementation decisions (agent)
+
+| # | Decision | Rationale |
+|---|---|---|
+| M2a-1 | Gate modes: `observe` never blocks (records `would_decision` as if `ask_on_risky`); `ask_on_risky` holds risky actions with HIGH/CRITICAL findings; `enforce` denies CRITICAL and holds risky HIGH/MEDIUM. Gate policies in `enforce` mode apply in every gate mode | spec item 1 config + secure by default without breaking personal mode |
+| M2a-2 | Final decision = most restrictive of the winning enforce policy and the rule-based decision. A policy `allow` does not silence a rule finding; exceptions go through `detection.disabled_rules` (audited, reason required) | secure by default; spec silent on policy-vs-rule precedence |
+| M2a-3 | In `observe` mode hooks stay fail-open, exactly as v0.1; the fail-closed fallback is installed only in `ask_on_risky`/`enforce`, and hooks are rewritten automatically (backup, audited) when the mode changes | otherwise quitting Cortextrace would block every v1 user's agents (breaks v1); nothing is enforced in observe anyway |
+| M2a-4 | Exit code 2 is the blocking code for Claude Code, Codex and Cursor hooks; Cursor's behaviour is listed in V2_MANUAL_CHECKS.md for verification on a real install | cross-shell, no JSON quoting |
+| M2a-5 | Only pre-execution hooks wait for the gate (hold = `gate.timeout_s`); agent-side hook timeout = hold + 15 s, curl `-m` = hold + 5 s, so our timeout always fires first | item 1 edge case |
+| M2a-6 | "Allow always" is not offered for HIGH or CRITICAL actions | a cached allow for a high-risk action defeats the gate; spec silent |
+| M2a-7 | A reason is required for every deny and for approving HIGH/CRITICAL (spec item 3); the modal asks for it inline | spec |
+| M2a-8 | `gate_decision` events are emitted for every decision except quiet allows in observe mode (no findings, no policy) | event volume; every decision is still a `gate_decisions` row |
+| M2a-9 | Kill needs a reason and an explicit confirmation; hook-only sessions are matched to process roots by agent type and working directory (soft kill when none is found); respawn block is persisted in the kv table (survives restarts) | spec item 4; exact pid mapping comes with the sensor (M8) |
+| M2a-10 | Egress mode is global (`egress.mode`), rules are per agent; proxied connections are never held: an `ask` is a block with "Request access"; approving adds an allow rule (source `approval`) | a proxy cannot hold a TCP tunnel for minutes |
+| M2a-11 | Adding an egress allow rule or removing a deny rule is a weakening change (admin + reason, audited) | principle 5 |
+| M2a-12 | The learning period starts with the first proxied session; after `egress.learn_days` the Egress Control page prompts to enforce | spec "learn for 7 days then prompt" |
+| M2a-13 | Proxy decides HTTPS on the CONNECT host without TLS interception; upstream prefers IPv4 | certificate-pinning agents keep working; interception is opt-in in M2b |
+| M2a-14 | Local approvals only in M2a: escalation tiers, ask-info, delegation, console inbox and chat approvals come with M4/M5 | they need routing and identities |
+| M2a-15 | List-screen CSV/JSON export, saved views and virtual scroll for the new screens follow the global UI rules in M6 | M6 owns the global UI rules |
+| M2a-16 | YAML parsing caps alias expansion (`maxAliasCount: 50`) and refuses unknown fields (strict schema) | billion-laughs and tag-injection guards |
+| M2a-17 | `yaml` (ISC, zero dependencies) is the only new runtime dependency in M2a | approved in M2-D5/ADR-10 |
+| M2a-18 | Shutdown order: `engine.stopped` → gate resolves held actions (recorded) → flush → close; the store throws "store is closed" after close; desktop timers check `stopped`. Listener close is bounded at 5 s and the desktop quit at 15 s as a safety net only | root cause of the e2e quit hang (owner rule: fix root causes, timeouts only as a net) |

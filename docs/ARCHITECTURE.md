@@ -30,6 +30,8 @@ The engine does not depend on Electron. Every subsystem can be tested with plain
 | `src/detection/risk.ts` | Explainable risk engine |
 | `src/detection/alerts.ts` | Alerting: dedupe, suppression, incidents, webhook, JSONL log |
 | `src/storage/db.ts` | Local storage (SQLite), migrations, retention, integrity |
+| `src/gate/` | Pre-execution gate (`gate.ts`), ActionRequest (`action.ts`), gate policies and evaluation (`policy.ts`, `policy-store.ts`), approvals (`approvals.ts`), kill switch (`kill.ts`). See [GATE.md](GATE.md) |
+| `src/egress/` | Egress allowlists and learning (`egress.ts`), loopback proxy (`proxy.ts`). See [EGRESS.md](EGRESS.md) |
 | `src/storage/audit.ts` | Hash-chained, append-only audit log, anchors, verifier, export (items 28, 80) |
 | `src/api/` | Local HTTP API (`/api/v2`, `/v1` aliases): ingest, read and control routers; OTLP receiver; OpenAPI document |
 | `src/main/` | Desktop shell: window, tray, notifications, login item, IPC (`channels.ts` is the single channel list; every channel has a zod schema in `main.ts`) |
