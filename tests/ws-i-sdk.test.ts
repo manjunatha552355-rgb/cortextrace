@@ -1,0 +1,187 @@
+// WS-I item 35: both SDKs against a real engine (startRuntime on temp dirs). "SDK examples green" is an M9 exit criterion.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { startRuntime, type Runtime } from '../src/runtime.ts';
+import { tempDir } from './helpers.ts';
+import { guardOutcome, ACTION_KINDS as CORE_KINDS, READ_ONLY_KINDS as CORE_RO } from '../src/contracts/gate.ts';
+import { AGENT_EVENT_TYPES as CORE_TYPES } from '../src/core/schema.ts';
+import * as sdk from '../sdk/typescript/src/index.ts';
+
+const run = promisify(execFile);
+const root = join(import.meta.dirname, '..');
+let rt: Runtime;
+let dir: { dir: string; cleanup: () => void };
+let home: string;
+let env: NodeJS.ProcessEnv;
+
+const DENY_POLICY = `apiVersion: cortextrace.io/v2
+kind: Policy
+metadata: { id: sdk-test-deny, name: deny destructive commands and exfil hosts }
+spec:
+  mode: enforce
+  priority: 100
+  conditions:
+    - any:
+        - { field: target, op: contains, value: "rm -rf" }
+        - { field: target, op: contains, value: exfil }
+  decision: deny
+  message: destructive command blocked by the SDK test policy
+`;
+
+function python(): string | null {
+  for (const p of process.platform === 'win32' ? ['python', 'py'] : ['python3', 'python']) {
+    try {
+      const v = execFileSync(p, ['-c', 'import sys; print(sys.version_info >= (3, 10))'], { encoding: 'utf8' }).trim();
+      if (v === 'True') return p;
+    } catch { /* next */ }
+  }
+  return null;
+}
+const PY = python();
+
+before(async () => {
+  dir = tempDir();
+  home = mkdtempSync(join(tmpdir(), 'ct-home-'));
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  writeFileSync(join(dir.dir, 'config.json'), JSON.stringify({ api: { port, rate_limit_per_sec: 2000 }, monitoring: { otlp: { port: port + 1 } }, egress: { port: port + 2 } }));
+  rt = await startRuntime({ dataDir: dir.dir, collectors: false, home });
+  rt.engine.savePolicies(DENY_POLICY, 'sdk test', { actor: { type: 'system', id: 'test', role: null, via: 'test' } });
+  // Discovery exactly as a user's agent does it: data dir -> config.json port, tokens.json token. No token in env.
+  env = { ...process.env, CORTEXTRACE_HOME: dir.dir, CORTEXTRACE_URL: '', CORTEXTRACE_TOKEN: 'must-not-be-used', PYTHONPATH: join(root, 'sdk/python'), PYTHONDONTWRITEBYTECODE: '1' };
+  delete env.CORTEXTRACE_URL;
+});
+
+after(async () => {
+  await rt?.stop();
+  dir?.cleanup();
+  rmSync(home, { recursive: true, force: true });
+});
+
+const lastJson = (out: string) => JSON.parse(out.trim().split('\n').at(-1)!);
+const decisions = (agent: string) => (rt.engine.store.db.prepare('SELECT decision, target FROM gate_decisions WHERE agent_type = ? ORDER BY ts').all(agent) as { decision: string; target: string }[]);
+const settle = () => new Promise((r) => setTimeout(r, 400));
+
+test('TS SDK mirrors the frozen contract (kinds, read-only kinds, agent event types, guardOutcome)', () => {
+  assert.deepEqual([...sdk.ACTION_KINDS], [...CORE_KINDS]);
+  assert.deepEqual([...sdk.READ_ONLY_KINDS], [...CORE_RO]);
+  assert.deepEqual([...sdk.AGENT_EVENT_TYPES], [...CORE_TYPES]);
+  const results = [null, ...(['allow', 'ask', 'deny'] as const).map((d) => ({ decision: d }) as any)];
+  for (const r of results) for (const m of ['closed', 'open'] as const) for (const risky of [true, false]) assert.deepEqual(sdk.guardOutcome(r, m, risky), guardOutcome(r, m, risky));
+});
+
+test('TS SDK: guard allow/deny/ask, unreachable fail-closed, read-only fail-open, engine fields stripped', async () => {
+  const c = new sdk.Cortextrace({ agent: 'ts-unit', dataDir: dir.dir, flushIntervalMs: 0 });
+  assert.equal((await c.guard({ kind: 'command', target: 'git status' })).allowed, true);
+  await assert.rejects(c.guard({ kind: 'command', target: 'rm -rf /' }), (e: any) => e instanceof sdk.ActionDenied && e.result?.decision === 'deny' && /destructive/.test(e.reason));
+  // v1-style ask is a deny for an SDK (C-6)
+  const ask = new sdk.Cortextrace({ agent: 'ts-unit', url: 'http://x', fetch: (async () => new Response(JSON.stringify({ decision: 'ask', reason: 'r' }), { status: 200 })) as typeof fetch, tokenFile: join(dir.dir, 'tokens.json') });
+  await assert.rejects(ask.guard({ kind: 'command', target: 'x' }), sdk.ActionDenied);
+
+  const dead = new sdk.Cortextrace({ agent: 'ts-unit', url: 'http://127.0.0.1:9', tokenFile: join(dir.dir, 'tokens.json'), flushIntervalMs: 0, requestTimeoutMs: 1000 });
+  await assert.rejects(dead.guard({ kind: 'command', target: 'ls' }), (e: any) => e instanceof sdk.ActionDenied && e.result === null);
+  assert.equal((await dead.guard({ kind: 'file_read', target: 'a' })).failed_open, true);
+  assert.equal((await dead.guard({ kind: 'command', target: 'ls' }, { fail_mode: 'open' })).failed_open, true);
+  assert.equal(dead.buffered, 2, 'each fail-open is recorded as an event');
+
+  const sent: any[] = [];
+  const spy = new sdk.Cortextrace({ agent: 'ts-unit', url: 'http://x', tokenFile: join(dir.dir, 'tokens.json'), flushIntervalMs: 0, fetch: (async (_u: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return new Response('{}', { status: 200 }); }) as typeof fetch });
+  spy.event('tool_call', { tool_name: 't' }, { session_id: 's', decision: 'allow', tenant_id: 'x', user_id: 'u', attack: ['T1'] } as any);
+  await spy.flush();
+  await spy.guard({ kind: 'command', target: 'ls', user_id: 'evil', device_id: 'd', classification: 'public' } as any).catch(() => {});
+  for (const k of ['decision', 'tenant_id', 'user_id', 'attack']) assert.ok(!(k in sent[0][0]), k);
+  for (const k of ['user_id', 'device_id', 'classification']) assert.ok(!(k in sent[1]), k);
+  assert.equal(sent[0][0].event_version, 2);
+  assert.throws(() => spy.event('gate_decision' as any, {}), TypeError);
+});
+
+test('TS SDK: buffer drops oldest first and keeps events while the engine is away; token re-read after rotation', async () => {
+  const c = new sdk.Cortextrace({ agent: 'ts-buf', url: 'http://127.0.0.1:9', tokenFile: join(dir.dir, 'tokens.json'), flushIntervalMs: 0, maxBuffer: 3, requestTimeoutMs: 1000 });
+  for (let i = 0; i < 5; i++) c.event('warning', { i });
+  assert.equal(c.buffered, 3);
+  assert.equal(c.dropped, 2);
+  await c.flush();
+  assert.equal(c.buffered, 3);
+
+  const tokenFile = join(dir.dir, 'rot.json');
+  writeFileSync(tokenFile, JSON.stringify({ ingest: 'stale-token' }));
+  const r = new sdk.Cortextrace({ agent: 'ts-rot', dataDir: dir.dir, tokenFile, flushIntervalMs: 0 });
+  setTimeout(() => writeFileSync(tokenFile, readFileSync(join(dir.dir, 'tokens.json'))), 0);
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal((await r.guard({ kind: 'command', target: 'ls' })).allowed, true);
+});
+
+test('TS SDK adds under 2 ms per guarded call (SDK overhead with an instant transport)', async () => {
+  const body = JSON.stringify({ decision_id: 'd', decision: 'allow', would_decision: 'allow', decided_by: 'rules', mode: 'observe', severity: 'INFO', risk_score: 0, rule_ids: [], policy_ids: [], reason: '', approval_id: null, latency_ms: 0 });
+  const c = new sdk.Cortextrace({ agent: 'ts-perf', url: 'http://x', tokenFile: join(dir.dir, 'tokens.json'), fetch: (async () => new Response(body, { status: 200 })) as typeof fetch });
+  for (let i = 0; i < 50; i++) await c.guard({ kind: 'command', target: 'ls' });
+  const n = 500;
+  const t0 = performance.now();
+  for (let i = 0; i < n; i++) await c.guard({ kind: 'command', target: 'ls' });
+  const per = (performance.now() - t0) / n;
+  assert.ok(per < 2, `SDK overhead ${per.toFixed(3)} ms per guarded call`);
+  // and end to end against the real engine (reported; the 15 ms gate budget is the engine's)
+  const real = new sdk.Cortextrace({ agent: 'ts-perf', dataDir: dir.dir });
+  const t1 = performance.now();
+  for (let i = 0; i < 50; i++) await real.guard({ kind: 'command', target: 'ls' });
+  console.log(`# guarded call end to end: ${((performance.now() - t1) / 50).toFixed(2)} ms (SDK overhead ${per.toFixed(3)} ms)`);
+});
+
+test('TS examples run green against the real engine', async () => {
+  const ex = async (f: string) => lastJson((await run(process.execPath, [join(root, 'sdk/typescript/examples', f)], { env, cwd: root })).stdout);
+  const q = await ex('quickstart.ts');
+  assert.equal(q.results['git status'], 'allowed');
+  assert.match(q.results['rm -rf ./build'], /^denied: policy sdk-test-deny: destructive/);
+  assert.equal(q.buffered, 0);
+
+  const a = await ex('anthropic-tool-loop.ts');
+  assert.deepEqual(a.results.map((r: any) => [r.tool_use_id, !!r.is_error]), [['toolu_1', false], ['toolu_2', true]]);
+  assert.match(a.results[1].content, /^Blocked by Cortextrace/);
+
+  const o = await ex('openai-tool-loop.ts');
+  assert.equal(o.results[0].content, 'contents of README.md');
+  assert.match(o.results[1].content, /^Blocked by Cortextrace/);
+
+  const l = await ex('langchain-tool.ts');
+  assert.equal(l.name, 'shell');
+  assert.equal(l.results['npm test'], 'ran npm test');
+  assert.match(l.results['rm -rf ./coverage'], /^denied/);
+
+  const t = await ex('otel.ts');
+  assert.equal(t.exported, true);
+  await settle();
+  assert.deepEqual(decisions('anthropic-example').map((d) => d.decision), ['allow', 'deny']);
+  const evs = rt.engine.store.queryEvents({ agent_id: undefined, limit: 500 }) as any;
+  const rows = (Array.isArray(evs) ? evs : evs.events ?? evs.items) as { agent_type: string; event_type: string; trace_id: string | null }[];
+  assert.ok(rows.some((e) => e.agent_type === 'quickstart-agent' && e.event_type === 'session_started'));
+  assert.ok(rows.some((e) => e.agent_type === 'anthropic-example' && e.event_type === 'tool_result'));
+  assert.ok(rows.some((e) => e.trace_id === t.trace_id), 'OTLP GenAI spans ingested');
+});
+
+test('Python SDK unit tests and examples run green against the real engine', { skip: PY ? false : 'Python 3.10+ not found (listed in V2_MANUAL_CHECKS.md)' }, async () => {
+  const unit = await run(PY!, ['-m', 'unittest', 'discover', '-s', join(root, 'sdk/python/tests')], { env, cwd: root });
+  assert.match(unit.stderr, /\nOK\s*$/);
+  const ex = async (f: string) => lastJson((await run(PY!, [join(root, 'sdk/python/examples', f)], { env, cwd: root })).stdout);
+  const q = await ex('quickstart.py');
+  assert.equal(q.results['git status'], 'allowed');
+  assert.match(q.results['rm -rf ./build'], /^denied: policy sdk-test-deny: destructive/);
+  assert.equal(q.results.read_file, 'contents of README.md');
+  const a = await ex('anthropic_tool_loop.py');
+  assert.deepEqual(a.results.map((r: any) => [r.tool_use_id, !!r.is_error]), [['toolu_1', false], ['toolu_2', true]]);
+  const o = await ex('openai_tool_loop.py');
+  assert.match(o.results[1].content, /^Blocked by Cortextrace/);
+  const l = await ex('langchain_tool.py');
+  assert.equal(l.description, 'runs a shell command');
+  assert.match(l.results['rm -rf ./coverage'], /^denied/);
+  const s = await ex('async_otel.py');
+  assert.equal(s.results['api.example.com:443'], 'fetched api.example.com:443');
+  assert.match(s.results['exfil.example.net:443'], /^denied/);
+  assert.equal(s.results.spans_exported, true);
+  await settle();
+  assert.deepEqual(decisions('py-anthropic-example').map((d) => d.decision), ['allow', 'deny']);
+  assert.deepEqual(decisions('py-quickstart').map((d) => d.decision), ['allow', 'deny', 'allow']);
+});
