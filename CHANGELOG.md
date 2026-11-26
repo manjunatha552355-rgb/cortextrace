@@ -2,6 +2,31 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 STEP 1 Contracts
+
+Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
+
+### Added
+- Payload contract per event type (`src/core/schema/payloads.ts`), detection detail schemas and sensor event subtypes. Three new event types: `integrity_failed`, `browser_action` and `removable_media`.
+- `src/contracts/`, holding:
+  - the gate result schema and SDK `guard()` contract;
+  - the signed envelope and policy bundle (Ed25519);
+  - the `EventStore`, `ConfigStore` and `BlobStore` interfaces, with local adapters and a user-only `FileBlobStore`;
+  - the fleet server API: a route table with zod schemas, OpenAPI 3.1 in `docs/fleet-openapi.json`, and gRPC protos in `proto/cortextrace/fleet/v1`;
+  - connector interfaces: vault, SIEM/OCSF 1.3, IdP, MDM, ticketing and chat, mail;
+  - the sensor protocol: protobuf in `proto/cortextrace/sensor/v1`, with zod mirrors.
+- `@cortextrace/ui` in `src/renderer/ui/`:
+  - typed design tokens with light, dark and high-contrast themes and reduced motion;
+  - severity colour + icon + label;
+  - shared components and styles;
+  - an i18n string catalogue;
+  - prop contracts for the global UI rules.
+- `npm run contracts:gen` to regenerate the generated artefacts. Contract tests in `tests/contracts/`, including a freeze guard on every contract schema.
+
+### Changed
+- `POST /api/v2/events` refuses the engine-only v2 event types with 422. v1 types are unchanged.
+- Text colour tokens now meet WCAG 4.5:1 in every theme: muted text, severity text, the accent as text, and primary buttons.
+
 ## [Unreleased] - v2.0 M2a Enforcement core (gate, policies, approvals, kill switch, egress)
 
 Personal mode is unchanged by default: the gate starts in `observe` (nothing is held or blocked, hooks stay fail-open), and the egress proxy only applies to agents started with `cortextrace run`. First run and Settings › Gate recommend "Ask on risky actions" with a one-click switch.

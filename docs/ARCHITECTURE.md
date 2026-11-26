@@ -11,7 +11,9 @@ The engine does not depend on Electron. Every subsystem can be tested with plain
 
 | Path | Component(s) |
 |---|---|
-| `src/core/schema/` | Shared zod schemas: `event.ts` (event schema v2, severities, risk dimensions), `audit.ts` (audit entries). `src/core/schema.ts` re-exports both |
+| `src/core/schema/` | Shared zod schemas: `event.ts` (event schema v2, severities, risk dimensions), `payloads.ts` (payload contract per event type, detection details, sensor event subtypes), `audit.ts` (audit entries). `src/core/schema.ts` re-exports all three |
+| `src/contracts/` | Frozen v2 contracts for the workstreams ([V2_CONTRACTS.md](V2_CONTRACTS.md)): gate API and SDK `guard()`, signed bundles, storage interfaces, fleet API (route table and OpenAPI), connectors, sensor protocol mirror. `index.ts` re-exports everything |
+| `proto/cortextrace/` | gRPC and protobuf: `fleet/v1` (endpoint and fleet server channel), `sensor/v1` (sensor and engine channel) |
 | `src/core/governance.ts` | Maps applied config changes to audit entries (diff, category, action) |
 | `src/core/remote-anchor.ts` | Ships audit anchors to the remote receiver, verifies signed remote anchors |
 | `src/core/paths.ts` | Platform data directory |
@@ -32,10 +34,11 @@ The engine does not depend on Electron. Every subsystem can be tested with plain
 | `src/storage/db.ts` | Local storage (SQLite), migrations, retention, integrity |
 | `src/gate/` | Pre-execution gate (`gate.ts`), ActionRequest (`action.ts`), gate policies and evaluation (`policy.ts`, `policy-store.ts`), approvals (`approvals.ts`), kill switch (`kill.ts`). See [GATE.md](GATE.md) |
 | `src/egress/` | Egress allowlists and learning (`egress.ts`), loopback proxy (`proxy.ts`). See [EGRESS.md](EGRESS.md) |
+| `src/storage/adapters.ts`, `src/storage/blobs.ts` | Local implementations of the `EventStore`, `ConfigStore` and `BlobStore` contracts |
 | `src/storage/audit.ts` | Hash-chained, append-only audit log, anchors, verifier, export (items 28, 80) |
 | `src/api/` | Local HTTP API (`/api/v2`, `/v1` aliases): ingest, read and control routers; OTLP receiver; OpenAPI document |
 | `src/main/` | Desktop shell: window, tray, notifications, login item, IPC (`channels.ts` is the single channel list; every channel has a zod schema in `main.ts`) |
-| `src/renderer/` | Dashboard UI (React) |
+| `src/renderer/` | Dashboard UI (React). `src/renderer/ui/` is the shared library `@cortextrace/ui` (tokens, components, strings, prop contracts) for the desktop and the web console |
 | `src/synthetic/` | Safe synthetic agent traffic generator |
 | `tests/` | Unit, integration, API, collector, rule and performance tests |
 | `scripts/` | Build, icons, E2E, license audit |

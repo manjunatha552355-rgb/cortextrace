@@ -33,7 +33,17 @@ Every observation becomes one `AgentEvent`. The zod schemas in `src/core/schema/
 
 `agent_started` `agent_stopped` `session_started` `session_completed` `prompt_observed` `response_metadata` `tool_call` `tool_result` `command_execution` `process_started` `process_exited` `file_created` `file_modified` `file_deleted` `file_read` `directory_access` `network_connection_metadata` `mcp_call` `mcp_server_activity` `approval_requested` `approval_granted` `approval_denied` `authentication_event` `error` `warning` `security_detection` `policy_violation`
 
-New in v2 (producers arrive with their items): `gate_decision` `secret_requested` `secret_issued` `secret_revoked` `redaction_applied` `egress_blocked` `mcp_server_discovered` `mcp_manifest_changed` `package_installed` `canary_triggered` `rollback_performed` `consent_given` `consent_withdrawn` `protection_disabled` `device_action` `sensor_event`. `approval_requested` will link to the `approvals` table (item 3).
+New in v2 (producers arrive with their items): `gate_decision` `secret_requested` `secret_issued` `secret_revoked` `redaction_applied` `egress_blocked` `mcp_server_discovered` `mcp_manifest_changed` `package_installed` `canary_triggered` `rollback_performed` `consent_given` `consent_withdrawn` `protection_disabled` `device_action` `sensor_event` `integrity_failed` `browser_action` `removable_media`. `approval_requested` will link to the `approvals` table (item 3).
+
+The v2 types are **engine-only**. `POST /api/v2/events` refuses them with 422, so an agent cannot forge a gate decision, a consent record or a device action. The v1 types are accepted as before.
+
+Each event type has a payload contract in `src/core/schema/payloads.ts` (`PAYLOAD_SCHEMAS`, checked with `payloadProblems(type, payload)`):
+
+- v1 payloads are loose. The known keys below are typed, and extra adapter keys are allowed.
+- v2 payloads are strict. Secrets appear only as fingerprints (the first 8 hex characters of a SHA-256) or as placeholder ids.
+- Detection types (`exfil_correlation`, `prompt_injection`, `anomaly`, `email_exfil`) travel as `security_detection` payload `detection_type` + `details`.
+
+See [V2_CONTRACTS.md](V2_CONTRACTS.md), contract 1.
 
 ## Common payload keys
 
