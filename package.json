@@ -41,6 +41,7 @@
     "dist:linux": "node scripts/build.mjs && electron-builder --linux --publish never"
   },
   "devDependencies": {
+    "@peculiar/x509": "^3.1.0",
     "@types/d3-force": "^3.0.10",
     "@types/node": "^24.13.5",
     "@types/react": "^19.3.0",
