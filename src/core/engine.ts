@@ -38,6 +38,7 @@ import { Supervisor, type AgentHint, type Collector } from '../collectors/superv
 import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
+import { Integrations } from '../integrations/index.ts';
 
 export const VERSION = '0.1.0';
 const QUEUE_LIMIT = 50_000;
@@ -143,6 +144,8 @@ export class Engine extends EventEmitter {
   readonly gate: Gate;
   readonly egress: EgressPolicy;
   readonly proxy: EgressProxy;
+  /** WS-E: SIEM export, identity, notifications, posture, mail, labels, inventory, accounts */
+  readonly connectors: Integrations;
   /** set by the desktop app: a human can answer held actions here; notified when an action is held or resolved */
   gateUi: { attached: boolean; held: (a: Approval) => void; resolved: (a: Approval) => void } = { attached: false, held: () => {}, resolved: () => {} };
   private blocked: { id: string; ts: number; session_id: string; agent_type: string; host: string; port: number; reason: string; requested: string | null }[] = [];
@@ -223,6 +226,7 @@ export class Engine extends EventEmitter {
       this.opts.notify?.(a, d);
       this.emit('notify', a, d);
     });
+    this.connectors = new Integrations(this);
   }
 
   cfg(): Config {
@@ -322,6 +326,7 @@ export class Engine extends EventEmitter {
     every(24 * 3600_000, () => this.integrity());
     every(10_000, () => this.sample());
     every(30_000, () => this.recomputeAgentRisk());
+    this.connectors.start();
     this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir });
   }
 
@@ -336,6 +341,7 @@ export class Engine extends EventEmitter {
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.supervisor?.stop();
+    await this.connectors.stop();
     if (this.flushTimer) clearTimeout(this.flushTimer);
     await this.flush();
     try { this.audit.anchor(); } catch (e) { this.log.warn('audit', 'final anchor failed', { error: (e as Error).message }); }
@@ -1098,6 +1104,11 @@ export class Engine extends EventEmitter {
   }
 
   /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
+  /** Alert raised by engine components (integrations): stored as a detection and processed like any other. */
+  systemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
+    this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType);
+  }
+
   private raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     const d: Detection = {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,

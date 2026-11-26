@@ -118,7 +118,54 @@ export const configSchema = z.object({
   export: z.object({
     otlp_endpoint: z.string().url().nullable().default(null),
     otlp_headers: z.record(z.string(), z.string()).default({}),
+    /** item 23: SIEM export batch size and the lag (seconds) that raises an alert */
+    batch_size: z.number().int().min(1).max(5000).default(500),
+    max_lag_alert_s: z.number().int().min(10).max(86400).default(300),
   }).prefault({}),
+  // ---------- WS-E (items 22 to 27, 47 to 51) ----------
+  /** item 24: signed rule packs from the project (item 36) */
+  rules: z.object({ auto_update: z.boolean().default(true) }).prefault({}),
+  /** item 25: IdP sync; connectors are read-only unless a connector enables write_scopes */
+  identity: z.object({
+    sync_interval_h: z.number().min(1).max(168).default(24),
+    /** a suspicious sign-in followed within this window by cloud-token use in an agent session is one incident */
+    signal_window_s: z.number().int().min(60).max(86400).default(3600),
+  }).prefault({}),
+  /** item 26: notification routing */
+  notify: z.object({
+    console_url: z.url({ protocol: /^https$/ }).nullable().default(null),
+    quiet_hours: z.object({ start: z.number().int().min(0).max(23).nullable().default(null), end: z.number().int().min(0).max(23).nullable().default(null) }).prefault({}),
+    digest_interval_min: z.number().int().min(5).max(1440).default(60),
+  }).prefault({}),
+  /** item 27: per-factor weight overrides, clamped to documented bounds (src/integrations/posture.ts) */
+  posture: z.object({ weights: z.record(z.string().max(64), z.number().min(0).max(100)).default({}) }).prefault({}),
+  /** item 47 */
+  email: z.object({
+    correlation_window_s: z.number().int().min(30).max(86400).default(600),
+    external_domains_policy: z.enum(['allow', 'ask', 'deny']).default('ask'),
+    /** destinations (host globs) that may receive mail-derived data: the tenant's own apps */
+    allowed_destinations: z.array(z.string().max(253)).max(500).default([]),
+  }).prefault({}),
+  /** item 48 */
+  labels: z.object({
+    sources: z.object({ purview: z.boolean().default(true), sidecar: z.boolean().default(true) }).prefault({}),
+    /** approved internal LLM endpoints (host globs) that may receive labelled data */
+    internal_llm_hosts: z.array(z.string().max(253)).max(200).default([]),
+    /** classifications that may only go to internal_llm_hosts */
+    block_public_llm_for: z.array(z.enum(['public', 'internal', 'confidential', 'restricted'])).default(['restricted']),
+  }).prefault({}),
+  /** item 50 */
+  inventory: z.object({ scan_interval_h: z.number().min(1).max(168).default(6) }).prefault({}),
+  /** item 51 */
+  accounts: z.object({
+    company_domains: z.array(z.string().max(253).regex(/^[a-z0-9.-]+$/)).max(100).default([]),
+    /** repository remotes owned by the company, as host/org globs (github.com/acme/*) */
+    company_repo_patterns: z.array(z.string().max(300)).max(100).default([]),
+    personal_account_action: z.enum(['flag', 'block']).default('flag'),
+  }).prefault({}),
+  /** item 22 */
+  ci: z.object({ fail_on_deny: z.boolean().default(true), flush_timeout_s: z.number().int().min(1).max(60).default(10) }).prefault({}),
+  // ---------- end WS-E ----------
   policies: z.array(policySchema).default([]),
   custom_agents: z.array(customAgentSchema).default([]),
   /** Milestone feature flags: M2a ships enabled, but every new behaviour still starts in its least intrusive mode. */
@@ -231,6 +278,20 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
+  // WS-E
+  if (b.export.max_lag_alert_s > a.export.max_lag_alert_s) w.push('alert later on SIEM export lag');
+  if (b.identity.signal_window_s < a.identity.signal_window_s) w.push('shorten the identity correlation window');
+  for (const [k, v] of Object.entries(a.posture.weights)) if ((b.posture.weights[k] ?? Infinity) < v) w.push(`lower the posture weight of ${k}`);
+  if (b.email.correlation_window_s < a.email.correlation_window_s) w.push('shorten the email correlation window');
+  const POL = { deny: 2, ask: 1, allow: 0 } as const;
+  if (POL[b.email.external_domains_policy] < POL[a.email.external_domains_policy]) w.push('relax the external mail destination policy');
+  if (addsTo(a.email.allowed_destinations, b.email.allowed_destinations)) w.push('allow more destinations for mail-derived data');
+  for (const k of ['purview', 'sidecar'] as const) if (a.labels.sources[k] && !b.labels.sources[k]) w.push(`stop reading ${k} labels`);
+  if (addsTo(a.labels.internal_llm_hosts, b.labels.internal_llm_hosts)) w.push('approve more internal LLM endpoints for labelled data');
+  if (addsTo(b.labels.block_public_llm_for, a.labels.block_public_llm_for)) w.push('let labelled data reach public LLMs');
+  if (addsTo(a.accounts.company_domains, b.accounts.company_domains)) w.push('treat more account domains as company accounts');
+  if (a.accounts.personal_account_action === 'block' && b.accounts.personal_account_action === 'flag') w.push('stop blocking personal agent accounts');
+  if (a.ci.fail_on_deny && !b.ci.fail_on_deny) w.push('let CI jobs pass after a gate deny');
   return w;
 }
 
