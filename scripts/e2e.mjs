@@ -12,7 +12,8 @@ const electron = createRequire(import.meta.url)('electron');
 const home = mkdtempSync(join(tmpdir(), 'ct-e2e-home-'));
 const shots = process.env.E2E_OUT ?? join(tmpdir(), `ct-e2e-shots-${Date.now()}`);
 const apiPort = 30000 + Math.floor(Math.random() * 10000);
-writeFileSync(join(home, 'config.json'), JSON.stringify({ api: { port: apiPort }, monitoring: { otlp: { port: apiPort + 1 } }, ui: { minimize_to_tray: false } }));
+// Every listener on its own random port so several worktrees can run e2e at the same time.
+writeFileSync(join(home, 'config.json'), JSON.stringify({ api: { port: apiPort }, monitoring: { otlp: { port: apiPort + 1 } }, egress: { port: apiPort + 2 }, ui: { minimize_to_tray: false } }));
 
 const agentHome = mkdtempSync(join(tmpdir(), 'ct-e2e-agents-'));
 // Regression guard: an e2e run must never touch the real user's agent configs.
