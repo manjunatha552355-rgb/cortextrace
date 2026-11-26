@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Store } from '../storage/db.ts';
-import type { AgentEvent, AuditInput, EventInput, Severity } from '../core/schema.ts';
+import { SEVERITIES, type AgentEvent, type AuditInput, type DataClass, type EventInput, type Severity } from '../core/schema.ts';
 import { gateModeFor, type Config, type ChangeContext, type GateMode, type Policy } from '../core/config.ts';
 import { RULES, extractField } from '../detection/rules.ts';
 import { evaluatePolicies } from '../detection/policy.ts';
@@ -44,7 +44,17 @@ export interface GateDeps {
   onResolved: (a: Approval) => void;
   killSession: (sessionId: string, ctx: ChangeContext) => Promise<unknown>;
   onAccessGranted?: (a: Approval, ctx: ChangeContext) => void;
+  /**
+   * Engine-side checks beyond the rule pack (WS-B: MCP server status, package risk, git guardrails, LLM endpoints,
+   * agent identity, tainted sessions). Their findings join the rule findings; a finding's `decision` applies in every
+   * gate mode except observe, where it only shapes `would_decision`.
+   */
+  checks?: (req: ActionRequest, ev: AgentEvent) => GateFinding[];
+  /** engine-assigned data classification of the action's target (item 16, contract C-5) */
+  classify?: (req: ActionRequest) => DataClass | null;
 }
+
+export interface GateFinding { rule_id: string; name: string; severity: Severity; reason: string; decision?: Decision; /** raise the action's severity by one level (tainted session, item 14) */ raise?: boolean }
 
 const SEV_SCORE: Record<Severity, number> = { INFO: 0, LOW: 20, MEDIUM: 45, HIGH: 70, CRITICAL: 95 };
 
@@ -102,6 +112,7 @@ export class Gate {
     const parsed = actionRequestSchema.parse(input);
     // Network targets are decided on one spelling of the host (no trailing dot or case evasion of policies).
     const req = parsed.kind === 'network' ? { ...parsed, target: canonicalTarget(parsed.target) } : parsed;
+    if (this.d.classify) req.classification = this.d.classify(req) ?? req.classification;
     const hash = actionHash(req);
     const mode = gateModeFor(cfg, req.agent_type);
     const risky = isRisky(req.kind);
@@ -123,16 +134,19 @@ export class Gate {
 
     // 2. evaluation
     const ev = opts.event ?? eventFromAction(req);
-    const hits = this.rules(ev);
-    const sev = maxSeverity(hits.map((h) => h.severity));
+    const findings = this.d.checks?.(req, ev) ?? [];
+    const hits = [...this.rules(ev), ...findings];
+    let sev = maxSeverity(hits.map((h) => h.severity));
+    if (findings.some((f) => f.raise)) sev = SEVERITIES[Math.min(SEVERITIES.length - 1, SEVERITIES.indexOf(sev) + 1)]!;
+    const forced = findings.reduce<Decision>((d, f) => (f.decision ? mostRestrictive(d, f.decision) : d), 'allow');
     const pol = this.d.policies.policies();
     const enforce = evaluate(pol, req, ['enforce']);
     const dry = evaluate(pol, req, ['dry_run']);
-    const rd = ruleDecision(mode, risky, sev);
+    const rd = mode === 'observe' ? 'allow' : mostRestrictive(ruleDecision(mode, risky, sev), forced);
     let decision = enforce.winner ? mostRestrictive(enforce.winner.decision, rd) : rd;
     const decided_by: DecidedBy = enforce.winner && enforce.winner.decision === decision ? 'policy' : decision !== 'allow' ? 'rule' : 'mode';
     // would_decision: with dry-run policies enforced and at least ask_on_risky: what promoting would change.
-    const would = [dry.winner?.decision ?? 'allow', mode === 'observe' ? ruleDecision('ask_on_risky', risky, sev) : rd].reduce(mostRestrictive, decision);
+    const would = [dry.winner?.decision ?? 'allow', mode === 'observe' ? mostRestrictive(ruleDecision('ask_on_risky', risky, sev), forced) : rd].reduce(mostRestrictive, decision);
     const policySev: Severity = enforce.winner ? (enforce.winner.decision === 'deny' ? 'HIGH' : 'MEDIUM') : 'INFO';
     const severity = maxSeverity([sev, policySev]);
     const common = {

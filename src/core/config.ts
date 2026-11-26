@@ -163,6 +163,59 @@ export const configSchema = z.object({
     learn_started_at: z.number().int().nullable().default(null),
     block_doh: z.boolean().default(true),
   }).prefault({}),
+  // ----- WS-B (items 9 to 14, 16, 40, 42, 45). Defaults are the personal-mode values; fleet bundles set managed ones. -----
+  mcp: z.object({
+    /** unknown (pending_review) servers: warn = run with a warning (personal), block = refused by the shim (managed) */
+    unknown_server_action: z.enum(['warn', 'block']).default('warn'),
+    /** routing agent MCP configs through the shim: ask (personal, consent per file), auto (managed/MDM), never */
+    rewrite_configs: z.enum(['ask', 'auto', 'never']).default('ask'),
+    pin_manifests: z.boolean().default(true),
+    on_manifest_change: z.enum(['block', 'warn']).default('block'),
+    auto_approve_no_new_permissions: z.boolean().default(true),
+  }).prefault({}),
+  packages: z.object({
+    block_new_under_days: z.number().int().min(0).max(365).default(7),
+    osv_sync: z.enum(['daily', 'off']).default('daily'),
+    /** package name globs served by internal registries (`@acme/*`, `acme-*`): public typosquat/existence checks are skipped */
+    private_registries: z.array(z.string().min(1).max(214)).max(500).default([]),
+    /** fetch registry and OSV metadata when not cached (results are cached for offline use) */
+    registry_lookups: z.boolean().default(true),
+  }).prefault({}),
+  injection: z.object({
+    taint_threshold: z.number().int().min(1).max(100).default(50),
+    classifier: z.enum(['off', 'on']).default('off'),
+    raise_window: z.object({ actions: z.number().int().min(1).max(1000).default(10), minutes: z.number().int().min(1).max(1440).default(15) }).prefault({}),
+    /** repo roots labelled `research` (injection examples on purpose): detections are logged only */
+    research_repos: z.array(z.string().max(1024)).max(200).default([]),
+  }).prefault({}),
+  classification: z.object({
+    default: z.enum(['public', 'internal', 'confidential', 'restricted']).default('internal'),
+  }).prefault({}),
+  git: z.object({
+    protected_branches: z.array(z.string().min(1).max(200)).max(200).default(['main', 'master', 'release/*']),
+    /** host or host/org globs (`github.com/acme/*`); empty = no restriction, but pushes to new remotes still ask */
+    allowed_remotes: z.array(z.string().min(1).max(300)).max(500).default([]),
+    attribution_trailer: z.boolean().default(false),
+    scan_commits: z.boolean().default(true),
+  }).prefault({}),
+  llm: z.object({
+    /** allowed providers (catalogue ids) with optional regions and model globs; empty = every catalogue provider not blocked */
+    allowed: z.array(z.object({ provider: z.string().min(1).max(64), regions: z.array(z.string().max(64)).max(50).default([]), models: z.array(z.string().max(200)).max(200).default([]) })).max(200).default([]),
+    restricted_data_local_only: z.boolean().default(false),
+  }).prefault({}),
+  identity: z.object({
+    block_unsigned: z.boolean().default(false),
+  }).prefault({}),
+  intel: z.object({
+    feeds: z.array(z.object({
+      id: z.string().min(1).max(64).regex(/^[a-z0-9._-]+$/), type: z.enum(['cortextrace', 'stix', 'taxii', 'urlhaus']),
+      url: z.string().url().refine((u) => u.startsWith('https://'), 'feed URLs must be https'), collection: z.string().max(200).nullable().default(null), enabled: z.boolean().default(true),
+    })).max(50).default([]),
+    sync_interval_min: z.number().int().min(5).max(10_080).default(60),
+    min_confidence: z.number().int().min(0).max(100).default(50),
+    /** extra Ed25519 feed keys (base64 SPKI DER) besides the built-in community key */
+    trusted_keys: z.array(z.object({ key_id: z.string().min(1).max(128), public_key: z.string().min(40).max(200) })).max(20).default([]),
+  }).prefault({}),
   ui: z.object({
     theme: z.enum(['system', 'light', 'dark']).default('system'),
     start_on_login: z.boolean().default(false),
@@ -231,6 +284,28 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
+  // WS-B
+  if (a.mcp.unknown_server_action === 'block' && b.mcp.unknown_server_action === 'warn') w.push('let unapproved MCP servers run');
+  if (a.mcp.pin_manifests && !b.mcp.pin_manifests) w.push('stop pinning MCP tool manifests');
+  if (a.mcp.on_manifest_change === 'block' && b.mcp.on_manifest_change === 'warn') w.push('let changed MCP manifests through');
+  if (!a.mcp.auto_approve_no_new_permissions && b.mcp.auto_approve_no_new_permissions) w.push('auto-approve MCP updates');
+  if (b.packages.block_new_under_days < a.packages.block_new_under_days) w.push('allow newer packages');
+  if (a.packages.osv_sync === 'daily' && b.packages.osv_sync === 'off') w.push('stop syncing package advisories');
+  if (addsTo(a.packages.private_registries, b.packages.private_registries)) w.push('skip package checks for more names');
+  if (b.injection.taint_threshold > a.injection.taint_threshold) w.push('raise the prompt-injection taint threshold');
+  if (b.injection.raise_window.actions < a.injection.raise_window.actions || b.injection.raise_window.minutes < a.injection.raise_window.minutes) w.push('shorten the tainted-session window');
+  if (addsTo(a.injection.research_repos, b.injection.research_repos)) w.push('log-only prompt-injection detection for more repos');
+  const LABELS = ['public', 'internal', 'confidential', 'restricted'];
+  if (LABELS.indexOf(b.classification.default) < LABELS.indexOf(a.classification.default)) w.push('lower the default data classification');
+  if (addsTo(b.git.protected_branches, a.git.protected_branches)) w.push('unprotect git branches');
+  if (a.git.allowed_remotes.length && (addsTo(a.git.allowed_remotes, b.git.allowed_remotes) || !b.git.allowed_remotes.length)) w.push('allow pushes to more git remotes');
+  if (a.git.scan_commits && !b.git.scan_commits) w.push('stop scanning commits for secrets');
+  if (a.llm.allowed.length && (addsTo(a.llm.allowed, b.llm.allowed) || !b.llm.allowed.length)) w.push('allow more LLM providers');
+  if (a.llm.restricted_data_local_only && !b.llm.restricted_data_local_only) w.push('let restricted data reach cloud LLMs');
+  if (a.identity.block_unsigned && !b.identity.block_unsigned) w.push('let unsigned agents run');
+  if (b.intel.min_confidence > a.intel.min_confidence) w.push('ignore more threat-intel indicators');
+  if (addsTo(a.intel.trusted_keys, b.intel.trusted_keys)) w.push('trust another threat-intel signing key');
+  if (addsTo(b.intel.feeds, a.intel.feeds)) w.push('remove or change threat-intel feeds');
   return w;
 }
 
