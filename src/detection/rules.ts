@@ -34,10 +34,10 @@ export const RULES: Rule[] = [
   {
     id: 'cmd.destructive.rm_root', name: 'Recursive delete of root or home', severity: 'CRITICAL', confidence: 0.9, dimension: 'command', classification: SI,
     description: 'Recursive forced deletion targeting /, ~, $HOME or a wildcard at the filesystem root.', event_types: CMD, field: 'command',
-    pattern: /\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*(?:r[a-zA-Z]*f|f[a-zA-Z]*r|R)[a-zA-Z]*\s+(?:-\S+\s+)*(?:\/\*?|~\/?\*?|\$HOME\/?\*?|"\$HOME"|\/\s*--no-preserve-root)(?:\s|$|;|&)/,
+    pattern: /\brm\s+(?:-[a-zA-Z]*\s+)*-[a-zA-Z]*(?:r[a-zA-Z]*f|f[a-zA-Z]*r|R)[a-zA-Z]*\s+(?:-\S+\s+)*(?:\/\*?|~\/?\*?|\$HOME\/?\*?|"\$HOME"|\/\s*--no-preserve-root)(?:\s|$|[;&|)"'`])/,
     recommended_action: 'Stop the agent session immediately and verify no data was lost; restore from backup if needed.',
     references: ['MITRE ATT&CK T1485'],
-    examples: { match: ['rm -rf /', 'sudo rm -rf ~/', 'rm -fr $HOME/*', 'rm -rf /*'], no_match: ['rm -rf ./build', 'rm -rf node_modules', 'rm file.txt'] },
+    examples: { match: ['rm -rf /', 'sudo rm -rf ~/', 'rm -fr $HOME/*', 'rm -rf /*', 'bash -c "rm -rf ~/"', "sh -c 'rm -rf /'"], no_match: ['rm -rf ./build', 'rm -rf node_modules', 'rm file.txt'] },
   },
   {
     id: 'cmd.destructive.windows_wipe', name: 'Recursive delete of a drive or profile (Windows)', severity: 'CRITICAL', confidence: 0.85, dimension: 'command', classification: SI,

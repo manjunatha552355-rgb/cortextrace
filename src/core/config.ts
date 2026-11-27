@@ -200,6 +200,8 @@ export function weakenings(a: Config, b: Config): string[] {
   if (b.retention.days < a.retention.days || b.retention.max_events < a.retention.max_events) w.push('delete evidence sooner');
   const enabled = (c: Config) => c.policies.filter((p) => p.enabled).map((p) => p.id);
   if (enabled(a).some((id) => !enabled(b).includes(id))) w.push('disable or remove policies');
+  const V1_RANK = { observe: 0, alert: 1, require_approval: 2 } as const;
+  for (const p of a.policies) { const q = b.policies.find((x) => x.id === p.id); if (p.enabled && q?.enabled && V1_RANK[q.mode] < V1_RANK[p.mode]) w.push(`relax policy ${p.id} from ${p.mode} to ${q.mode}`); }
   if (!a.api.tcp_enabled && b.api.tcp_enabled) w.push('open the TCP API');
   if (!a.api.read_enabled && b.api.read_enabled) w.push('enable the read API');
   if (b.audit.anchor_interval_s > a.audit.anchor_interval_s) w.push('anchor the audit log less often');
@@ -213,9 +215,10 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.features.gate && !b.features.gate) w.push('turn off the policy gate');
   if (a.features.egress && !b.features.egress) w.push('turn off the egress proxy');
   if (GATE_RANK[b.gate.mode] < GATE_RANK[a.gate.mode]) w.push('relax the default gate mode');
-  for (const [agent, mode] of Object.entries(a.gate.agent_modes)) {
-    const next = b.gate.agent_modes[agent] ?? b.gate.mode;
-    if (GATE_RANK[next] < GATE_RANK[mode]) w.push(`relax the gate mode for ${agent}`);
+  // every agent in either map: a brand-new override below the default is as weakening as lowering an existing one
+  for (const agent of new Set([...Object.keys(a.gate.agent_modes), ...Object.keys(b.gate.agent_modes)])) {
+    const was = a.gate.agent_modes[agent] ?? a.gate.mode, next = b.gate.agent_modes[agent] ?? b.gate.mode;
+    if (GATE_RANK[next] < GATE_RANK[was]) w.push(`relax the gate mode for ${agent}`);
   }
   if (a.gate.default_on_timeout === 'deny' && b.gate.default_on_timeout === 'allow') w.push('allow held actions when nobody answers');
   if (a.gate.fail_mode === 'closed_for_risky' && b.gate.fail_mode === 'open') w.push('let risky actions run when the gate is unavailable');

@@ -9,7 +9,7 @@ import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
 import { killTree } from '../gate/kill.ts';
-import { actionFromEvent, actionRequestSchema, type ActionInput, type ActionRequest } from '../gate/action.ts';
+import { ACTION_TARGET_MAX, actionFromEvent, actionRequestSchema, type ActionInput, type ActionRequest } from '../gate/action.ts';
 import { evaluate, policyMatches, parsePolicies, type GatePolicy } from '../gate/policy.ts';
 import type { Approval } from '../gate/approvals.ts';
 import { EgressPolicy, EGRESS_TEMPLATES } from '../egress/egress.ts';
@@ -20,9 +20,9 @@ import { shipAnchors, verifyAudit, type RemoteAnchorConfig, type SendOutcome } f
 import { hookOwnership, curlProblem, curlVersionOutput } from '../adapters/builtin.ts';
 import { isPlatformDataDir } from './paths.ts';
 import { Logger, Metrics } from './observe.ts';
-import { compileUserPatterns, redactValue, truncate } from './redact.ts';
+import { compileUserPatterns, redactValue, truncate, TRUNCATED } from './redact.ts';
 import {
-  eventSchema, makeEvent, severityRank, HOST_ID, SEVERITIES,
+  eventSchema, makeEvent, severityRank, isAgentEventType, HOST_ID, SEVERITIES,
   type AgentEvent, type Detection, type EventInput, type Severity, type VerifyResult, type AuditInput,
 } from './schema.ts';
 import { Store, type EventQuery } from '../storage/db.ts';
@@ -370,8 +370,26 @@ export class Engine extends EventEmitter {
     for (const i of inputs) {
       const pending: Pending = { ...i, adapter_id: adapterId };
       const preview = this.buildEvent(pending);
-      if (preview) {
-        const req = gated ? actionFromEvent(preview.event) : null;
+      const gating = gated && this.cfg().features.gate;
+      const blocking = gating && gateModeFor(this.cfg(), adapterId) !== 'observe';
+      if (gating && !preview) {
+        // Fail closed (principle 4): a pre-execution hook whose action cannot be validated is not an allowed action.
+        this.metrics.inc('gate.invalid_denied');
+        if (blocking) decision = { decision: 'deny', reason: 'Cortextrace could not validate this action; blocked' };
+      }
+      const req = preview && gated ? actionFromEvent(preview.event) : null;
+      if (preview && gating && (preview.event.security_labels.includes(TRUNCATED) || (req && req.target.length > ACTION_TARGET_MAX))) {
+        // Never decide on a cut-down action: a safe prefix padded past the limit would hide what really runs (red team).
+        // Deny in ask/enforce, HIGH alert in every mode; the event is still stored (truncated for storage only).
+        this.metrics.inc('gate.oversized_denied');
+        this.raiseSystemAlert('gate.oversized_field', 'Gated action with an over-long field',
+          `A ${preview.event.event_type} from ${adapterId} had a field longer than its limit, so it could not be checked in full${blocking ? ' and was blocked' : ''}.`,
+          'HIGH', preview.event.session_id, adapterId);
+        if (blocking) {
+          decision = { decision: 'deny', reason: 'Cortextrace blocked this action: a field is longer than the limit it can check' };
+          pending.decision = 'deny';
+        }
+      } else if (preview) {
         if (req) {
           // Pre-execution gate (item 1): waits here for held actions; the agent's hook waits with us.
           const r = await this.gate.decide({ ...req, device_id: this.deviceId }, { event: preview.event, signal, event_id: preview.event.event_id });
@@ -395,6 +413,9 @@ export class Engine extends EventEmitter {
   /** POST /api/v2/gate/decide: an action submitted directly (SDK, scripts). Identity fields are engine-assigned. */
   decideAction(input: unknown, signal?: AbortSignal) {
     const parsed = actionRequestSchema.safeParse(input);
+    if (!parsed.success && parsed.error.issues.some((i) => i.code === 'too_big')) {
+      this.raiseSystemAlert('gate.oversized_field', 'Gated action with an over-long field', 'An action submitted to /gate/decide had a field longer than its limit and was refused.', 'HIGH');
+    }
     if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
     return this.gate.decide({ ...parsed.data, user_id: null, device_id: this.deviceId, classification: null }, { signal });
   }
@@ -404,7 +425,8 @@ export class Engine extends EventEmitter {
     for (const it of items.slice(0, 5000)) {
       const agentType = typeof it.agent_type === 'string' ? it.agent_type.slice(0, 64) : 'custom';
       const adapterId = this.registry.get(agentType) ? agentType : this.registry.get(`custom.${agentType}`) ? `custom.${agentType}` : agentType;
-      const input = typeof it.event_type === 'string'
+      // v2 event types are engine-assigned: agents may not submit them (contract C-3).
+      const input = typeof it.event_type === 'string' && isAgentEventType(it.event_type)
         ? genericEvent(it.event_type as any, it.event_type, { ...(it.payload ?? {}), session_id: it.session_id, cwd: it.workspace, correlation_id: it.correlation_id, pid: it.process_id })
         : null;
       if (!input) continue;
@@ -466,12 +488,22 @@ export class Engine extends EventEmitter {
     const extra = compileUserPatterns(this.cfg().privacy.custom_patterns);
     const payload = redactValue(p.payload ?? {}, labels, extra) as Record<string, unknown>;
     const { agent_hint: _h, adapter_id: _a, ...rest } = p;
+    // Agent-supplied identifiers are cut to the schema limits for storage, and the event is labelled TRUNCATED so the gate
+    // denies it instead of deciding on the cut-down value (an oversized id must never make the event disappear either).
+    const cap = <T,>(v: T, n: number): T => {
+      if (typeof v !== 'string' || v.length <= n) return v;
+      labels.add(TRUNCATED);
+      return v.slice(0, n) as T;
+    };
+    const workspace = p.workspace ? cap(p.workspace, 1024) : null;
     const candidate = makeEvent({
       ...rest,
+      correlation_id: cap(rest.correlation_id, 200), agent_version: cap(rest.agent_version, 64), trace_id: cap(rest.trace_id, 64),
+      span_id: cap(rest.span_id, 32), parent_span_id: cap(rest.parent_span_id, 32),
       agent_id: agent.agent_id,
       agent_type: agent.adapterId,
-      session_id: p.session_id ?? `agent:${agent.agent_id}`,
-      workspace: p.workspace ? truncate(p.workspace, 1024) : null,
+      session_id: cap(p.session_id, 200) ?? `agent:${agent.agent_id}`,
+      workspace,
       payload,
       security_labels: [...labels],
     });

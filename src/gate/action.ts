@@ -13,10 +13,13 @@ export type ActionKind = (typeof ACTION_KINDS)[number];
 export const READ_ONLY_KINDS: ReadonlySet<ActionKind> = new Set(['file_read']);
 export const isRisky = (k: ActionKind) => !READ_ONLY_KINDS.has(k);
 
+/** Longest action target the gate decides on; longer actions are denied, never cut down (red team). */
+export const ACTION_TARGET_MAX = 4096;
+
 export const actionRequestSchema = z.object({
   kind: z.enum(ACTION_KINDS),
   /** command line, file path, host:port, MCP server/tool, package name or secret ref */
-  target: z.string().min(1).max(4096),
+  target: z.string().min(1).max(ACTION_TARGET_MAX),
   arguments: z.record(z.string(), z.unknown()).default({}),
   agent_type: z.string().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/),
   session_id: z.string().max(200).nullable().default(null),

@@ -2,7 +2,7 @@ import { createServer, request as httpRequest, type IncomingMessage, type Server
 import { connect, isIP, type Socket } from 'node:net';
 import { lookup } from 'node:dns/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { splitTarget } from './egress.ts';
+import { splitTarget, canonicalHost, isLoopbackAddress } from './egress.ts';
 
 export interface ProxySession { session_id: string; agent_type: string; token: string; created_at: number }
 export interface ProxyVerdict { allowed: boolean; reason: string }
@@ -67,9 +67,9 @@ export class EgressProxy {
     return null;
   }
 
+  /** Our own listeners, by name or by address. Checked again on the resolved address, so no spelling of loopback gets through. */
   private isSelf(host: string, port: number) {
-    const local = ['127.0.0.1', 'localhost', '::1', '0.0.0.0'].includes(host.toLowerCase());
-    return local && this.d.selfPorts().includes(port);
+    return (host === 'localhost' || isLoopbackAddress(host)) && this.d.selfPorts().includes(port);
   }
 
   private track(s: ProxySession, sock: Socket) {
@@ -91,14 +91,16 @@ export class EgressProxy {
     socket.on('error', () => socket.destroy());
     const s = this.auth(req);
     if (!s) return forbid(socket, '407 Proxy Authentication Required', 'Cortextrace egress proxy: missing or invalid session credential', 'Proxy-Authenticate: Basic realm="cortextrace"\r\n');
-    const { host, port } = splitTarget(req.url ?? '');
-    const p = port ?? 443;
+    const t = splitTarget(req.url ?? '');
+    const host = canonicalHost(t.host);
+    const p = t.port ?? 443;
     if (!host) return forbid(socket, '400 Bad Request', 'bad CONNECT target');
     if (this.isSelf(host, p)) return forbid(socket, '403 Forbidden', 'Cortextrace: agents may not reach Cortextrace itself through the proxy');
     const v = await this.d.decide(s, host, p, null);
     if (!v.allowed) { this.d.onBlocked(s, host, p, v.reason); return forbid(socket, '403 Forbidden', `Blocked by Cortextrace: ${v.reason}. Use "Request access" in Cortextrace.`); }
     let addr: string;
     try { addr = await this.resolve(host); } catch { return forbid(socket, '502 Bad Gateway', `cannot resolve ${host}`); }
+    if (this.isSelf(addr, p)) return forbid(socket, '403 Forbidden', 'Cortextrace: agents may not reach Cortextrace itself through the proxy');
     this.track(s, socket);
     const up = connect(p, addr, () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
@@ -118,12 +120,13 @@ export class EgressProxy {
     try { url = new URL(req.url ?? ''); } catch { res.writeHead(400); return res.end('absolute URL required'); }
     if (url.protocol !== 'http:') { res.writeHead(400); return res.end('only http:// is proxied directly; use CONNECT for https'); }
     const port = Number(url.port || 80);
-    const host = url.hostname.replace(/^\[|\]$/g, '');
+    const host = canonicalHost(url.hostname.replace(/^\[|\]$/g, ''));
     if (this.isSelf(host, port)) { res.writeHead(403); return res.end('Cortextrace: agents may not reach Cortextrace itself through the proxy'); }
     const v = await this.d.decide(s, host, port, url.toString());
     if (!v.allowed) { this.d.onBlocked(s, host, port, v.reason); res.writeHead(403, { 'content-type': 'text/plain' }); return res.end(`Blocked by Cortextrace: ${v.reason}. Use "Request access" in Cortextrace.`); }
     let addr: string;
     try { addr = await this.resolve(host); } catch { res.writeHead(502); return res.end(`cannot resolve ${host}`); }
+    if (this.isSelf(addr, port)) { res.writeHead(403); return res.end('Cortextrace: agents may not reach Cortextrace itself through the proxy'); }
     const headers = { ...req.headers };
     delete headers['proxy-authorization'];
     delete headers['proxy-connection'];
