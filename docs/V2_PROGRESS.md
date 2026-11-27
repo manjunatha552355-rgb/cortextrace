@@ -89,8 +89,8 @@ Each workstream has its own git worktree and branch. **All branches were rebased
 | WS-A Secrets and outbound | 5, 6, 7, 8 | `v2/ws-a-secrets` | `F:\Cortextrace\wt\ws-a` | **done** (reported, verified, merged into `v2/integration`) | 4 / 4 reported (counted at the M2b gate) | 248 pass, 0 fail, 1 skipped | 3 / 3 |
 | WS-B MCP and supply chain | 9–14, 16, 40, 42, 45 | `v2/ws-b-mcp-supply` | `wt\ws-b` | **paused** (usage limit); resuming | 0 / 10 | — | — |
 | WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | **paused** (usage limit); resuming | 0 / 7 | — | — |
-| WS-D Governance | 76–79, 81 | `v2/ws-d-governance` | `wt\ws-d` | **paused** (usage limit); resuming | 0 / 5 | — | — |
-| WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | queued | 0 / 11 | — | — |
+| WS-D Governance | 76–79, 81 | `v2/ws-d-governance` | `wt\ws-d` | **done** (reported, verified; server half of 81 and IdP manager lookup deferred to WS-C/WS-E; notice text needs lawyer review) | 5 / 5 reported (counted at the M4 gate) | 214 pass, 0 fail, 1 skipped | 4 runs (one 180 s timeout under load, to investigate) |
+| WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | **running** | 0 / 11 | — | — |
 | WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | queued | 0 / 10 | — | — |
 | WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | queued | 0 / 8 | — | — |
 | WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | queued | 0 / 14 | — | — |
