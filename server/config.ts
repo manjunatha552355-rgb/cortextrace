@@ -1,0 +1,51 @@
+// Fleet server config.yaml (item 17 Config). Secrets are never inline: the key-encryption key and the OIDC client
+// secret come from environment variables or files named here.
+import { readFileSync } from 'node:fs';
+import { z } from 'zod';
+import { parse } from 'yaml';
+import { ROLES } from '../src/contracts/fleet.ts';
+
+const https = z.string().url().refine((u) => u.startsWith('https://'), 'must be https');
+export const serverConfigSchema = z.strictObject({
+  listen: z.strictObject({ host: z.string().default('0.0.0.0'), port: z.number().int().min(1).max(65535).default(8443) }).prefault({}),
+  /** how endpoints and browsers reach this server */
+  public_url: https.default('https://localhost:8443'),
+  /** names in the server certificate when it is issued by the internal CA */
+  hostnames: z.array(z.string().min(1)).min(1).default(['localhost', '127.0.0.1']),
+  /** optional externally issued TLS certificate; otherwise the internal CA issues one */
+  tls: z.strictObject({ cert_file: z.string().nullable().default(null), key_file: z.string().nullable().default(null) }).prefault({}),
+  data_dir: z.string().default('./data'),
+  /** env var holding the base64 32-byte key-encryption key (CA keys, tenant data keys); a KMS/HSM provider replaces it in production */
+  kek_env: z.string().default('CORTEXTRACE_SERVER_KEK'),
+  storage: z.strictObject({
+    postgres_url: z.string().nullable().default(null),
+    /** dev/test only: PGlite data directory when no postgres_url is set */
+    pglite_dir: z.string().nullable().default(null),
+    clickhouse_url: https.nullable().default(null),
+    clickhouse_user_env: z.string().default('CORTEXTRACE_CLICKHOUSE_USER'),
+    clickhouse_password_env: z.string().default('CORTEXTRACE_CLICKHOUSE_PASSWORD'),
+    object_store: z.strictObject({ type: z.literal('file'), path: z.string().default('./data/blobs') }).prefault({ type: 'file' }),
+  }).prefault({}),
+  tenancy: z.strictObject({ mode: z.enum(['single', 'multi']).default('single') }).prefault({}),
+  bootstrap: z.strictObject({ tenant_name: z.string().default('Default'), owner_email: z.email().nullable().default(null), region: z.string().default('local') }).prefault({}),
+  oidc: z.strictObject({
+    issuer: https, client_id: z.string().min(1), client_secret_env: z.string().nullable().default(null),
+    scopes: z.array(z.string()).default(['openid', 'email', 'profile']), groups_claim: z.string().default('groups'),
+    /** IdP group name -> built-in role (spec item 19 group mapping) */
+    group_roles: z.record(z.string(), z.enum(ROLES)).default({}),
+  }).nullable().default(null),
+  saml: z.strictObject({
+    idp_entity_id: z.string().min(1), idp_sso_url: https, idp_cert_pem: z.string().min(1), sp_entity_id: z.string().min(1),
+    groups_attribute: z.string().default('groups'), group_roles: z.record(z.string(), z.enum(ROLES)).default({}),
+  }).nullable().default(null),
+  session: z.strictObject({
+    lifetime_s: z.number().int().min(300).max(86_400).default(8 * 3600), idle_s: z.number().int().min(60).max(86_400).default(1800),
+    step_up_s: z.number().int().min(30).max(3600).default(300),
+  }).prefault({}),
+  retention: z.strictObject({ events_days: z.number().int().min(1).max(3650).default(90), idempotency_hours: z.number().int().min(1).max(168).default(24) }).prefault({}),
+  limits: z.strictObject({ enrol_per_minute: z.number().int().min(1).default(60), device_auth_cache_s: z.number().int().min(0).max(30).default(15), query_max_rows: z.number().int().min(1000).default(5_000_000) }).prefault({}),
+});
+export type ServerConfig = z.infer<typeof serverConfigSchema>;
+
+export const loadServerConfig = (file: string | null): ServerConfig =>
+  serverConfigSchema.parse(file ? parse(readFileSync(file, 'utf8'), { maxAliasCount: 50 }) ?? {} : {});
