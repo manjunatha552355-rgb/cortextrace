@@ -156,6 +156,9 @@ export const ROUTES: Route[] = [
     },
   },
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
+  // ---- privileged sensor (items 62 to 75): read-only status and action history; actions arrive only as fleet-signed commands, never over HTTP ----
+  { method: 'GET', pattern: /^\/api\/v2\/sensor\/status$/, router: 'read', handler: ({ engine }) => engine.sensor.status() },
+  { method: 'GET', pattern: /^\/api\/v2\/sensor\/commands$/, router: 'read', handler: ({ engine }) => engine.store.db.prepare('SELECT command_id, type, issued_by, approved_by, reason, received_at, status, detail, finished_at FROM sensor_commands ORDER BY received_at DESC LIMIT 200').all() },
   // ---- control router (headless socket only): kill and policy apply ----
   {
     method: 'POST', pattern: /^\/api\/v2\/control\/sessions\/([^/]{1,200})\/kill$/, router: 'control', maxBody: 16 * 1024,

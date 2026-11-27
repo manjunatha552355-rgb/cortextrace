@@ -199,3 +199,18 @@ test('control token: new each run, user-only, deleted on exit', async () => {
 test('a second engine on a data directory that is already served refuses to start', async () => {
   await assert.rejects(() => startRuntime({ dataDir: desk.dir, collectors: false, home, headless: true }), /already running/);
 });
+
+test('WS-H: sensor status is read-only over HTTP, off by default, and no device action is reachable over HTTP', async () => {
+  const tok = desktop.engine.tokens.api;
+  const st = await call({ port: dPort }, '/api/v2/sensor/status', { token: tok });
+  assert.equal(st.status, 200);
+  assert.equal(st.body.enabled, false);
+  assert.equal(st.body.state, 'off');
+  assert.deepEqual((await call({ port: dPort }, '/api/v2/sensor/commands', { token: tok })).body, []);
+  for (const path of ['/api/v2/sensor/status', '/api/v2/devices/x/actions', '/api/v2/sensor/isolate']) {
+    const r = await call({ port: dPort }, path, { method: 'POST', token: tok, body: { type: 'isolate' } });
+    assert.ok([403, 404, 405].includes(r.status), `${path} -> ${r.status}`);
+  }
+  const spec = (await call({ port: dPort }, '/api/v2/openapi.json')).body;
+  assert.ok(spec.paths['/api/v2/sensor/status'].get);
+});

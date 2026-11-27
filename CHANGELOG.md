@@ -2,6 +2,16 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 WS-H Privileged sensor (items 62 to 75)
+
+See [docs/SENSOR.md](docs/SENSOR.md). The native sensor in `sensor/` is source for review and was not compiled or run; manual checks are in `docs/V2_MANUAL_CHECKS.md` (WS-H).
+
+### Added
+- `SensorManager` (`engine.sensor`): verified-sensor activation gate, telemetry to alerts with ATT&CK ids, fleet-signed device actions (isolate, release, process kill, lock, selective wipe) that are accepted only while a verified sensor is connected and are audited before and after; fail closed when the sensor is absent, silent or its hello signature is wrong.
+- Endpoint logic with tests: application allowlisting, device control, DLP decisions, work-profile scope, compliance checks and health score, vulnerability matching, browser extension risk and policy documents, ransomware guard and rollback cache, phishing scoring, process tree, hunt, restorable quarantine, privileged-mode settings.
+- `sensor.*` config (off by default, weakening rules), `sensor_*` tables, read-only `GET /api/v2/sensor/status` and `/api/v2/sensor/commands`, DNS canary hook `engine.canaryDns`.
+- `sensor/`: Rust core, Windows minifilter, ETW and WFP backend, Linux eBPF programs and loader, macOS Endpoint Security client, packaging notes; TypeScript-generated authority parity fixtures for the Rust core.
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
