@@ -235,8 +235,8 @@ export function neighbour(c: { nodes: ChainNode[] }, from: string | null, key: '
   const sorted = [...c.nodes].sort((a, b) => a.layer - b.layer || a.row - b.row);
   if (!sorted.length) return null;
   const cur = sorted.find((n) => n.id === from);
-  if (!cur || key === 'Home') return sorted[0]!.id;
   if (key === 'End') return sorted[sorted.length - 1]!.id;
+  if (!cur || key === 'Home') return sorted[0]!.id;
   if (key === 'ArrowUp' || key === 'ArrowDown') {
     const same = sorted.filter((n) => n.layer === cur.layer);
     const i = same.indexOf(cur) + (key === 'ArrowDown' ? 1 : -1);
@@ -258,4 +258,20 @@ export function nodeLabel(c: { nodes: ChainNode[]; edges: ChainEdge[] }, id: str
   const ins = c.edges.filter((e) => e.target === id).map((e) => `${e.kind.replace('_', ' ')} from ${by.get(e.source)?.label}`);
   const outs = c.edges.filter((e) => e.source === id).map((e) => `${e.kind.replace('_', ' ')} ${by.get(e.target)?.label}`);
   return [`${NODE_LABEL[n.type]}: ${n.label}`, n.severity !== 'INFO' ? `severity ${n.severity.toLowerCase()}` : null, n.critical ? 'on the critical path' : null, ins.length ? ins.join(', ') : null, outs.length ? outs.join(', ') : null].filter(Boolean).join('. ');
+}
+
+export type ReplayEvent = ChainEvent & { summary?: string | null; agent_type?: string };
+export const GAP_MS = 5 * 60_000;
+type Step = { kind: 'event'; e: ReplayEvent; index: number } | { kind: 'gap'; ms: number };
+
+/** Replay steps with explicit gap markers (never interpolated). */
+export function replaySteps(events: ReplayEvent[], gapMs = GAP_MS): Step[] {
+  const sorted = [...events].sort((a, b) => a.timestamp - b.timestamp);
+  const out: Step[] = [];
+  sorted.forEach((e, i) => {
+    const prev = sorted[i - 1];
+    if (prev && e.timestamp - prev.timestamp > gapMs) out.push({ kind: 'gap', ms: e.timestamp - prev.timestamp });
+    out.push({ kind: 'event', e, index: i });
+  });
+  return out;
 }

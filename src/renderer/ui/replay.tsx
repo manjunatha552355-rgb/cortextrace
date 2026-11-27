@@ -2,30 +2,18 @@
 // left, step detail in the centre, mini attack chain on the right; detections marked on the scrubber; gaps shown
 // explicitly. Content (prompt text, diffs) comes only through `loadContent` (WS-G builds capture; stubbed here).
 import { useEffect, useMemo, useState } from 'react';
-import type { ChainEvent } from './chain.ts';
+import { replaySteps, GAP_MS, type ReplayEvent } from './chain.ts';
 import { AttackChainView } from './chain-view.tsx';
 import { SeverityLabel } from './components.tsx';
 import { t } from './strings.ts';
 import { localTime, waitTime } from './format.ts';
 import type { Severity } from '../../core/schema.ts';
 
-export type ReplayEvent = ChainEvent & { summary?: string | null; agent_type?: string };
-export const GAP_MS = 5 * 60_000;
+export type { ReplayEvent };
+export { replaySteps, GAP_MS };
 const SPEEDS = [1, 2, 4, 8, 16];
 const isDetection = (e: ReplayEvent) => e.event_type === 'security_detection' || e.event_type === 'policy_violation';
 const isTool = (e: ReplayEvent) => e.event_type === 'tool_call' || e.event_type === 'mcp_call' || e.event_type === 'command_execution';
-
-/** Steps with explicit gap markers (never interpolated). Pure, exported for tests. */
-export function replaySteps(events: ReplayEvent[], gapMs = GAP_MS): ({ kind: 'event'; e: ReplayEvent; index: number } | { kind: 'gap'; ms: number })[] {
-  const sorted = [...events].sort((a, b) => a.timestamp - b.timestamp);
-  const out: ({ kind: 'event'; e: ReplayEvent; index: number } | { kind: 'gap'; ms: number })[] = [];
-  sorted.forEach((e, i) => {
-    const prev = sorted[i - 1];
-    if (prev && e.timestamp - prev.timestamp > gapMs) out.push({ kind: 'gap', ms: e.timestamp - prev.timestamp });
-    out.push({ kind: 'event', e, index: i });
-  });
-  return out;
-}
 
 function StepDetail({ e, contentLevel, loadContent }: { e: ReplayEvent; contentLevel: string; loadContent?: (e: ReplayEvent) => Promise<string | null> }) {
   const [content, setContent] = useState<string | null>(null);
