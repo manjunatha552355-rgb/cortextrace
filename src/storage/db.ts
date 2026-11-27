@@ -152,6 +152,70 @@ export const MIGRATIONS: string[] = [
      tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL,
      UNIQUE (location, name, fingerprint)
    );`,
+  // ===== WS-B (items 9 to 14, 16, 40, 42, 45): MCP and supply chain. One block; the integrator renumbers. =====
+  // Tables named in the spec data model keep their spec names; helper tables carry the wsb_ prefix.
+  `CREATE TABLE mcp_servers (
+     server_id TEXT PRIMARY KEY, name TEXT NOT NULL, transport TEXT NOT NULL, command TEXT, url TEXT, source TEXT NOT NULL,
+     source_digest TEXT, publisher TEXT, version TEXT, unpinned INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '[]',
+     risk_score REAL NOT NULL DEFAULT 0, risk_factors TEXT NOT NULL DEFAULT '[]', configs TEXT NOT NULL DEFAULT '[]', destinations TEXT NOT NULL DEFAULT '[]',
+     dynamic_tools TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, devices_count INTEGER NOT NULL DEFAULT 1,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE mcp_tools (
+     server_id TEXT NOT NULL, tool_name TEXT NOT NULL, description TEXT NOT NULL, input_schema TEXT NOT NULL, annotations TEXT NOT NULL,
+     PRIMARY KEY (server_id, tool_name)
+   );
+   CREATE TABLE mcp_manifests (
+     server_id TEXT NOT NULL, sha256 TEXT NOT NULL, version TEXT, canonical_json TEXT NOT NULL, status TEXT NOT NULL,
+     poisoning TEXT NOT NULL DEFAULT '[]', approved_by TEXT, approved_at INTEGER, created_at INTEGER NOT NULL,
+     PRIMARY KEY (server_id, sha256)
+   );
+   CREATE TABLE capability_snapshots (
+     subject_type TEXT NOT NULL, subject_id TEXT NOT NULL, version TEXT, sha256 TEXT NOT NULL, capabilities_json TEXT NOT NULL, created_at INTEGER NOT NULL,
+     PRIMARY KEY (subject_type, subject_id, sha256)
+   );
+   CREATE TABLE packages (
+     ecosystem TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', first_seen INTEGER NOT NULL, checked_at INTEGER NOT NULL,
+     verdict TEXT NOT NULL, risk_score REAL NOT NULL, signals_json TEXT NOT NULL, suggestion TEXT, stale INTEGER NOT NULL DEFAULT 0, installed_by_session TEXT,
+     PRIMARY KEY (ecosystem, name, version)
+   );
+   CREATE TABLE wsb_package_meta (
+     ecosystem TEXT NOT NULL, name TEXT NOT NULL, meta TEXT NOT NULL, fetched_at INTEGER NOT NULL, PRIMARY KEY (ecosystem, name)
+   );
+   CREATE TABLE agent_identities (
+     agent_type TEXT NOT NULL, binary_sha256 TEXT NOT NULL, version TEXT, binary_path TEXT NOT NULL, signature_status TEXT NOT NULL,
+     publisher TEXT, cert_sha256 TEXT, detail TEXT NOT NULL, first_seen INTEGER NOT NULL, first_seen_device TEXT, last_verified INTEGER NOT NULL,
+     PRIMARY KEY (agent_type, binary_sha256)
+   );
+   CREATE TABLE wsb_identity_exceptions (
+     exception_id TEXT PRIMARY KEY, agent_type TEXT NOT NULL, binary_sha256 TEXT, reason TEXT NOT NULL, status TEXT NOT NULL,
+     requested_by TEXT NOT NULL, approved_by TEXT, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL
+   );
+   CREATE TABLE classifications (
+     rule_id TEXT PRIMARY KEY, pattern_type TEXT NOT NULL, pattern TEXT NOT NULL, label TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE content_provenance (
+     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, session_id TEXT, source_type TEXT NOT NULL, source_ref TEXT NOT NULL, hash TEXT NOT NULL,
+     trust TEXT NOT NULL, injection_score REAL NOT NULL, detectors TEXT NOT NULL, event_id TEXT
+   );
+   CREATE INDEX ix_provenance_session ON content_provenance(session_id, ts);
+   CREATE TABLE llm_endpoints (
+     endpoint_id TEXT PRIMARY KEY, provider TEXT NOT NULL, host_pattern TEXT NOT NULL, region TEXT, models TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL,
+     updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL
+   );
+   CREATE TABLE wsb_shadow_ai (
+     host TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, count INTEGER NOT NULL, agents TEXT NOT NULL, shape TEXT NOT NULL
+   );
+   CREATE TABLE indicators (
+     indicator_id TEXT PRIMARY KEY, type TEXT NOT NULL, value TEXT NOT NULL, source TEXT NOT NULL, confidence INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '',
+     first_seen INTEGER NOT NULL, expires_at INTEGER, suppressed INTEGER NOT NULL DEFAULT 0, suppress_reason TEXT, UNIQUE (type, value, source)
+   );
+   CREATE INDEX ix_indicators_value ON indicators(type, value);
+   CREATE TABLE indicator_matches (
+     match_id TEXT PRIMARY KEY, indicator_id TEXT NOT NULL, event_id TEXT, event_ts INTEGER, matched_at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL,
+     UNIQUE (indicator_id, event_id)
+   );`,
 ];
 
 export interface EventQuery {

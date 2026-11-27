@@ -4,6 +4,8 @@
 //   npm run bench:budgets
 import { withEngine } from '../helpers.ts';
 import { SessionRedactor } from '../../src/egress/outbound.ts';
+import { ShimCore } from '../../src/supply/shim.ts';
+import { req, server, pump, backend, handshake } from '../wsb-shim-kit.ts';
 
 const pct = (xs: number[], p: number) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * p)]!;
 const results: { budget: string; value_ms: number; limit_ms: number; ok: boolean }[] = [];
@@ -27,6 +29,18 @@ await withEngine(async (e) => {
   const lat: number[] = [];
   for (let i = 0; i < 1000; i++) { const t = performance.now(); r.redact(body); lat.push(performance.now() - t); }
   record('redaction p95, 32 KB (item 8)', pct(lat, 0.95), 5);
+}
+
+// Item 9: the MCP shim adds < 3 ms p95 per tools/call (gate decision time excluded, WSB-7).
+{
+  const { b } = backend();
+  const core = new ShimCore(b); await core.start();
+  const srv = server();
+  await handshake(core, srv);
+  for (let i = 0; i < 200; i++) await pump(core, srv, req(`w${i}`, 'tools/call', { name: 'read', arguments: { path: '/a' } }));
+  const lat: number[] = [];
+  for (let i = 0; i < 2000; i++) { const t = performance.now(); await pump(core, srv, req(`m${i}`, 'tools/call', { name: 'read', arguments: { path: '/a/b/c', content: 'x'.repeat(2000) } })); lat.push(performance.now() - t); }
+  record('MCP shim p95 per tools/call (item 9)', pct(lat, 0.95), 3);
 }
 
 console.log(JSON.stringify(results, null, 2));

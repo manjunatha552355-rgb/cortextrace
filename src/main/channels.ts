@@ -14,5 +14,14 @@ export const CHANNELS = [
   'broker.revoke', 'broker.usage', 'broker.choose_ttl', 'broker.scan', 'broker.rawkey_migrate',
   'redaction.test', 'redaction.log', 'redaction.settings', 'redaction.ca', 'redaction.ca_remove', 'exposure.list', 'destination.block', 'detection.mark_expected',
   'egress.status', 'egress.rules', 'egress.rule_add', 'egress.rule_remove', 'egress.proposal', 'egress.enforce', 'egress.blocked', 'egress.request_access',
+  // WS-B: MCP and supply chain, injection, classification, git, LLM, identity, threat intel (items 9 to 14, 16, 40, 42, 45)
+  'mcp.list', 'mcp.get', 'mcp.set_status', 'mcp.manifest_decide', 'mcp.diff', 'mcp.discover', 'mcp.rewrite', 'mcp.restore',
+  'packages.list', 'packages.check',
+  'classification.list', 'classification.save', 'classification.remove', 'classification.test',
+  'llm.providers', 'llm.save', 'llm.remove', 'llm.shadow', 'llm.shadow_dismiss',
+  'intel.status', 'intel.indicators', 'intel.matches', 'intel.sync', 'intel.import', 'intel.suppress', 'intel.retrohunt',
+  'identity.list', 'identity.exceptions', 'identity.exception_request', 'identity.exception_decide',
+  'injection.recent', 'injection.chain', 'injection.false_positive',
+  'git.hooks_status', 'git.hooks_install', 'git.hooks_remove',
 ] as const;
 export type Channel = (typeof CHANNELS)[number];

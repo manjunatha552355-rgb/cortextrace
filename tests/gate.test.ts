@@ -93,7 +93,7 @@ test('item 1: "allow always" caches for the agent and session; "deny and kill" k
     e.config.update({ gate: { mode: 'enforce' } });
     e.store.touchSession({ session_id: 'g5', agent_id: 'sdk-agent@h', agent_type: 'sdk-agent', process_id: null, workspace: null, user: null, started_at: 1, last_activity: 1 }, 1);
     const ui = approver(e);
-    const act = { kind: 'command' as const, target: 'git push --force origin main', agent_type: 'sdk-agent', session_id: 'g5' };
+    const act = { kind: 'command' as const, target: 'git push --force origin feature/x', agent_type: 'sdk-agent', session_id: 'g5' };
     const p1 = e.decideAction(act);
     await e.gate.respond((await ui.next()).approval_id, 'allow_always', owner());
     assert.equal((await p1).decision, 'allow');
