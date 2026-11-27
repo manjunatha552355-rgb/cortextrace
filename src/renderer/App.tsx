@@ -10,6 +10,7 @@ import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/ex
 import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
+import { RulesPage, PosturePage, IdentityPage, NotificationsPage, SiemPage, AiInventoryPage, ConnectorsPage } from './pages/integrations.tsx';
 
 export interface Route { page: string; params: Record<string, string> }
 export interface PageProps {
@@ -36,6 +37,13 @@ const NAV: { group: string; items: { id: string; label: string; icon: string }[]
   { group: 'Control', items: [
     { id: 'approvals', label: 'Approvals', icon: 'approvals' }, { id: 'decisions', label: 'Gate Decisions', icon: 'gate' },
     { id: 'gate-policies', label: 'Gate Policies', icon: 'policies' }, { id: 'network-control', label: 'Egress Control', icon: 'network' },
+  ] },
+  { group: 'Security', items: [
+    { id: 'posture', label: 'Posture', icon: 'overview' }, { id: 'rules', label: 'Rules and Coverage', icon: 'policies' }, { id: 'identity', label: 'Identity', icon: 'agents' },
+    { id: 'ai-inventory', label: 'AI Inventory', icon: 'tools' },
+  ] },
+  { group: 'Integrations', items: [
+    { id: 'notifications', label: 'Notifications', icon: 'approvals' }, { id: 'siem', label: 'SIEM Export', icon: 'network' }, { id: 'connectors', label: 'Connectors', icon: 'mcp' },
   ] },
   { group: 'Manage', items: [
     { id: 'policies', label: 'Policies', icon: 'policies' }, { id: 'analytics', label: 'Analytics', icon: 'analytics' },
@@ -111,9 +119,16 @@ export function App() {
     case 'decisions': page = <DecisionsPage {...props} />; break;
     case 'gate-policies': page = <GatePoliciesPage {...props} />; break;
     case 'network-control': page = <NetworkControlPage {...props} />; break;
+    case 'posture': page = <PosturePage {...props} />; break;
+    case 'rules': page = <RulesPage {...props} />; break;
+    case 'identity': page = <IdentityPage {...props} />; break;
+    case 'ai-inventory': page = <AiInventoryPage {...props} />; break;
+    case 'notifications': page = <NotificationsPage {...props} />; break;
+    case 'siem': page = <SiemPage {...props} />; break;
+    case 'connectors': page = <ConnectorsPage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <OverviewPage {...props} />;
   }
-  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'posture', 'rules', 'identity', 'ai-inventory', 'notifications', 'siem', 'connectors'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
 
   return (
     <div className="app">

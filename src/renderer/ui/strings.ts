@@ -35,6 +35,20 @@ export const STRINGS_EN = {
   'tabs.overview': 'Overview', 'tabs.activity': 'Activity', 'tabs.risk': 'Risk', 'tabs.policies': 'Policies', 'tabs.history': 'History', 'tabs.audit': 'Audit log',
   'severity.CRITICAL': 'Critical', 'severity.HIGH': 'High', 'severity.MEDIUM': 'Medium', 'severity.LOW': 'Low', 'severity.INFO': 'Info',
   'managed.locked': 'Managed by your organisation',
+  // ---- integrations (WS-E) ----
+  'wse.rules.title': 'Rules', 'wse.rules.empty': 'No rules match.', 'wse.rules.import': 'Import Sigma rule', 'wse.rules.import_hint': 'Paste a Sigma rule (YAML). Unsupported modifiers are reported; rules with fields Cortextrace does not know are imported disabled.',
+  'wse.rules.hits': 'Hits (7 days)', 'wse.rules.tags': 'ATT&CK / ATLAS', 'wse.rules.export': 'Sigma export',
+  'wse.coverage.title': 'Coverage', 'wse.coverage.summary': '{covered} of {total} tracked techniques have an active rule', 'wse.coverage.none': 'No active rule',
+  'wse.posture.title': 'Posture', 'wse.posture.hidden': 'No agents have been seen yet, so there is no score. Finish onboarding first.', 'wse.posture.lost': 'Points lost', 'wse.posture.fix': 'Fix', 'wse.posture.trend': 'Trend', 'wse.posture.groups': 'Groups',
+  'wse.identity.title': 'Identity', 'wse.identity.empty': 'No identity provider is connected. Add Okta, Entra ID or Google Workspace under Integrations.', 'wse.identity.risk': 'Identity risk', 'wse.identity.signals': 'Recent sign-ins and signals',
+  'wse.identity.revoke': 'Revoke identity provider sessions', 'wse.identity.revoke_hint': 'Needs write scopes on the connector, the responder role and a reason. Recorded in the audit log.',
+  'wse.notify.title': 'Notifications', 'wse.notify.channels': 'Channels', 'wse.notify.routes': 'Routing rules', 'wse.notify.deliveries': 'Delivery log', 'wse.notify.empty': 'No channels yet. Alerts stay in the app until you add one.',
+  'wse.notify.test': 'Send test alert', 'wse.notify.retry': 'Retry', 'wse.notify.approvers_hint': 'Only people listed in notify.chat_approvers can press chat buttons. Nobody can until you add them (Settings).',
+  'wse.siem.title': 'SIEM export', 'wse.siem.empty': 'No export destination. Events stay on this device.', 'wse.siem.lag': 'Lag', 'wse.siem.dlq': 'Dead-lettered', 'wse.siem.replay': 'Replay last 24 h', 'wse.siem.test': 'Test connection',
+  'wse.ai.title': 'AI inventory', 'wse.ai.empty': 'No AI tools found yet. Scan this device.', 'wse.ai.scan': 'Scan now', 'wse.ai.shadow': 'Shadow AI', 'wse.ai.approve': 'Approve', 'wse.ai.block': 'Block', 'wse.ai.block_note': 'Blocking is recorded; enforcing it needs privileged enforcement or MDM.',
+  'wse.conn.title': 'Connectors', 'wse.conn.add': 'Add connector', 'wse.conn.config': 'Configuration (credentials are references such as env:NAME or keychain:NAME, never values)', 'wse.conn.save': 'Save', 'wse.conn.test': 'Test', 'wse.conn.sync': 'Sync now', 'wse.conn.remove': 'Remove',
+  'wse.conn.managed': 'Mail and MDM connectors use read-only scopes unless you enable write scopes.', 'wse.labels.title': 'Label mapping', 'wse.deploy.title': 'Deploy', 'wse.deploy.hint': 'Templates are prefilled with the server URL. Mint a token for each deployment wave on the fleet server.', 'wse.workloads.title': 'Workloads',
+  'wse.state.offline': 'You are offline. Showing the last data received.', 'wse.state.denied': 'You do not have permission for this. Ask an admin for the role it needs.',
 } as const;
 export type StringKey = keyof typeof STRINGS_EN;
 export type Catalogue = Partial<Record<StringKey, string>>;
