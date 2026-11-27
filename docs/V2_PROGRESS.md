@@ -1,6 +1,6 @@
 # CorteXtrace v2: progress
 
-Last updated: 2026-11-27. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
+Last updated: 2026-11-27 (evening). This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
 
 Related documents:
 - [V2_DECISIONS.md](V2_DECISIONS.md): every decision and why.
@@ -20,7 +20,7 @@ Related documents:
 | Also built (not spec items) | Foundations (event schema v2, config conventions), remote anchor receiver (owner addition), frozen contracts |
 | Reported and verified, not yet through the milestone gate | 5, 6, 7, 8 (WS-A, merged into `v2/integration`; M2b gate pending) |
 | Tests | `v2/m2a`: 168 run, 167 pass, 0 fail, 1 skipped. `v2/contracts`: 200 run, 199 pass, 0 fail, 1 skipped. Skipped = POSIX-only file-permission check |
-| e2e | `v2/m2a` after the security backport: 20-run streak in progress (see section 5a) |
+| e2e | `v2/m2a` after the security backport: **20 / 20 consecutive green runs** (0 uncaught errors) |
 | Typecheck | clean on `v2/m2a`, `v2/contracts`, `v2/integration` |
 | Branch for integration | `v2/integration` (checked out in `F:\Cortextrace\Cortextrace`) |
 
@@ -29,14 +29,14 @@ Related documents:
 | Milestone | Items | Status | Spec items done / total | Tests | Last e2e streak | Open issues |
 |---|---|---|---|---|---|---|
 | M1 Foundations | 28, 34, 80 (+ schema v2, config) | **done** (`v2/m1`) | 3 / 3 | 123 / 123 (1 skipped) | 5 runs (before the 20-run rule) | red-team fixes to M1 code backported via `v2/m2a` |
-| M2a Enforcement core | 1, 2, 3, 4, 15 | **done**, security backport applied (`v2/m2a`) | 5 / 5 | 167 / 168 (1 skipped) | 20-run streak re-running after the backport | macOS/Linux kill: not yet run, manual check |
+| M2a Enforcement core | 1, 2, 3, 4, 15 | **done**, security backport applied (`v2/m2a`) | 5 / 5 | 167 / 168 (1 skipped) | **20 / 20** after the backport | macOS/Linux kill: not yet run, manual check |
 | Contracts | all interfaces | **done** (`v2/contracts`), backport merged | (not spec items) | 199 / 200 (1 skipped) | 4 runs | none |
 | M2b Secrets and outbound | 5, 6, 7, 8 | WS-A reported and verified; merged into `v2/integration`; gate (20 e2e, benchmarks) next | 0 / 4 | 248 / 249 on `v2/ws-a-secrets` (1 skipped) | 3 runs (WS-A) | timing tests flaky under heavy CPU load (section 5a) |
-| M3 Agent supply chain and injection | 9, 10, 11, 12, 13, 14, 16, 40, 42, 45 | WS-B paused (usage limit), resuming | 0 / 10 | — | — | — |
-| M4 Fleet server and governance | 17, 18, 19, 20, 21, 31, 32, 76, 77, 78, 79, 81 | WS-C and WS-D paused (usage limit), resuming | 0 / 12 | — | — | — |
+| M3 Agent supply chain and injection | 9, 10, 11, 12, 13, 14, 16, 40, 42, 45 | WS-B reported and verified; M3 gate next | 0 / 10 | 236 / 237 on `v2/ws-b-mcp-supply` (1 skipped) | WS-B: 2 runs green, third not confirmed | ONNX classifier not built; registry TLS pinning missing (spec asks) |
+| M4 Fleet server and governance | 17, 18, 19, 20, 21, 31, 32, 76, 77, 78, 79, 81 | WS-C and WS-D reported and verified; WS-C has gaps (see section 4) | 0 / 12 | WS-C 230 / 231, WS-D 214 / 215 (1 skipped each) | 3–4 runs each | WS-C: SAML, SCIM, gRPC, Compose/Helm, ClickHouse, offline buffer, watchdog not built |
 | M5 Integrations | 22, 23, 24, 25, 26, 27, 47, 48, 49, 50, 51 | WS-E queued | 0 / 11 | — | — | checkpoint does not typecheck yet |
-| M6 Experience (UI and UX) | 52–61 | WS-F queued | 0 / 10 | — | — | — |
-| M7 Advanced detection | 30, 37, 38, 39, 41, 43, 44, 46 | WS-G queued | 0 / 8 | — | — | checkpoint does not typecheck yet |
+| M6 Experience (UI and UX) | 52–61 | WS-F running | 0 / 10 | — | — | — |
+| M7 Advanced detection | 30, 37, 38, 39, 41, 43, 44, 46 | WS-G running | 0 / 8 | — | — | — |
 | M8 Privileged sensor | 62–75 | WS-H queued | 0 / 14 | — | — | toolchains missing (section 6) |
 | M9 Hardening and release | 29, 33, 35, 36 | 33 done (WS-J); WS-I queued | 1 / 4 | — | — | WS-I checkpoint does not typecheck yet |
 
@@ -87,12 +87,12 @@ Each workstream has its own git worktree and branch. **All branches were rebased
 | Workstream | Items | Branch | Worktree | State | Spec items done / total | Tests | e2e |
 |---|---|---|---|---|---|---|---|
 | WS-A Secrets and outbound | 5, 6, 7, 8 | `v2/ws-a-secrets` | `F:\Cortextrace\wt\ws-a` | **done** (reported, verified, merged into `v2/integration`) | 4 / 4 reported (counted at the M2b gate) | 248 pass, 0 fail, 1 skipped | 3 / 3 |
-| WS-B MCP and supply chain | 9–14, 16, 40, 42, 45 | `v2/ws-b-mcp-supply` | `wt\ws-b` | **paused** (usage limit); resuming | 0 / 10 | — | — |
-| WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | **paused** (usage limit); resuming | 0 / 7 | — | — |
+| WS-B MCP and supply chain | 9–14, 16, 40, 42, 45 | `v2/ws-b-mcp-supply` | `wt\ws-b` | **done** (reported, verified; ONNX classifier and registry TLS pinning not built) | 10 / 10 reported (counted at the M3 gate) | 236 pass, 0 fail, 1 skipped | 2 runs green |
+| WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | **done, with gaps** (17, 18, 20 pass; 19 OIDC only, no SAML/SCIM/break-glass; 21 Postgres only, no ClickHouse; 31 server side only; 32 verify CLI + SBOM only; offline buffer, Compose/Helm not built). A second pass is queued for what can be built here | 3 full + 4 partial of 7 | 230 pass, 0 fail, 1 skipped | 3 / 3 |
 | WS-D Governance | 76–79, 81 | `v2/ws-d-governance` | `wt\ws-d` | **done** (reported, verified; server half of 81 and IdP manager lookup deferred to WS-C/WS-E; notice text needs lawyer review) | 5 / 5 reported (counted at the M4 gate) | 214 pass, 0 fail, 1 skipped | 4 runs (one 180 s timeout under load, to investigate) |
 | WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | **running** | 0 / 11 | — | — |
-| WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | queued | 0 / 10 | — | — |
-| WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | queued | 0 / 8 | — | — |
+| WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | **running** | 0 / 10 | — | — |
+| WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | **running** | 0 / 8 | — | — |
 | WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | queued | 0 / 14 | — | — |
 | WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | queued | 0 / 3 | — | — |
 | WS-J Red team and fuzzing | 33 | `v2/ws-j-redteam` | `wt\ws-j` | **done** (98 scenarios: 78 pass, 0 fail, 20 pending for later workstreams; 7 fuzz properties) | 1 / 1 | 285 pass, 0 fail, 1 skipped, 20 todo | 3 / 3 |
@@ -119,7 +119,7 @@ The red-team findings in M1/M2a code were fixed on `v2/m2a` (commit `e6ba53b`), 
 | One malformed OTLP field dropped the batch; unbounded kvlist nesting | LOW | Array guards, depth limit |
 | Any `file://` page trusted as the IPC sender | LOW | Only the packaged renderer page |
 
-Regression tests: `tests/redteam-backport.test.ts` on `v2/m2a` (16 tests; 15 failed before the fix). Results: `v2/m2a` 168 tests, 167 pass, 0 fail, 1 skipped; `v2/contracts` 200 tests, 199 pass, 0 fail, 1 skipped; red team 78 pass, 0 fail. 20-run e2e streak on `v2/m2a`: the first attempt passed 9 runs; run 10 stopped when the machine slept for six hours in the middle of the run (progress log gap 04:38 → 10:39 UTC), so the streak was restarted from zero.
+Regression tests: `tests/redteam-backport.test.ts` on `v2/m2a` (16 tests; 15 failed before the fix). Results: `v2/m2a` 168 tests, 167 pass, 0 fail, 1 skipped; `v2/contracts` 200 tests, 199 pass, 0 fail, 1 skipped; red team 78 pass, 0 fail. 20-run e2e streak on `v2/m2a`: the first attempt passed 9 runs; run 10 stopped when the machine slept for six hours in the middle of the run (progress log gap 04:38 → 10:39 UTC), so the streak was restarted from zero. **Second attempt: 20 / 20 green** (17:02–17:23 IST).
 
 **Open:** two timing assertions failed once on `v2/ws-a-secrets` while a 20-run e2e loop loaded the machine, then passed on the next run. Per the quality bar this is a bug, not noise: to be root-caused and fixed before the M2b gate.
 
