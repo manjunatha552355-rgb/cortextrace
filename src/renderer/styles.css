@@ -145,11 +145,11 @@ li.hit { color: var(--text); font-weight: 560; }
 .badge.pkg-block { color: var(--sev-critical-text); border-color: color-mix(in srgb, var(--sev-critical) 45%, transparent); }
 .badge.pkg-hold, .badge.pkg-warn { color: var(--sev-high-text); }
 .badge.label-public { color: var(--text-2); }
-.badge.label-internal { color: var(--sev-low-text, var(--text-2)); }
+.badge.label-internal { color: var(--sev-low-text); }
 .badge.label-confidential { color: var(--sev-high-text); border-color: color-mix(in srgb, var(--sev-high) 45%, transparent); }
 .badge.label-restricted { color: var(--sev-critical-text); border-color: color-mix(in srgb, var(--sev-critical) 50%, transparent); }
-.diff-add { color: var(--ok, #1a7f37); } .diff-del { color: var(--sev-critical-text); }
-.inv { background: color-mix(in srgb, var(--sev-high) 25%, transparent); border-radius: 3px; padding: 0 2px; font-family: var(--mono, monospace); }
+.diff-add { color: var(--accent-text); } .diff-del { color: var(--sev-critical-text); }
+.inv { background: color-mix(in srgb, var(--sev-high) 25%, transparent); border-radius: 3px; padding: 0 2px; font-family: ui-monospace, monospace; }
 .badge.decision-deny { color: var(--sev-critical-text); border-color: color-mix(in srgb, var(--sev-critical) 40%, transparent); }
 .badge.decision-ask { color: var(--sev-high-text); }
 .badge.mode-enforce { color: var(--sev-critical-text); }

@@ -420,7 +420,7 @@ export function ThreatIntelPage(_: PageProps) {
             )}</Screen>
           </Card>
           <Card title="Import a STIX 2.1 bundle">
-            <textarea className="input" aria-label="STIX bundle JSON" style={{ width: '100%', minHeight: 110, fontFamily: 'var(--mono, monospace)' }} placeholder='{"type":"bundle","objects":[…]}' value={stix} onChange={(e) => setStix(e.target.value)} />
+            <textarea className="input" aria-label="STIX bundle JSON" style={{ width: '100%', minHeight: 110, fontFamily: 'ui-monospace, monospace' }} placeholder='{"type":"bundle","objects":[…]}' value={stix} onChange={(e) => setStix(e.target.value)} />
             <button className="btn primary sm" style={{ marginTop: 6 }} disabled={stix.trim().length < 2} onClick={() => void act(async () => { const r = await mutate<any>('intel.import', { text: stix, source: 'import' }); if (r) setStix(''); return r; }, 'Bundle imported', reload)}>Import</button>
             <div className="dim" style={{ marginTop: 6 }}>Indicators are data: they are matched, never executed. Feeds must be https; signed feeds need a trusted key in settings.</div>
           </Card>
