@@ -33,6 +33,15 @@ export function startFleetLink(engine: Engine, opts: { dir: string; version: str
       for (const s of targets) await engine.killSession(s.session_id, sys(`fleet:${c.issued_by}`, `${c.reason} (fleet command ${c.command_id}, approved by ${c.approved_by ?? 'n/a'})`));
       return { status: 'applied', detail: `killed ${targets.length} session(s)` };
     },
+    buffer: {
+      // item 17: the oldest batches go first when the 1 GB / 7 day caps are hit; the loss is audited and counted, never silent
+      onDrop: (r) => {
+        engine.metrics.inc('fleet.buffer_dropped_events', r.events);
+        engine.metrics.inc('fleet.buffer_dropped_batches', r.batches);
+        if (!engine.stopped) engine.appendAudit({ actor: { type: 'system', id: 'fleet-buffer', role: null, via: 'fleet' }, action: 'fleet.buffer_dropped', category: 'data_lifecycle', target: 'fleet.buffer',
+          reason: `offline buffer over its ${r.reason === 'age' ? '7 day' : '1 GB'} cap`, after: { ...r, severity: 'HIGH' } });
+      },
+    },
     readEvents: (fromTs, limit) => engine.store.queryEvents({ from: fromTs, order: 'asc', limit } as never),
   });
   const t = setInterval(() => { if (!engine.stopped) void agent.tick().catch(() => {}); }, opts.poll_ms ?? POLL_MS);

@@ -22,6 +22,8 @@ export interface HttpResult { status: number; body: any }
 export interface EnrolDevice { hostname: string; os: 'windows' | 'macos' | 'linux'; os_version: string; arch: string; hardware_serial_sha256: string | null; engine_version: string; sensor_version: string | null }
 
 const idemKey = () => randomBytes(16).toString('hex');
+/** random per process: two processes using one certificate (a cloned VM) alternate instance ids, which the server flags */
+const INSTANCE = randomBytes(8).toString('hex');
 
 function send(url: string, method: string, path: string, o: { ca?: string; cert?: string; key?: string; body?: unknown; headers?: Record<string, string>; gzip?: boolean; timeout?: number }): Promise<HttpResult> {
   const u = new URL(path, url);
@@ -75,7 +77,8 @@ export class FleetClient {
 
   /** mTLS call; trusts only the CA chain pinned at enrolment. */
   call(method: string, path: string, body?: unknown, o: { gzip?: boolean; idem?: string } = {}): Promise<HttpResult> {
-    const headers: Record<string, string> = {};
+    // device clock (server reports skew above 5 minutes) and instance id (duplicate-certificate detection)
+    const headers: Record<string, string> = { 'x-ct-time': String(Date.now()), 'x-ct-instance': INSTANCE };
     if (method !== 'GET') headers['idempotency-key'] = o.idem ?? idemKey();
     return send(this.state.server_url, method, path, { ca: this.state.chain_pem, cert: this.state.cert_pem + this.state.chain_pem, key: this.keyPem, body, headers, gzip: o.gzip });
   }
