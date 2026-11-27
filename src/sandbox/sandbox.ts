@@ -71,6 +71,9 @@ export function macProfile(profile: Profile, workDir: string, home: string, prox
 export function bwrapArgs(profile: Profile, workDir: string, home: string, privateHome: string): string[] {
   return [
     '--die-with-parent', '--new-session', '--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--unshare-cgroup-try',
+    // standard and strict get no network at all: a proxy on the host loopback is unreachable from a new network namespace, and a shared one
+    // would let the agent ignore the proxy (fail closed). Relaxed shares the host network and relies on the proxy environment (cooperative).
+    ...(profile === 'relaxed' ? [] : ['--unshare-net']),
     '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
     // home: read-only in relaxed (minus secrets), a private empty home otherwise
     ...(profile === 'relaxed' ? ['--ro-bind', home, home, '--tmpfs', join(home, '.ssh'), '--tmpfs', join(home, '.aws'), '--tmpfs', join(home, '.gnupg')] : ['--bind', privateHome, home]),
@@ -105,7 +108,8 @@ export function buildLaunch(i: SandboxInput, helperPs1: string): LaunchSpec {
     const privateHome = join(i.runDir, 'home');
     mkdirSync(privateHome, { recursive: true, mode: 0o700 });
     notes.push('seccomp filtering is not applied (bubblewrap needs a compiled BPF program); namespaces and mounts only');
-    return { mechanism: 'bubblewrap', file: 'bwrap', args: [...bwrapArgs(i.profile, workDir, i.home, privateHome), '--', cmd, ...rest], env, cwd: workDir, workDir, network, notes };
+    notes.push(i.profile === 'relaxed' ? 'relaxed shares the host network; the proxy is advisory (environment variables)' : 'no network inside the sandbox on Linux (new network namespace); an LLM-endpoint relay is a manual-check item');
+    return { mechanism: 'bubblewrap', file: 'bwrap', args: [...bwrapArgs(i.profile, workDir, i.home, privateHome), '--', cmd, ...rest], env, cwd: workDir, workDir, network: i.profile === 'relaxed' ? 'proxy' : 'none', notes };
   }
   if (platform === 'darwin') {
     const port = i.proxyUrl ? Number(new URL(i.proxyUrl).port) : null;

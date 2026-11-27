@@ -62,7 +62,7 @@ export class Advanced {
     if (!this.canaries.size) return;
     let text: string;
     try { text = JSON.stringify(payload ?? {}); } catch { return; }
-    for (const h of keyHashes(text)) if (this.canaries.byFingerprint(h)) labels.add(`canary_key:${h}`);
+    for (const h of keyHashes(text)) if (this.canaries.byFingerprint(h)) labels.add(`canary_key:${h.slice(0, 32)}`); // event labels are capped at 64 characters: a 128-bit prefix identifies the canary
   }
 
   private det(e: AgentEvent, rule_id: string, name: string, severity: Severity, dimension: RiskDimension, classification: Classification, reason: string, evidence: string[], action: string, extra: Partial<Detection> = {}): Detection {
@@ -140,11 +140,7 @@ export class Advanced {
     }
 
     // 44: snapshots. A base snapshot at session start (opt-in), then every change the engine sees.
-    if (e.session_id && e.workspace && cfg.rollback.enabled) {
-      const ws = e.workspace;
-      const allowed = cfg.rollback.workspaces.length === 0 || cfg.rollback.workspaces.some((w) => ws.toLowerCase().startsWith(w.toLowerCase()));
-      if (allowed && !this.snaps.isActive(e.session_id) && !this.snaps.list(e.session_id).length) this.snaps.begin(e.session_id, ws, this.limits(), () => this.eng.stopped);
-    }
+    this.ensureSnapshot(e.session_id, e.workspace);
     if (e.session_id && FILE_CHANGE.has(e.event_type) && typeof p.path === 'string' && this.snaps.isActive(e.session_id)) {
       const sid = e.session_id, path = p.path;
       void this.snaps.capture(sid, path, e.timestamp, this.limits()).catch(() => { /* store closed or file vanished */ });
@@ -153,6 +149,14 @@ export class Advanced {
 
     // 39: forced sandboxing is a gate hit (see gateExtra); here only a note for the session
     return out;
+  }
+
+  /** Starts the opt-in base snapshot of a session's workspace (rollback.enabled and, when listed, rollback.workspaces). */
+  private ensureSnapshot(sessionId: string | null, workspace: string | null) {
+    const cfg = this.eng.cfg();
+    if (!sessionId || !workspace || !cfg.rollback.enabled || this.snaps.isActive(sessionId)) return;
+    const allowed = cfg.rollback.workspaces.length === 0 || cfg.rollback.workspaces.some((w) => workspace.toLowerCase().startsWith(w.toLowerCase()));
+    if (allowed && !this.snaps.list(sessionId).length) this.snaps.begin(sessionId, workspace, this.limits(), () => this.eng.stopped);
   }
 
   sandboxProfile(sessionId: string): string | null {
@@ -189,6 +193,10 @@ export class Advanced {
         const b = this.usage.exhausted({ agent_type: req.agent_type, user_id: req.user_id ?? null, workspace: ev.workspace ?? null });
         if (b) out.deny = `budget exhausted (${b.scope_type} ${b.scope_id}, $${b.limit_usd} ${b.period}); new LLM calls are denied`;
       }
+    }
+    if ((req.kind === 'file_write' || req.kind === 'file_delete') && req.session_id && cfg.rollback.enabled) {
+      // keep the file as it is before the write is allowed (see SnapshotStore.preChange)
+      try { this.ensureSnapshot(req.session_id, req.workspace); this.snaps.preChange(req.session_id, req.target, this.limits()); } catch { /* snapshots are best effort and never block the gate */ }
     }
     if (req.kind === 'file_read' || req.kind === 'file_write' || req.kind === 'file_delete') {
       const m = this.canaries.size ? this.canaries.match(ev, cfg.canaries.indexer_allowlist) : null;

@@ -15,7 +15,7 @@ export interface RunInput {
 }
 export interface Running { spec: LaunchSpec; child: ChildProcess; done: Promise<{ code: number; changes: FileChange[] }> }
 
-const KEEP = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'windir', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM', 'USERNAME', 'USER'];
+const KEEP = ['LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'PATH', 'Path', 'PATHEXT', 'SystemRoot', 'windir', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'TERM', 'USERNAME', 'USER'];
 /** The sandboxed agent does not inherit the parent's environment: secrets in it must not leak in. */
 export function baseEnv(allow: string[]): Record<string, string> {
   const out: Record<string, string> = {};

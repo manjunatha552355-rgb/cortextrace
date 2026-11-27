@@ -29,7 +29,7 @@ export class SnapshotStore {
   private blobs: FileBlobStore;
   private key: Buffer;
   private hashCache = new Map<string, { size: number; mtime: number; sha: string }>();
-  private active = new Map<string, { snapshot_id: string; workspace: string; ready: Promise<void>; bytes: number }>();
+  private active = new Map<string, { snapshot_id: string; workspace: string; ready: Promise<void>; bytes: number; chain: Promise<void> }>();
 
   constructor(store: Store, root: string, key: Buffer) {
     this.store = store;
@@ -61,7 +61,8 @@ export class SnapshotStore {
   }
 
   isActive(sessionId: string) { return this.active.has(sessionId); }
-  ready(sessionId: string) { return this.active.get(sessionId)?.ready ?? Promise.resolve(); }
+  /** The base snapshot and every capture queued so far have finished. */
+  ready(sessionId: string): Promise<void> { const a = this.active.get(sessionId); return a ? a.ready.then(() => a.chain) : Promise.resolve(); }
 
   /** Base snapshot of the workspace at session start. Large or ignored files are skipped (and are not restorable). */
   begin(sessionId: string, workspace: string, limits: SnapshotLimits, stopped: () => boolean): SnapshotRow {
@@ -71,7 +72,7 @@ export class SnapshotStore {
     const row: SnapshotRow = { snapshot_id: randomUUID(), session_id: sessionId, workspace: resolve(workspace), kind: 'cas', ref_or_path: 'snapshots/objects', files_count: 0, bytes: 0, created_at: now, expires_at: now + limits.retention_days * 86400_000, status: 'capturing' };
     this.store.db.prepare('INSERT INTO snapshots (snapshot_id, session_id, workspace, kind, ref_or_path, files_count, bytes, created_at, expires_at, status) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(row.snapshot_id, row.session_id, row.workspace, row.kind, row.ref_or_path, 0, 0, row.created_at, row.expires_at, row.status);
-    const state = { snapshot_id: row.snapshot_id, workspace: row.workspace, bytes: 0, ready: Promise.resolve() };
+    const state = { snapshot_id: row.snapshot_id, workspace: row.workspace, bytes: 0, ready: Promise.resolve(), chain: Promise.resolve() };
     state.ready = this.walk(row, limits, stopped, state).catch(() => {
       if (!stopped()) this.store.db.prepare(`UPDATE snapshots SET status = 'failed' WHERE snapshot_id = ?`).run(row.snapshot_id);
     });
@@ -118,9 +119,16 @@ export class SnapshotStore {
    * Records the state of a file after a change by the session. Content is read now; the first change to a file the base
    * snapshot did not hold records that the file was absent at session start.
    */
-  async capture(sessionId: string, absPath: string, ts: number, limits: SnapshotLimits) {
+  capture(sessionId: string, absPath: string, ts: number, limits: SnapshotLimits): Promise<void> {
     const a = this.active.get(sessionId);
-    if (!a) return;
+    if (!a) return Promise.resolve();
+    // one at a time per session, in arrival order: version numbers must not race
+    const run = a.chain.then(() => this.doCapture(a, absPath, ts, limits));
+    a.chain = run.catch(() => {});
+    return run;
+  }
+
+  private async doCapture(a: { snapshot_id: string; workspace: string; ready: Promise<void>; bytes: number }, absPath: string, ts: number, limits: SnapshotLimits) {
     await a.ready;
     const full = resolve(absPath);
     if (!full.toLowerCase().startsWith((a.workspace + sep).toLowerCase())) return;
@@ -137,6 +145,28 @@ export class SnapshotStore {
     let v = last.v;
     if (v == null) { ins.run(a.snapshot_id, r, 0, 0, null, 0); v = 0; }
     ins.run(a.snapshot_id, r, v + 1, ts, h, size);
+  }
+
+  /**
+   * Called by the gate before a write or delete is allowed: records the file as it is now as its version 0, so the base
+   * snapshot walk (which may still be running) can never record the already-changed file. Synchronous by design.
+   */
+  preChange(sessionId: string, absPath: string, limits: SnapshotLimits) {
+    const a = this.active.get(sessionId);
+    if (!a) return;
+    const full = resolve(absPath);
+    if (!full.toLowerCase().startsWith((a.workspace + sep).toLowerCase())) return;
+    const r = rel(a.workspace, full);
+    if (r.split('/').some((s) => limits.ignore.includes(s))) return;
+    const has = this.store.db.prepare('SELECT 1 x FROM snapshot_files WHERE snapshot_id = ? AND rel_path = ? AND version = 0').get(a.snapshot_id, r);
+    if (has) return;
+    let h: string | null = null, size = 0;
+    if (existsSync(full)) {
+      const data = readFileSync(full);
+      if (data.length > limits.max_file_bytes || a.bytes + data.length > limits.max_bytes_per_session) return;
+      h = this.put(data); size = data.length; a.bytes += size;
+    }
+    this.store.db.prepare('INSERT OR IGNORE INTO snapshot_files (snapshot_id, rel_path, version, ts, sha256, size) VALUES (?,?,?,?,?,?)').run(a.snapshot_id, r, 0, 0, h, size);
   }
 
   end(sessionId: string) { this.active.delete(sessionId); }

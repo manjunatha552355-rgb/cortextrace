@@ -117,7 +117,8 @@ export class CanaryRegistry {
     const actor = actorOf(e, indexers);
     for (const l of e.security_labels) {
       if (!l.startsWith('canary_key:')) continue;
-      const c = this.byMatch.get(l.slice('canary_key:'.length));
+      const frag = l.slice('canary_key:'.length);
+      const c = frag.length >= 32 ? [...this.byMatch.values()].find((x) => x.kind === 'cloud_key' && x.match.startsWith(frag)) : undefined;
       if (c) return { canary: c, trigger: 'key_use', actor };
     }
     if (typeof p.path === 'string') {
