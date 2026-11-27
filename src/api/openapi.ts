@@ -1,3 +1,4 @@
+import { integrationOpenApiPaths } from './integrations-routes.ts';
 import { EVENT_TYPES, AGENT_EVENT_TYPES, SEVERITIES, DATA_CLASSES, DECISIONS } from '../core/schema.ts';
 
 const bearer = [{ bearer: [] }];
@@ -115,6 +116,7 @@ export const OPENAPI = {
   },
   paths: {
     ...Object.fromEntries(Object.entries(V2_PATHS).map(([p, ops]) => [`/api/v2${p}`, ops])),
+    ...integrationOpenApiPaths(bearer, ok, q, path),
     ...aliases(['/health', '/openapi.json', '/hooks/{adapter}/{event}', '/events', '/agents', '/sessions', '/sessions/{id}', '/detections', '/alerts', '/overview', '/system']),
     '/v1/alerts/{id}/acknowledge': { post: { summary: 'Removed in v2 (410 Gone): control actions are not served over HTTP', deprecated: true, responses: { 410: { description: 'Gone' } } } },
     '/otlp/v1/logs': { post: { summary: 'OTLP/HTTP JSON logs (token-authenticated variant)', description: 'Content-Encoding gzip or deflate accepted. 8 MB on the wire, 32 MB after decompression; 413 beyond either.', tags: ['ingest'], security: bearer, responses: { ...ok('Accepted'), 413: { description: 'Body over 8 MB, or over 32 MB decompressed' }, 415: { description: 'Unsupported Content-Encoding' } } } },

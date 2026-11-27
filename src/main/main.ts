@@ -1,4 +1,6 @@
 import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
+import { deployPackages } from '../integrations/mdm.ts';
+import { listWorkloads } from '../integrations/ci.ts';
 import { join } from 'node:path';
 import { writeFileSync, appendFileSync } from 'node:fs';
 import { startRuntime, type Runtime } from '../runtime.ts';
@@ -351,6 +353,28 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'egress.enforce': z.object({ accept: z.array(z.object({ scope: z.string().min(1).max(64), host: z.string().min(1).max(253), port: z.number().int().min(1).max(65535), source: z.enum(['learned', 'template']) })).max(2000), reason }),
   'egress.blocked': none,
   'egress.request_access': z.object({ blocked_id: s }),
+  // ---- WS-E integrations ----
+  'rules.list': none, 'rules.detail': z.object({ id: s }), 'coverage.attack': none,
+  'rules.import': z.object({ yaml: z.string().min(1).max(64 * 1024), field_map: z.record(z.string().max(100), z.string().max(100)).default({}), reason }),
+  'rules.enable': z.object({ id: s, enabled: z.boolean(), reason }), 'rules.remove': z.object({ id: s, reason }),
+  'siem.list': none, 'siem.save': z.object({ id: s.optional(), name: z.string().min(1).max(200), config: z.record(z.string(), z.unknown()), enabled: z.boolean().optional(), reason }),
+  'siem.remove': z.object({ id: s, reason }), 'siem.test': z.object({ id: s }), 'siem.replay': z.object({ id: s, from: n }), 'siem.dlq': z.object({ id: s }), 'siem.retry': z.object({ id: s }),
+  'connector.list': z.object({ kind: z.enum(['idp', 'mdm', 'mail', 'channel']) }),
+  'connector.save': z.object({ kind: z.enum(['idp', 'mdm', 'mail', 'channel']), id: s.optional(), name: z.string().min(1).max(200), config: z.record(z.string(), z.unknown()), enabled: z.boolean().optional(), reason }),
+  'connector.remove': z.object({ kind: z.enum(['idp', 'mdm', 'mail', 'channel']), id: s, reason }),
+  'connector.test': z.object({ kind: z.enum(['idp', 'mdm', 'mail', 'channel']), id: s }),
+  'connector.sync': z.object({ kind: z.enum(['idp', 'mdm']), id: s }),
+  'identity.users': z.object({ search: z.string().max(200).optional(), risk: z.enum(['none', 'low', 'medium', 'high']).optional() }), 'identity.user': z.object({ id: s }),
+  'identity.revoke': z.object({ connector_id: s, user_id: s, reason: z.string().min(1).max(2000), confirm: z.literal(true) }),
+  'notify.routes': none, 'notify.deliveries': none, 'notify.retry': z.object({ id: s }), 'notify.send_test': z.object({ id: s }),
+  'notify.route_save': z.object({ route: z.record(z.string(), z.unknown()), reason }), 'notify.route_remove': z.object({ id: s, reason }),
+  'posture': z.object({ scope: z.string().max(200).optional(), days: z.number().int().min(1).max(90).optional() }),
+  'labels.list': none, 'labels.save': z.object({ source: z.string().min(1).max(32), external_label_id: z.string().min(1).max(200), external_name: z.string().min(1).max(200), classification: z.enum(['public', 'internal', 'confidential', 'restricted']), reason }),
+  'labels.remove': z.object({ source: z.string().min(1).max(32), id: s, reason }),
+  'mdm.devices': none, 'mdm.deploy': z.object({ connector_id: s, package: z.record(z.string(), z.unknown()), reason: z.string().min(1).max(2000), confirm: z.literal(true) }),
+  'deploy.packages': z.object({ server_url: z.string().max(500), mode: z.enum(['personal', 'managed']).optional(), team_id: z.string().max(20).optional() }),
+  'ai.list': z.object({ kind: z.string().max(40).optional(), approved: z.string().max(20).optional() }), 'ai.scan': none, 'ai.shadow': none, workloads: none, 'accounts.sessions': none,
+  'ai.approve': z.object({ device_id: s, kind: z.string().max(40), name: z.string().max(300), approval: z.enum(['approved', 'blocked', 'unreviewed']), reason }),
 };
 
 type Handler = (args: any) => unknown | Promise<unknown>;
@@ -447,6 +471,32 @@ function registerIpc() {
     'egress.enforce': ({ accept, reason: r }) => e().enforceEgress(accept, asUser(r)),
     'egress.blocked': () => e().blockedConnections(),
     'egress.request_access': ({ blocked_id }) => e().requestEgressAccess(blocked_id),
+    // ---- WS-E integrations: every change is audited and weakening ones need the admin role and a reason inside the engine ----
+    'rules.list': () => e().connectors.rules.list(), 'rules.detail': ({ id }) => e().connectors.rules.detail(id),
+    'rules.import': ({ yaml, field_map, reason: r }) => e().connectors.importSigma(yaml, field_map, asUser(r)),
+    'rules.enable': ({ id, enabled, reason: r }) => e().connectors.setRuleEnabled(id, enabled, asUser(r)),
+    'rules.remove': ({ id, reason: r }) => e().connectors.removeRule(id, asUser(r)), 'coverage.attack': () => e().connectors.rules.coverage(),
+    'siem.list': () => e().connectors.exports.list(), 'siem.save': ({ reason: r, ...x }) => e().connectors.saveExport(x, asUser(r)),
+    'siem.remove': ({ id, reason: r }) => { e().connectors.removeExport(id, asUser(r)); return true; }, 'siem.test': ({ id }) => e().connectors.exports.test(id),
+    'siem.replay': ({ id, from }) => { e().connectors.exports.replay(id, from); return true; }, 'siem.dlq': ({ id }) => e().connectors.exports.dlq(id), 'siem.retry': ({ id }) => e().connectors.exports.retryDlq(id),
+    'connector.list': ({ kind }) => e().connectors.store.list(kind),
+    'connector.save': ({ kind, reason: r, ...x }) => e().connectors.store.save(kind, x, asUser(r)),
+    'connector.remove': ({ kind, id, reason: r }) => { e().connectors.store.remove(kind, id, asUser(r)); return true; },
+    'connector.test': ({ kind, id }) => (kind === 'idp' ? e().connectors.identity.test(id) : kind === 'channel' ? e().connectors.notify.test(id) : kind === 'mdm' ? e().connectors.mdm.test(id) : e().connectors.mailClient(id).test()),
+    'connector.sync': ({ kind, id }) => (kind === 'idp' ? e().connectors.identity.sync(id) : e().connectors.mdm.sync(id)),
+    'identity.users': (q) => e().connectors.identity.users(q), 'identity.user': ({ id }) => e().connectors.identity.detail(id),
+    'identity.revoke': ({ connector_id, user_id, reason: r }) => e().connectors.identity.revokeSessions(connector_id, user_id, { ...asUser(r), actor: { ...asUser(r).actor, role: 'responder' }, stepUp: true }),
+    'notify.routes': () => e().connectors.notify.routes(), 'notify.route_save': ({ route, reason: r }) => e().connectors.notify.saveRoute(route as any, asUser(r)),
+    'notify.route_remove': ({ id, reason: r }) => { e().connectors.notify.removeRoute(id, asUser(r)); return true; }, 'notify.deliveries': () => e().connectors.notify.deliveries(), 'notify.retry': ({ id }) => e().connectors.notify.retryDelivery(id),
+    'notify.send_test': ({ id }) => e().connectors.notify.sendTest(id),
+    'posture': ({ scope, days }) => { const sc = scope ?? 'tenant'; const now = Date.now(); return { current: e().connectors.posture.compute(sc), history: e().connectors.posture.history(sc, now - (days ?? 30) * 86400_000, now), groups: e().connectors.posture.groups() }; },
+    'labels.list': () => e().connectors.labels.mappings(), 'labels.save': ({ reason: r, ...m }) => { e().connectors.labels.saveMapping(m, asUser(r)); return true; },
+    'labels.remove': ({ source, id, reason: r }) => { e().connectors.labels.removeMapping(source, id, asUser(r)); return true; },
+    'mdm.devices': () => e().connectors.mdm.devices(), 'mdm.deploy': ({ connector_id, package: p, reason: r }) => e().connectors.deployViaMdm(connector_id, p as any, { ...asUser(r), stepUp: true }),
+    'deploy.packages': ({ server_url, mode, team_id }) => deployPackages({ server_url, mode: mode ?? 'managed', team_id }),
+    'ai.list': (q) => e().connectors.inventory.list(q), 'ai.scan': () => e().connectors.inventory.scanDevice(), 'ai.shadow': () => e().connectors.inventory.shadow(),
+    'ai.approve': ({ device_id, kind, name, approval, reason: r }) => e().connectors.inventory.setApproval(device_id, kind as any, name, approval, asUser(r)),
+    workloads: () => listWorkloads(e().store.db), 'accounts.sessions': () => e().connectors.accounts.sessions(),
   };
 
   for (const channel of CHANNELS) {

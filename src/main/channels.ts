@@ -10,5 +10,13 @@ export const CHANNELS = [
   'policy.list', 'policy.get', 'policy.versions', 'policy.lint', 'policy.save', 'policy.test', 'policy.promote', 'policy.rollback', 'policy.remove', 'policy.dryrun',
   'session.kill',
   'egress.status', 'egress.rules', 'egress.rule_add', 'egress.rule_remove', 'egress.proposal', 'egress.enforce', 'egress.blocked', 'egress.request_access',
+  // WS-E: integrations (items 22 to 27, 47 to 51)
+  'rules.list', 'rules.detail', 'rules.import', 'rules.enable', 'rules.remove', 'coverage.attack',
+  'siem.list', 'siem.save', 'siem.remove', 'siem.test', 'siem.replay', 'siem.dlq', 'siem.retry',
+  'connector.list', 'connector.save', 'connector.remove', 'connector.test', 'connector.sync',
+  'identity.users', 'identity.user', 'identity.revoke',
+  'notify.routes', 'notify.route_save', 'notify.route_remove', 'notify.deliveries', 'notify.retry', 'notify.send_test',
+  'posture', 'labels.list', 'labels.save', 'labels.remove', 'mdm.devices', 'mdm.deploy', 'deploy.packages',
+  'ai.list', 'ai.scan', 'ai.approve', 'ai.shadow', 'workloads', 'accounts.sessions',
 ] as const;
 export type Channel = (typeof CHANNELS)[number];

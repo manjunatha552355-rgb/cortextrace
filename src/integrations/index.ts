@@ -122,6 +122,18 @@ export class Integrations {
     this.engine.audit.append({ ...entry, actor: ctx.actor, reason: ctx.reason ?? null });
   }
 
+  /** SIEM destinations: create or edit is audited; turning one off or deleting it stops evidence leaving the device, so it needs admin + reason. */
+  saveExport(input: { id?: string; name: string; config: unknown; enabled?: boolean }, ctx: ChangeContext) {
+    const existing = input.id ? this.exports.get(input.id) : null;
+    this.govern(ctx, existing && input.enabled === false && existing.enabled ? [`turn off SIEM export ${existing.name}`] : [], { action: existing ? 'export.destination_updated' : 'export.destination_created', category: 'system', target: input.name, subject: input.id ?? null, after: { type: (input.config as { type?: string })?.type, enabled: input.enabled !== false } });
+    return this.exports.save(input, ctx.actor.id);
+  }
+  removeExport(id: string, ctx: ChangeContext) {
+    const d = this.exports.get(id);
+    if (!d) throw new Error('destination not found');
+    this.govern(ctx, [`delete SIEM export ${d.name}`], { action: 'export.destination_removed', category: 'system', target: d.name, subject: id });
+    this.exports.remove(id);
+  }
   importSigma(yaml: string, fieldMap: Record<string, string>, ctx: ChangeContext) {
     const r = this.rules.import(yaml, ctx.actor.id, fieldMap);
     if (r.ok) this.govern(ctx, [], { action: 'rule.imported', category: 'policy', target: r.rule_id!, after: { status: r.status, source: 'sigma' } });

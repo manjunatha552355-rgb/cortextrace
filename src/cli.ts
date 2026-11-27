@@ -156,7 +156,7 @@ if (cmd === 'engine') {
     if (policy) {
       try { rt.engine.savePolicies(readFileSync(policy, 'utf8'), 'CI policy bundle', SYSTEM_CHANGE); } catch (e) { console.error(`policy bundle rejected: ${(e as Error).message}`); await rt.stop(); process.exit(4); }
     }
-    const run = await runCi({ engine: rt.engine, command: childArgv, agent: values.agent, fetch: (u, i) => fetch(u, i), serverUrl: process.env.CORTEXTRACE_SERVER_URL ?? null });
+    const run = await runCi({ engine: rt.engine, command: childArgv, agent: values.agent, fetch: (u, i) => fetch(u, i), serverUrl: process.env.CORTEXTRACE_SERVER_URL ?? null, failOnDeny: process.env.CORTEXTRACE_FAIL_ON_DENY ? process.env.CORTEXTRACE_FAIL_ON_DENY !== 'false' : undefined });
     if (run.denied > 0) console.error(`cortextrace: ${run.denied} action${run.denied === 1 ? '' : 's'} denied by the gate during this job${run.exit_code === 3 ? ' (failing the job; set ci.fail_on_deny=false to only report)' : ''}`);
     process.exitCode = run.exit_code;
   } finally {
