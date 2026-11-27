@@ -2,6 +2,14 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 WS-D governance
+
+### Added
+- Consent and notice (items 76 to 78): notice generated from the active configuration, full-window first-run screen on managed devices, signed append-only consent records, withdrawal in Settings > Privacy (desktop only), restricted mode, `cortextrace consent accept` for headless engines.
+- Escalation (item 79): routing, fair-process messages, acknowledgement SLA, exceptions, grouping of system-caused failures.
+- Encrypted backups, off-device replica, restore drills, legal holds and signed audit retention cuts (item 81).
+- Read routes `/api/v2/consents`, `/escalations`, `/backups`, `/legal-holds`, `/audit`, `/consent/notice`, `/consent/history`; Consent and Escalations pages; Settings > Backups. See [docs/GOVERNANCE.md](docs/GOVERNANCE.md).
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
