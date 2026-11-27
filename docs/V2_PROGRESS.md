@@ -1,6 +1,6 @@
 # CorteXtrace v2: progress
 
-Last updated: 2026-11-27, 22:30 IST. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
+Last updated: 2026-11-27, 22:25 IST. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
 
 Related documents:
 - [V2_DECISIONS.md](V2_DECISIONS.md): every decision and why.
@@ -12,7 +12,7 @@ Related documents:
 
 ---
 
-## 0. Status at a glance (2026-11-27, 22:30 IST)
+## 0. Status at a glance (2026-11-27, 22:25 IST)
 
 **Done**
 - M1 Foundations, M2a Enforcement core, frozen contracts.
@@ -23,7 +23,7 @@ Related documents:
 **In progress now**
 - **M2b gate on `v2/integration`**: typecheck clean, 248 / 249 tests (1 skipped), latency budgets pass (gate p99 0.9 ms / 15, redaction p95 1.1 ms / 5). 20-run e2e streak: first attempt reached 12 / 20, then the PC went to sleep during run 13 (Windows event log, 17:46:35); restarted with sleep blocked for the duration.
 - Agents (Sonnet, 3 at a time): **WS-E** integrations, **WS-H** privileged sensor, **WS-I** SDKs and compliance.
-- WS-F (UI) and WS-G (detection) reported and verified at 22:40.
+- WS-F (UI) and WS-G (detection) reported and verified at 22:24.
 
 **Planned next, in order**
 1. M2b gate passes → mark items 5–8 done.
