@@ -1,10 +1,8 @@
 # WS-A handoff (secrets and outbound, items 5 to 8)
 
-Spec numbering: 5 broker, 6 vault connectors, 7 correlation, 8 redaction.
-
-Done and tested: redaction/PII/CA/correlator/connector libraries; broker class; SecretsHub (src/broker/hub.ts) wired into Engine
-(proxy deps, kill, session end, shutdown, correlation facts from events); API routes (broker/request, broker/tokens,
-control revoke, redactions, redaction/test); tests/wsa-engine.test.ts.
-
-Next: IPC channels (channels.ts + main.ts zod), CLI `run --secret/--intercept` (root_pid), UI Secrets page, docs/BROKER.md +
-REDACTION page, CHANGELOG, V2_DECISIONS WSA-*, V2_MANUAL_CHECKS, THREAT_MODEL note, licenses, e2e page id.
+Status: complete for the M2b scope. Spec numbering: 5 broker, 6 vault connectors, 7 correlation, 8 redaction.
+Code: src/broker/ (broker, hub, connectors, credentials, rawkeys, sigv4), src/egress/ (proxy, outbound, ca), src/detection/correlation.ts,
+engine wiring in src/core/engine.ts (hub, exposure, brokerRequest, blockDestination), UI src/renderer/pages/secrets.tsx.
+Tests: tests/wsa-engine.test.ts plus broker/ca/connectors/correlation/outbound/pii tests.
+Open: GitHub App installation tokens (WSA-12); real-vault and cross-OS checks are in docs/V2_MANUAL_CHECKS.md (WS-A section);
+the gate p99 latency test (tests/gate.test.ts) can fail under heavy machine load (passes alone and on a quiet machine).
