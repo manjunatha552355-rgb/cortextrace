@@ -288,6 +288,35 @@ export class SecretsHub {
     return session;
   }
 
+  // ---------- connector credentials (item 6): names are listed, values are write-only ----------
+  setCredential(name: string, value: string, ctx: ChangeContext) {
+    if (!value || value.length > 16384) throw new BrokerError(422, 'invalid_credential', 'credential value must be 1 to 16384 characters');
+    this.d.audit({ actor: ctx.actor, action: 'broker.credential_set', category: 'protection', target: `keychain:${name}`, subject: this.creds.storage, reason: ctx.reason ?? null });
+    const b = Buffer.from(value, 'utf8');
+    try { this.creds.set(name, b); } catch (e) { throw new BrokerError(422, 'invalid_credential', (e as Error).message); } finally { b.fill(0); }
+  }
+
+  removeCredential(name: string, ctx: ChangeContext) {
+    this.d.audit({ actor: ctx.actor, action: 'broker.credential_removed', category: 'protection', target: `keychain:${name}`, reason: ctx.reason ?? null });
+    this.creds.remove(name);
+  }
+
+  /** everything the Secrets screen shows: references, vaults, live tokens, findings. Never a value. */
+  status() {
+    const b = this.broker;
+    return {
+      enabled: this.d.cfg().features.broker, vaults: b.vaults(), refs: b.refs(), tokens: b.tokens({ active: true }), recent_tokens: b.tokens({ limit: 50 }),
+      findings: this.rawKeys(), credentials: { names: this.creds.names(), storage: this.creds.storage },
+      limits: { default_ttl_s: this.d.cfg().broker.default_ttl_s, max_ttl_s: this.d.cfg().broker.max_ttl_s, allow_static: this.d.cfg().broker.allow_static_secrets },
+    };
+  }
+
+  /** recent exfiltration correlations (detection cards) */
+  exposures(limit = 50) {
+    return (this.d.store.db.prepare(`SELECT event_id, ts, session_id, agent_type, severity, payload FROM events WHERE event_type = 'security_detection' AND json_extract(payload, '$.detection_type') = 'exfil_correlation' ORDER BY ts DESC LIMIT ?`).all(limit) as any[])
+      .map((r) => ({ ...r, payload: JSON.parse(r.payload) }));
+  }
+
   // ---------- raw-key discovery ----------
   scanRawKeys() {
     if (!this.d.cfg().broker.scan_raw_keys) return [];

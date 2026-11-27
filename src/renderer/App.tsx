@@ -10,6 +10,7 @@ import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/ex
 import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
+import { SecretsPage, RedactionToast } from './pages/secrets.tsx';
 
 export interface Route { page: string; params: Record<string, string> }
 export interface PageProps {
@@ -35,7 +36,7 @@ const NAV: { group: string; items: { id: string; label: string; icon: string }[]
   ] },
   { group: 'Control', items: [
     { id: 'approvals', label: 'Approvals', icon: 'approvals' }, { id: 'decisions', label: 'Gate Decisions', icon: 'gate' },
-    { id: 'gate-policies', label: 'Gate Policies', icon: 'policies' }, { id: 'network-control', label: 'Egress Control', icon: 'network' },
+    { id: 'secrets', label: 'Secrets', icon: 'audit' }, { id: 'gate-policies', label: 'Gate Policies', icon: 'policies' }, { id: 'network-control', label: 'Egress Control', icon: 'network' },
   ] },
   { group: 'Manage', items: [
     { id: 'policies', label: 'Policies', icon: 'policies' }, { id: 'analytics', label: 'Analytics', icon: 'analytics' },
@@ -111,9 +112,10 @@ export function App() {
     case 'decisions': page = <DecisionsPage {...props} />; break;
     case 'gate-policies': page = <GatePoliciesPage {...props} />; break;
     case 'network-control': page = <NetworkControlPage {...props} />; break;
+    case 'secrets': page = <SecretsPage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <OverviewPage {...props} />;
   }
-  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'secrets'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
 
   return (
     <div className="app">
@@ -154,6 +156,7 @@ export function App() {
         <main className="content" key={route.page + (route.params.id ?? '')}>{page}</main>
         <ReasonHost />
         <GateModal />
+        <RedactionToast />
       </div>
     </div>
   );
