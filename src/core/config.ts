@@ -341,15 +341,22 @@ export class ConfigStore {
   /** set by the engine: writes the audit entry for every applied change */
   onAudit: ((before: Config, after: Config, ctx: ChangeContext, weakenings: string[]) => void) | null = null;
 
-  constructor(dataDir: string) {
+  /** item 49: settings pushed by device management (MSI properties, managed preferences, /etc/cortextrace/managed.json). They win over the local file and cannot be changed locally. */
+  readonly managed: Record<string, unknown>;
+
+  constructor(dataDir: string, managedPath: string | null = managedConfigPath()) {
     this.path = join(dataDir, 'config.json');
+    this.managed = readManaged(managedPath);
     this.current = this.load();
   }
 
+  /** Dotted paths of the settings that are locked by device management. */
+  managedKeys(): string[] { return leafPaths(this.managed); }
+
   private load(): Config {
-    if (!existsSync(this.path)) return defaultConfig();
+    if (!existsSync(this.path)) return configSchema.parse(deepMerge(defaultConfig(), this.managed));
     try {
-      return configSchema.parse(JSON.parse(readFileSync(this.path, 'utf8')));
+      return configSchema.parse(deepMerge(JSON.parse(readFileSync(this.path, 'utf8')), this.managed));
     } catch (e) {
       // Keep running with defaults; never silently overwrite the user's broken file.
       this.lastError = `config.json invalid, using defaults: ${(e as Error).message}`;
@@ -358,7 +365,9 @@ export class ConfigStore {
   }
 
   update(patch: unknown, ctx: ChangeContext = SYSTEM_CHANGE): Config {
-    const merged = deepMerge(this.current, patch);
+    const locked = leafPaths(patch).filter((p) => this.managedKeys().includes(p) && JSON.stringify(getPath(patch, p)) !== JSON.stringify(getPath(this.managed, p)));
+    if (locked.length) throw new Error(`managed_setting_locked: ${locked.join(', ')} ${locked.length > 1 ? 'are' : 'is'} set by device management and cannot be changed here`);
+    const merged = deepMerge(deepMerge(this.current, patch), this.managed);
     const next = configSchema.parse(merged);
     const before = this.current;
     const w = weakenings(before, next);
@@ -382,6 +391,26 @@ export class ConfigStore {
     return () => this.listeners.delete(fn);
   }
 }
+
+/** Where device management drops the managed settings file (written by the MSI, PKG or package post-install from the managed properties). */
+export function managedConfigPath(): string | null {
+  if (process.env.CORTEXTRACE_MANAGED_CONFIG !== undefined) return process.env.CORTEXTRACE_MANAGED_CONFIG || null;
+  if (process.platform === 'win32') return join(process.env.ProgramData ?? 'C:\ProgramData', 'Cortextrace', 'managed.json');
+  if (process.platform === 'darwin') return '/Library/Application Support/Cortextrace/managed.json';
+  return '/etc/cortextrace/managed.json';
+}
+function readManaged(p: string | null): Record<string, unknown> {
+  if (!p || !existsSync(p)) return {};
+  try {
+    const j = JSON.parse(readFileSync(p, 'utf8'));
+    return j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, unknown>) : {};
+  } catch { return {}; }
+}
+function leafPaths(o: unknown, prefix = ''): string[] {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return prefix ? [prefix] : [];
+  return Object.entries(o).flatMap(([k, v]) => (k === '__proto__' ? [] : leafPaths(v, prefix ? `${prefix}.${k}` : k)));
+}
+function getPath(o: unknown, p: string): unknown { return p.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o); }
 
 export function deepMerge(base: unknown, patch: unknown): unknown {
   if (patch === undefined) return base;

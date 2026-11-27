@@ -178,6 +178,10 @@ export const MIGRATIONS: string[] = [
      device_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, vendor TEXT, version TEXT, category TEXT NOT NULL, ai TEXT NOT NULL,
      approval TEXT NOT NULL DEFAULT 'unreviewed', path TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (device_id, kind, name)
    );
+   CREATE TABLE wse_mdm_devices (
+     device_key TEXT PRIMARY KEY, connector_id TEXT NOT NULL, mdm_id TEXT NOT NULL, serial TEXT, hostname TEXT NOT NULL, os TEXT NOT NULL, os_version TEXT NOT NULL,
+     owner_email TEXT, compliant INTEGER, managed INTEGER NOT NULL, last_check_in INTEGER, synced_at INTEGER NOT NULL
+   );
    CREATE TABLE wse_workloads (
      workload_id TEXT PRIMARY KEY, kind TEXT NOT NULL, provider TEXT NOT NULL, repo TEXT, namespace TEXT, image_digest TEXT, run_id TEXT,
      started_at INTEGER NOT NULL, last_seen INTEGER NOT NULL

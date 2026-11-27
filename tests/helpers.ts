@@ -11,7 +11,7 @@ export function tempDir(prefix = 'ct-test-') {
 export async function withEngine<T>(fn: (e: Engine, dir: string) => Promise<T> | T, opts: Partial<EngineOptions> = {}): Promise<T> {
   const { dir, cleanup } = tempDir();
   const home = mkdtempSync(join(tmpdir(), 'ct-home-'));
-  const engine = new Engine({ dataDir: dir, collectors: false, home, ...opts });
+  const engine = new Engine({ dataDir: dir, collectors: false, home, managedConfig: null, ...opts });
   try {
     return await fn(engine, dir);
   } finally {

@@ -37,6 +37,11 @@ const HELP = `cortextrace (headless)
   cortextrace device-id                print this installation's device id (for anchor receiver provisioning)
   cortextrace run [--agent TYPE] -- <command> [args]
                                        run an agent through the egress proxy (per-session credential)
+  cortextrace ci [--agent TYPE] -- <command> [args]
+                                       CI wrapper: runs the command under a throw-away headless engine and the egress proxy,
+                                       applies CORTEXTRACE_POLICY_FILE, flushes (10 s cap), uploads events when
+                                       CORTEXTRACE_SERVER_URL is set (OIDC token exchange), exits 3 when the gate denied
+                                       something (ci.fail_on_deny)
   cortextrace policy lint <file>       validate gate policy YAML (schema, regex safety)
   cortextrace policy test <file> --event '<ActionRequest JSON>'
                                        show which policy decides an action
@@ -136,6 +141,28 @@ if (cmd === 'engine') {
   const code = await new Promise<number>((r) => child.on('exit', (c, signal) => r(c ?? (signal ? 1 : 0))));
   await close();
   process.exitCode = code;
+} else if (cmd === 'ci') {
+  if (!childArgv.length) { console.error('usage: cortextrace ci [--agent TYPE] -- <command> [args]'); process.exit(1); }
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { runCi } = await import('./integrations/ci.ts');
+  const { SYSTEM_CHANGE } = await import('./core/config.ts');
+  // a throw-away data dir per job (ephemeral runners); no TCP API, so parallel jobs on one runner cannot collide
+  const dir = values['data-dir'] ?? mkdtempSync(join(tmpdir(), 'cortextrace-ci-'));
+  if (!existsSync(join(dir, 'config.json'))) writeFileSync(join(dir, 'config.json'), JSON.stringify({ api: { tcp_enabled: false }, monitoring: { otlp: { enabled: false } } }), { mode: 0o600 });
+  const rt = await startRuntime({ dataDir: dir, collectors: false, headless: true });
+  try {
+    const policy = process.env.CORTEXTRACE_POLICY_FILE;
+    if (policy) {
+      try { rt.engine.savePolicies(readFileSync(policy, 'utf8'), 'CI policy bundle', SYSTEM_CHANGE); } catch (e) { console.error(`policy bundle rejected: ${(e as Error).message}`); await rt.stop(); process.exit(4); }
+    }
+    const run = await runCi({ engine: rt.engine, command: childArgv, agent: values.agent, fetch: (u, i) => fetch(u, i), serverUrl: process.env.CORTEXTRACE_SERVER_URL ?? null });
+    if (run.denied > 0) console.error(`cortextrace: ${run.denied} action${run.denied === 1 ? '' : 's'} denied by the gate during this job${run.exit_code === 3 ? ' (failing the job; set ci.fail_on_deny=false to only report)' : ''}`);
+    process.exitCode = run.exit_code;
+  } finally {
+    await rt.stop();
+    if (!values['data-dir']) rmSync(dir, { recursive: true, force: true });
+  }
 } else if (cmd === 'policy' && (sub === 'lint' || sub === 'test') && arg) {
   // Offline: needs no engine. Files are never loaded live; `policy apply` stores them.
   const { parsePolicies, shadowed, evaluate } = await import('./gate/policy.ts');

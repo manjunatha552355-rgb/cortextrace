@@ -4,7 +4,7 @@ import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } fr
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { ConfigStore, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
+import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
@@ -54,6 +54,8 @@ export interface EngineOptions {
   probe?: OsProbe;
   notify?: (a: AlertRow, d: Detection) => void;
   home?: string;
+  /** managed settings file (item 49); undefined = the OS default location, null = none */
+  managedConfig?: string | null;
   /** headless engine (cli.ts): enables the CLI control path over the user-only socket. Never set by the desktop app. */
   headless?: boolean;
 }
@@ -193,7 +195,7 @@ export class Engine extends EventEmitter {
     this.home = opts.home ?? homedir();
     this.log = new Logger(join(opts.dataDir, 'logs'));
     const freshConfig = !existsSync(join(opts.dataDir, 'config.json'));
-    this.config = new ConfigStore(opts.dataDir);
+    this.config = new ConfigStore(opts.dataDir, opts.managedConfig === undefined ? managedConfigPath() : opts.managedConfig);
     if (freshConfig) this.config.update({ policies: DEFAULT_POLICIES });
     if (this.config.lastError) this.log.error('config', this.config.lastError);
     for (const problem of configProblems(this.cfg())) this.log.error('config', problem);

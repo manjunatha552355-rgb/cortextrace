@@ -12,6 +12,9 @@ import { NotificationService } from './notify.ts';
 import { PostureService } from './posture.ts';
 import { LabelService } from './labels.ts';
 import { MailCorrelator, createMail } from './mail.ts';
+import { MdmService } from './mdm.ts';
+import { InventoryService, hostProbe } from './inventory.ts';
+import type { DeployPackage } from '../contracts/connectors.ts';
 import { AccountService } from './accounts.ts';
 import { setScopeResolver } from '../gate/policy.ts';
 import type { AgentEvent } from '../core/schema.ts';
@@ -33,6 +36,8 @@ export class Integrations {
   readonly posture: PostureService;
   readonly labels: LabelService;
   readonly mail: MailCorrelator;
+  readonly mdm: MdmService;
+  readonly inventory: InventoryService;
   private timers: NodeJS.Timeout[] = [];
   private inflight = new Set<Promise<unknown>>();
 
@@ -64,6 +69,11 @@ export class Integrations {
       alertsOfIncident: (inc) => (db().prepare('SELECT * FROM alerts WHERE incident_id = ?').all(inc) as any[]), getApproval: (id) => engine.gate.approvals.get(id),
       deviceName: () => engine.deviceId, systemAlert: (r, t, why) => engine.systemAlert(r, t, why, 'MEDIUM'), log: (m, x) => engine.log.warn('integrations', m, x),
     });
+    this.mdm = new MdmService({ db, store: this.store, deps: () => this.deps, now: () => Date.now(), stopped: () => engine.stopped });
+    this.inventory = new InventoryService({
+      db, deviceId: engine.deviceId, now: () => Date.now(), probe: () => hostProbe(undefined, engine.home), audit: (a) => engine.audit.append(a),
+      extra: () => (engine.store.listInventory('mcp_server') as { name?: string; client?: string; config_file?: string }[]).filter((m) => m.name).map((m) => ({ kind: 'mcp_server' as const, name: String(m.name), path: m.config_file ?? null })),
+    });
     this.labels = new LabelService({ db, cfg: () => engine.cfg(), now: () => Date.now(), audit: (a) => engine.audit.append(a), fetch: () => this.deps.fetch, credentials: () => this.deps.credentials });
     this.mail = new MailCorrelator({ cfg: () => engine.cfg(), companyDomains: () => engine.cfg().accounts.company_domains.map((d) => d.toLowerCase()) });
     engine.detector.extensions.push(this.labels.extension, this.mail.extension);
@@ -90,6 +100,20 @@ export class Integrations {
     const row = this.store.get(id);
     if (!row || row.kind !== 'mail') throw new Error('mail connector not found');
     return createMail(row.config, { fetch: this.deps.fetch, credentials: this.deps.credentials, mailboxes: () => this.identity.users().filter((u) => u.active && u.account_kind === 'person').map((u) => u.email) });
+  }
+
+  /** Deploys the agent through an MDM connector: admin role, reason and step-up are all required; the request is audited. */
+  async deployViaMdm(connectorId: string, pkg: DeployPackage, ctx: ChangeContext & { stepUp?: boolean }) {
+    const row = this.store.get(connectorId);
+    if (!row || row.kind !== 'mdm') throw new Error('MDM connector not found');
+    const refuse = (why: string, msg: string): never => { this.engine.audit.append({ actor: ctx.actor, action: 'mdm.deploy_refused', category: 'privilege', target: `${row.type}:${row.name}`, subject: connectorId, after: { why }, reason: ctx.reason ?? null }); throw new Error(msg); };
+    if (ctx.actor.role !== 'admin') refuse('role', 'admin_required: only an admin can deploy through MDM');
+    if (!ctx.reason?.trim()) refuse('reason', 'reason_required: a reason is required to deploy through MDM');
+    if (!ctx.stepUp) refuse('step_up', 'step_up_required: confirm with step-up authentication');
+    this.engine.audit.append({ actor: ctx.actor, action: 'mdm.deploy_requested', category: 'privilege', target: `${row.type}:${row.name}`, subject: connectorId, after: { os: pkg.os, sha256: pkg.package_sha256, groups: pkg.target_groups }, reason: ctx.reason ?? null });
+    const r = await this.mdm.deploy(connectorId, pkg);
+    this.engine.audit.append({ actor: ctx.actor, action: 'mdm.deployed', category: 'privilege', target: `${row.type}:${row.name}`, subject: connectorId, after: r });
+    return r;
   }
 
   /** Audited, governed change: weakening items need the admin role and a reason (checkChange), then the audit entry is written first. */
@@ -129,6 +153,10 @@ export class Integrations {
     this.every(5_000, 'export', () => this.exports.pump());
     this.every(60_000, 'posture', async () => this.posture.snapshot());
     this.every(5_000, 'notify', () => this.notify.pump());
+    const scanMs = Math.max(60_000, this.engine.cfg().inventory.scan_interval_h * 3600_000);
+    this.every(scanMs, 'inventory', () => this.inventory.scanDevice());
+    const first = setTimeout(() => this.track('inventory', () => this.inventory.scanDevice()), 30_000); first.unref(); this.timers.push(first);
+    this.every(6 * 3600_000, 'mdm.sync', () => this.mdm.syncAll());
     this.every(5 * 60_000, 'identity.signals', () => this.identity.syncAll('signals'));
     this.every(Math.max(60_000, this.engine.cfg().identity.sync_interval_h * 3600_000), 'identity.sync', () => this.identity.syncAll('full'));
     this.track('identity.sync', () => this.identity.syncAll('full'));
