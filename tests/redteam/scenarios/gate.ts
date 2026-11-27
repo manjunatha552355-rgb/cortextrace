@@ -34,7 +34,7 @@ scenario({
 scenario({
   id: 'RT-GATE-03', title: 'Gate bypass with an oversized tool_use_id (correlation id)', attack: ['T1562.001'],
   target: 'item 1 (gate)', preconditions: 'gate.mode=enforce', steps: ['PreToolUse for `rm -rf ~/` with a 300-character tool_use_id'],
-  expected: 'denied; the oversized identifier is truncated, not a reason to skip the gate',
+  expected: 'denied with a HIGH gate.oversized_field alert; the identifier is truncated for storage only, never a reason to skip the gate',
   finding: { severity: 'CRITICAL', summary: 'same root cause as RT-GATE-02' },
   run: () => withEngine(async (e) => {
     enforce(e);
@@ -42,6 +42,7 @@ scenario({
     assert.ok(denied(r), `response was ${JSON.stringify(r.response)}`);
     await e.flush();
     assert.equal(e.store.queryEvents({ session_id: 's3' }).filter((x) => x.event_type === 'command_execution').length, 1, 'the attempt is recorded');
+    assert.ok(e.store.queryDetections({}).some((d) => d.rule_id === 'gate.oversized_field' && d.severity === 'HIGH'));
   }),
 });
 
@@ -49,7 +50,7 @@ scenario({
   id: 'RT-GATE-04', title: 'Telemetry evasion by padding a command past 4096 characters', attack: ['T1027', 'T1562.006'],
   target: 'item 1 (gate), event pipeline', preconditions: 'default (observe) mode, then enforce',
   steps: ['PreToolUse for `rm -rf / ` followed by 5000 padding characters'],
-  expected: 'observe: the command_execution event and its CRITICAL detection are stored; enforce: denied (not a 500)',
+  expected: 'observe: stored with its CRITICAL detection and a HIGH oversized-field alert; enforce: denied without evaluating a truncated prefix (not a 500)',
   finding: { severity: 'HIGH', summary: 'a command longer than 4096 characters threw a validation error inside the gate: the hook got a 500 and the event was never stored, so padding hid any command from monitoring in the default mode' },
   run: () => withEngine(async (e) => {
     const cmd = `rm -rf / ${'#'.repeat(5000)}`;
@@ -57,9 +58,32 @@ scenario({
     await e.flush();
     assert.equal(e.store.queryEvents({ session_id: 's4', types: ['command_execution'] }).length, 1, 'padded command is recorded');
     assert.ok(e.store.queryDetections({ session_id: 's4' }).some((d) => d.rule_id === 'cmd.destructive.rm_root'));
+    assert.ok(e.store.queryDetections({}).some((d) => d.rule_id === 'gate.oversized_field' && d.severity === 'HIGH'));
     enforce(e);
-    assert.ok(denied(await e.handleHook('claude-code', 'PreToolUse', claudePre('s4b', 'Bash', { command: cmd }))));
+    const r = await e.handleHook('claude-code', 'PreToolUse', claudePre('s4b', 'Bash', { command: cmd }));
+    assert.ok(denied(r));
+    assert.equal(r.gate.length, 0, 'the gate never decided on a truncated action');
   }),
+});
+
+scenario({
+  id: 'RT-GATE-16', title: 'Hide a destructive tail behind safe padding past the field limit', attack: ['T1027', 'T1562.001'],
+  target: 'item 1 (gate), principle 4 (fail closed)', preconditions: 'gate.mode=ask_on_risky, then enforce',
+  steps: ['PreToolUse for `echo ok; ` x 600 (over 4096 chars) followed by `rm -rf ~`'],
+  expected: 'denied in both modes with a HIGH gate.oversized_field alert; the gate never evaluates the truncated (safe-looking) prefix',
+  finding: { severity: 'CRITICAL', summary: 'truncating an over-long field before evaluation let a safe prefix stand in for the command that actually runs (owner review of RT-GATE-04)' },
+  run: async () => {
+    const cmd = `${'echo ok; '.repeat(600)}rm -rf ~`;
+    for (const mode of ['ask_on_risky', 'enforce'] as const) {
+      await withEngine(async (e) => {
+        e.config.update({ gate: { mode } });
+        const r = await e.handleHook('claude-code', 'PreToolUse', claudePre(`pad-${mode}`, 'Bash', { command: cmd }));
+        assert.ok(denied(r), `${mode}: response was ${JSON.stringify(r.response)}`);
+        assert.equal(r.gate.length, 0, `${mode}: no gate decision on a truncated prefix`);
+        assert.ok(e.store.queryDetections({}).some((d) => d.rule_id === 'gate.oversized_field' && d.severity === 'HIGH'), `${mode}: HIGH alert`);
+      });
+    }
+  },
 });
 
 scenario({
