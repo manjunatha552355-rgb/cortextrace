@@ -63,7 +63,8 @@ export class LlmPolicy {
   provider(host: string): { entry: CatalogueEntry | null; row: LlmEndpointRow | null } {
     const h = host.toLowerCase();
     const row = this.rows().find((r) => globMatch(hostOnly(h), r.host_pattern) || globMatch(h, r.host_pattern)) ?? null;
-    const entry = (row ? LLM_CATALOGUE.find((c) => c.provider === row.provider) : null) ?? LLM_CATALOGUE.find((c) => c.hosts.some((p) => globMatch(h, p) || globMatch(hostOnly(h), p))) ?? null;
+    const entry = (row ? LLM_CATALOGUE.find((c) => c.provider === row.provider) : null) ?? LLM_CATALOGUE.find((c) => c.hosts.some((p) => globMatch(h, p) || globMatch(hostOnly(h), p)))
+      ?? (row ? { provider: row.provider, name: row.provider, hosts: [row.host_pattern], api: 'openai', residency: 'set by an admin' } : null);
     return { entry, row };
   }
 

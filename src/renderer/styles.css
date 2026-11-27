@@ -141,6 +141,15 @@ li.hit { color: var(--text); font-weight: 560; }
 .mini-bars div { display: grid; grid-template-rows: 1fr auto; height: 100%; width: 34px; text-align: center; }
 .mini-bars span { align-self: end; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; }
 .mini-bars em { font-style: normal; font-size: 10px; color: var(--text-3); }
+.badge.untrusted { color: var(--sev-high-text); border-color: color-mix(in srgb, var(--sev-high) 55%, transparent); background: color-mix(in srgb, var(--sev-high) 12%, var(--surface-2)); }
+.badge.pkg-block { color: var(--sev-critical-text); border-color: color-mix(in srgb, var(--sev-critical) 45%, transparent); }
+.badge.pkg-hold, .badge.pkg-warn { color: var(--sev-high-text); }
+.badge.label-public { color: var(--text-2); }
+.badge.label-internal { color: var(--sev-low-text, var(--text-2)); }
+.badge.label-confidential { color: var(--sev-high-text); border-color: color-mix(in srgb, var(--sev-high) 45%, transparent); }
+.badge.label-restricted { color: var(--sev-critical-text); border-color: color-mix(in srgb, var(--sev-critical) 50%, transparent); }
+.diff-add { color: var(--ok, #1a7f37); } .diff-del { color: var(--sev-critical-text); }
+.inv { background: color-mix(in srgb, var(--sev-high) 25%, transparent); border-radius: 3px; padding: 0 2px; font-family: var(--mono, monospace); }
 .badge.decision-deny { color: var(--sev-critical-text); border-color: color-mix(in srgb, var(--sev-critical) 40%, transparent); }
 .badge.decision-ask { color: var(--sev-high-text); }
 .badge.mode-enforce { color: var(--sev-critical-text); }

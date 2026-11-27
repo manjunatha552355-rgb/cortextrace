@@ -7,7 +7,7 @@ import { RULES } from '../detection/rules.ts';
 import { DEFAULT_POLICIES } from '../detection/policy.ts';
 import { z } from 'zod';
 import { userInfo } from 'node:os';
-import { SEVERITIES, EVENT_TYPES, SOURCES, AUDIT_CATEGORIES } from '../core/schema.ts';
+import { SEVERITIES, EVENT_TYPES, SOURCES, AUDIT_CATEGORIES, DATA_CLASSES } from '../core/schema.ts';
 import type { ChangeContext } from '../core/config.ts';
 import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
@@ -176,7 +176,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       }
     }
   };
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,settings').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,mcp-tools,packages,classification,ai-providers,threat-intel,settings').split(',');
   await wait(2500);
   await shot('00-onboarding');
   rt!.engine.config.update({ ui: { onboarded: true } });
@@ -351,6 +351,34 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'egress.enforce': z.object({ accept: z.array(z.object({ scope: z.string().min(1).max(64), host: z.string().min(1).max(253), port: z.number().int().min(1).max(65535), source: z.enum(['learned', 'template']) })).max(2000), reason }),
   'egress.blocked': none,
   'egress.request_access': z.object({ blocked_id: s }),
+  // WS-B
+  'mcp.list': none, 'mcp.get': z.object({ server_id: s }),
+  'mcp.set_status': z.object({ server_id: s, status: z.enum(['allowed', 'blocked', 'pending_review', 'allowed_on_selected']), scope: z.object({ devices: z.array(z.string().max(128)).max(500).optional(), groups: z.array(z.string().max(128)).max(100).optional() }).default({}), reason }),
+  'mcp.manifest_decide': z.object({ server_id: s, sha256: z.string().regex(/^[0-9a-f]{64}$/), verdict: z.enum(['approve', 'block']), reason }),
+  'mcp.diff': z.object({ server_id: s, from: s.default('approved'), to: s.default('current') }),
+  'mcp.discover': none,
+  'mcp.rewrite': z.object({ file: s, names: z.array(s).max(500).nullable().default(null), reason }),
+  'mcp.restore': z.object({ file: s, names: z.array(s).max(500).nullable().default(null), reason }),
+  'packages.list': z.object({ risk: z.enum(['high', 'medium', 'all']).optional(), limit: n.optional() }),
+  'packages.check': z.object({ packages: z.array(z.object({ ecosystem: z.enum(['npm', 'pypi', 'cargo', 'go', 'rubygems', 'brew', 'other']), name: z.string().min(1).max(214), version: z.string().max(100).nullish() })).min(1).max(500) }),
+  'classification.list': none,
+  'classification.save': z.object({ rule_id: s.nullish(), pattern_type: z.enum(['path', 'repo', 'file_glob', 'marker', 'dlp_label']), pattern: z.string().min(1).max(1024), label: z.enum(DATA_CLASSES), priority: z.number().int().min(0).max(1000).optional(), reason }),
+  'classification.remove': z.object({ rule_id: s, reason }),
+  'classification.test': z.object({ path: z.string().max(2048).optional(), repo: z.string().max(512).optional() }),
+  'llm.providers': none,
+  'llm.save': z.object({ endpoint_id: s.nullish(), provider: z.string().min(1).max(64), host_pattern: z.string().min(1).max(253), region: z.string().max(64).nullish(), models: z.array(z.string().max(200)).max(200).default([]), status: z.enum(['approved', 'blocked', 'under_review']), reason }),
+  'llm.remove': z.object({ endpoint_id: s, reason }),
+  'llm.shadow': none, 'llm.shadow_dismiss': z.object({ host: z.string().min(1).max(253) }),
+  'intel.status': none, 'intel.indicators': z.object({ type: s.optional(), limit: n.optional() }), 'intel.matches': none, 'intel.sync': none,
+  'intel.import': z.object({ text: z.string().min(2).max(20 * 1024 * 1024), source: z.string().max(64).default('import'), reason }),
+  'intel.suppress': z.object({ indicator_id: s, reason: z.string().min(1).max(500) }),
+  'intel.retrohunt': z.object({ days: z.number().int().min(1).max(90).optional() }),
+  'identity.list': z.object({ agent_type: s.optional() }), 'identity.exceptions': none,
+  'identity.exception_request': z.object({ agent_type: z.string().min(1).max(64), binary_sha256: s.nullish(), reason: z.string().min(1).max(1000), days: z.number().int().min(1).max(90).default(7) }),
+  'identity.exception_decide': z.object({ exception_id: s, approve: z.boolean() }),
+  'injection.recent': z.object({ session_id: s.optional(), limit: n.optional() }), 'injection.chain': z.object({ session_id: s }),
+  'injection.false_positive': z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/), detectors: z.array(z.string().max(64)).max(32).default([]) }),
+  'git.hooks_status': none, 'git.hooks_install': z.object({ reason }), 'git.hooks_remove': z.object({ reason }),
 };
 
 type Handler = (args: any) => unknown | Promise<unknown>;
@@ -447,6 +475,43 @@ function registerIpc() {
     'egress.enforce': ({ accept, reason: r }) => e().enforceEgress(accept, asUser(r)),
     'egress.blocked': () => e().blockedConnections(),
     'egress.request_access': ({ blocked_id }) => e().requestEgressAccess(blocked_id),
+    // ---- WS-B (items 9 to 14, 16, 40, 42, 45). State changes are audited in the service; weakenings need an admin and a reason. ----
+    'mcp.list': () => e().supply.mcp.list(),
+    'mcp.get': ({ server_id }) => { const m = e().supply.mcp; const sv = m.get(server_id); return sv ? { ...sv, tools: m.tools(server_id), manifests: m.manifests(server_id), snapshots: m.snapshots(server_id), verdict: m.shimVerdict(server_id) } : null; },
+    'mcp.set_status': ({ server_id, status, scope, reason: r }) => e().supply.setServerStatus(server_id, status, scope, asUser(r)),
+    'mcp.manifest_decide': ({ server_id, sha256, verdict, reason: r }) => e().supply.decideManifest(server_id, sha256, verdict, asUser(r)),
+    'mcp.diff': ({ server_id, from, to }) => e().supply.mcp.diff(server_id, from, to),
+    'mcp.discover': () => e().supply.discover(),
+    'mcp.rewrite': ({ file, names, reason: r }) => e().supply.rewrite(file, names ? new Set(names) : null, asUser(r)),
+    'mcp.restore': ({ file, names, reason: r }) => e().supply.restore(file, names ? new Set(names) : null, asUser(r)),
+    'packages.list': (q) => e().supply.packages.list({ risk: q.risk, limit: q.limit }),
+    'packages.check': async ({ packages }) => e().supply.checkPackages(packages),
+    'classification.list': () => e().supply.classifier.rules(),
+    'classification.save': ({ reason: r, ...rule }) => e().supply.saveClassification(rule, asUser(r)),
+    'classification.remove': ({ rule_id, reason: r }) => { e().supply.removeClassification(rule_id, asUser(r)); return true; },
+    'classification.test': (q) => e().supply.classifyTarget(q),
+    'llm.providers': () => ({ providers: e().supply.llm.providers(), endpoints: e().supply.llm.rows() }),
+    'llm.save': ({ reason: r, ...row }) => { const c = asUser(r); e().audit.append({ actor: c.actor, action: 'llm.endpoint_save', category: 'policy', target: row.host_pattern, subject: row.provider, after: { status: row.status, region: row.region ?? null }, reason: c.reason ?? null }); return e().supply.llm.save(row, c.actor.id); },
+    'llm.remove': ({ endpoint_id, reason: r }) => { const c = asUser(r); e().audit.append({ actor: c.actor, action: 'llm.endpoint_remove', category: 'policy', target: endpoint_id, reason: c.reason ?? null }); e().supply.llm.remove(endpoint_id); return true; },
+    'llm.shadow': () => e().supply.llm.shadow(),
+    'llm.shadow_dismiss': ({ host }) => { e().supply.llm.dismissShadow(host); return true; },
+    'intel.status': () => ({ feeds: e().supply.intel.status(), counts: e().supply.intel.counts(), stale: e().supply.intel.staleFeeds().length }),
+    'intel.indicators': (q) => e().supply.intel.list(q),
+    'intel.matches': () => e().supply.intel.matches(),
+    'intel.sync': () => e().supply.syncIntel(),
+    'intel.import': ({ text, source, reason: r }) => e().supply.importStix(text, source, asUser(r)),
+    'intel.suppress': ({ indicator_id, reason: r }) => { e().supply.suppressIndicator(indicator_id, r, asUser(r)); return true; },
+    'intel.retrohunt': ({ days }) => e().supply.retrohunt(asUser(), days ?? 30),
+    'identity.list': ({ agent_type }) => e().supply.identity.list(agent_type),
+    'identity.exceptions': () => e().supply.identity.exceptions(),
+    'identity.exception_request': ({ agent_type, binary_sha256, reason: r, days }) => { const c = asUser(r); const id = e().supply.identity.requestException(agent_type, binary_sha256 ?? null, r, c.actor.id, days); e().audit.append({ actor: c.actor, action: 'identity.exception_requested', category: 'identity', target: agent_type, reason: r }); return id; },
+    'identity.exception_decide': ({ exception_id, approve }) => { const c = asUser(); e().supply.identity.decideException(exception_id, approve, c.actor.id); e().audit.append({ actor: c.actor, action: approve ? 'identity.exception_approved' : 'identity.exception_denied', category: 'identity', target: exception_id }); return true; },
+    'injection.recent': (q) => e().supply.provenance(q),
+    'injection.chain': ({ session_id }) => e().supply.chain(session_id),
+    'injection.false_positive': ({ sha256, detectors }) => { e().supply.markFalsePositive(sha256, detectors); return true; },
+    'git.hooks_status': () => e().supply.gitHooksStatus(),
+    'git.hooks_install': ({ reason: r }) => e().supply.installGitHooks(`http://127.0.0.1:${e().cfg().api.port}`, e().ingestHeaderFile, asUser(r)),
+    'git.hooks_remove': ({ reason: r }) => e().supply.removeGitHooks(asUser(r)),
   };
 
   for (const channel of CHANNELS) {

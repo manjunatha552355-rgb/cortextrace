@@ -11,7 +11,7 @@ import type { ActionInput, ActionRequest } from '../gate/action.ts';
 import type { GateFinding, GateResult } from '../gate/gate.ts';
 import type { Store } from '../storage/db.ts';
 import { Classifier, labelRank, maxLabel, normalizeRemote, repoInfo, type ClassificationRule, type PatternType } from './classify.ts';
-import { gitFindings, splitCommand } from './git.ts';
+import { gitConfig, gitFindings, splitCommand, writeHookSet } from './git.ts';
 import { IdentityService, type Exec } from './identity.ts';
 import { SOURCE_TYPES, scanText, contentText, type ScanResult, type SourceType } from './injection.ts';
 import { IntelStore, type Fetcher as IntelFetcher } from './intel.ts';
@@ -169,9 +169,10 @@ export class SupplyService {
     const cfg = this.d.cfg().mcp;
     const rows = this.mcp.list().filter((s) => s.name === server);
     if (!rows.length) {
+      // personal mode (warn) stays as v1: the detector already flags unconfigured servers, no extra gate record per call
       return cfg.unknown_server_action === 'block'
         ? [{ rule_id: 'mcp.unknown_server', name: 'MCP server not in the inventory', severity: 'MEDIUM', decision: 'deny', reason: `MCP server "${server}" is unknown and mcp.unknown_server_action is block` }]
-        : [{ rule_id: 'mcp.unknown_server', name: 'MCP server not in the inventory', severity: 'LOW', reason: `MCP server "${server}" has not been reviewed` }];
+        : [];
     }
     // the same name from two sources: the most restrictive status applies
     const s = rows.find((r) => r.status === 'blocked') ?? rows.find((r) => r.status === 'pending_review') ?? rows[0]!;
@@ -182,7 +183,7 @@ export class SupplyService {
     const cfg = this.d.cfg().mcp;
     const out: GateFinding[] = [];
     if (s.status === 'blocked') out.push({ rule_id: 'mcp.server_blocked', name: 'MCP server blocked', severity: 'HIGH', decision: 'deny', reason: `MCP server "${s.name}" is blocked` });
-    else if (s.status === 'pending_review') out.push({ rule_id: 'mcp.server_pending', name: 'MCP server waiting for approval', severity: cfg.unknown_server_action === 'block' ? 'MEDIUM' : 'LOW', ...(cfg.unknown_server_action === 'block' ? { decision: 'deny' as const } : {}), reason: `MCP server "${s.name}" is waiting for approval` });
+    else if (s.status === 'pending_review' && cfg.unknown_server_action === 'block') out.push({ rule_id: 'mcp.server_pending', name: 'MCP server waiting for approval', severity: 'MEDIUM', decision: 'deny', reason: `MCP server "${s.name}" is waiting for approval` });
     else if (s.status === 'allowed_on_selected' && !this.mcp.allowedOn(s.server_id, this.d.deviceId)) out.push({ rule_id: 'mcp.server_not_on_device', name: 'MCP server not approved on this device', severity: 'MEDIUM', decision: 'deny', reason: `MCP server "${s.name}" is approved only on selected devices` });
     if (this.mcp.shimVerdict(s.server_id).blocked_manifest && cfg.on_manifest_change === 'block') out.push({ rule_id: 'mcp.manifest_changed', name: 'MCP tool manifest changed', severity: 'HIGH', decision: 'deny', reason: `the tools of "${s.name}" changed since approval${tool ? ` (call to ${tool})` : ''}; review the manifest diff` });
     return out;
@@ -631,6 +632,45 @@ export class SupplyService {
     if (prev && labelRank(prev.label) > labelRank(this.d.cfg().classification.default)) checkChange(ctx, [`remove the ${prev.label} classification of ${prev.pattern}`]);
     this.classifier.remove(id);
     this.d.audit({ actor: ctx.actor, action: 'classification.remove', category: 'policy', target: id, subject: prev?.pattern ?? null, before: prev ? { label: prev.label } : undefined, reason: ctx.reason ?? null });
+  }
+
+  // ---- threat intel (admin actions) ----
+  importStix(text: string, source: string, ctx: ChangeContext) {
+    let doc: unknown;
+    try { doc = JSON.parse(text); } catch { throw new Error('not valid JSON'); }
+    const r = this.intel.importStix(source.slice(0, 64) || 'import', doc);
+    this.d.audit({ actor: ctx.actor, action: 'intel.import', category: 'protection', target: source, after: { added: r.added }, reason: ctx.reason ?? null });
+    if (r.updated.length) this.intel.retrohuntIndicators(r.updated);
+    return { added: r.added };
+  }
+  suppressIndicator(id: string, reason: string, ctx: ChangeContext) {
+    this.intel.suppress(id, reason);
+    this.d.audit({ actor: ctx.actor, action: 'intel.suppress', category: 'protection', target: id, reason });
+  }
+  retrohunt(ctx: ChangeContext, days = 30) {
+    const r = this.intel.retrohunt(days);
+    this.d.audit({ actor: ctx.actor, action: 'intel.retrohunt', category: 'protection', target: `${days} days`, after: r, reason: ctx.reason ?? null });
+    return r;
+  }
+
+  // ---- managed git hooks (item 40): core.hooksPath, with consent, remembering the previous value ----
+  gitHooksStatus() { return { installed: !!this.kvGet<string | null>('git.hooks_dir', null), dir: this.kvGet<string | null>('git.hooks_dir', null), previous: this.kvGet<string | null>('git.hooks_prev', null), current: gitConfig(['core.hooksPath']) }; }
+  installGitHooks(apiBase: string, ingestHeaderFile: string, ctx: ChangeContext) {
+    const dir = writeHookSet(this.d.dataDir, apiBase, ingestHeaderFile, this.d.cfg().git.attribution_trailer);
+    const cur = gitConfig(['core.hooksPath']);
+    if (cur !== dir) this.kvSet('git.hooks_prev', cur);
+    gitConfig(['core.hooksPath', dir]);
+    this.kvSet('git.hooks_dir', dir);
+    this.d.audit({ actor: ctx.actor, action: 'git.hooks_installed', category: 'protection', target: dir, after: { previous: cur }, reason: ctx.reason ?? null });
+    return this.gitHooksStatus();
+  }
+  removeGitHooks(ctx: ChangeContext) {
+    checkChange(ctx, ['remove the managed git hooks']);
+    const prev = this.kvGet<string | null>('git.hooks_prev', null);
+    if (prev) gitConfig(['core.hooksPath', prev]); else gitConfig(['--unset', 'core.hooksPath']);
+    this.kvSet('git.hooks_dir', null);
+    this.d.audit({ actor: ctx.actor, action: 'git.hooks_removed', category: 'protection', target: 'core.hooksPath', after: { restored: prev }, reason: ctx.reason ?? null });
+    return this.gitHooksStatus();
   }
 
   /** Periodic: discovery, intel sync, package advisory refresh, provenance retention. */

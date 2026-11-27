@@ -4,6 +4,7 @@ import { Icon, Logo, Segmented, ReasonHost, mutate } from './ui.tsx';
 import { AuditPage } from './pages/audit.tsx';
 import { GateModal, ApprovalsPage, DecisionsPage, GatePoliciesPage, NetworkControlPage } from './pages/gate.tsx';
 import { OverviewPage, LivePage } from './pages/overview.tsx';
+import { McpToolsPage, PackagesPage, ClassificationPage, AiProvidersPage, ThreatIntelPage } from './pages/supply.tsx';
 import { AgentsPage, SessionsPage, SessionDetailPage } from './pages/agents.tsx';
 import { ThreatsPage, PoliciesPage } from './pages/threats.tsx';
 import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/explore.tsx';
@@ -36,6 +37,10 @@ const NAV: { group: string; items: { id: string; label: string; icon: string }[]
   { group: 'Control', items: [
     { id: 'approvals', label: 'Approvals', icon: 'approvals' }, { id: 'decisions', label: 'Gate Decisions', icon: 'gate' },
     { id: 'gate-policies', label: 'Gate Policies', icon: 'policies' }, { id: 'network-control', label: 'Egress Control', icon: 'network' },
+  ] },
+  { group: 'Supply chain', items: [
+    { id: 'mcp-tools', label: 'MCP and Tools', icon: 'mcp' }, { id: 'packages', label: 'Packages', icon: 'files' },
+    { id: 'classification', label: 'Classification', icon: 'audit' }, { id: 'ai-providers', label: 'AI Providers', icon: 'network' }, { id: 'threat-intel', label: 'Threat Intel', icon: 'threats' },
   ] },
   { group: 'Manage', items: [
     { id: 'policies', label: 'Policies', icon: 'policies' }, { id: 'analytics', label: 'Analytics', icon: 'analytics' },
@@ -111,9 +116,14 @@ export function App() {
     case 'decisions': page = <DecisionsPage {...props} />; break;
     case 'gate-policies': page = <GatePoliciesPage {...props} />; break;
     case 'network-control': page = <NetworkControlPage {...props} />; break;
+    case 'mcp-tools': page = <McpToolsPage {...props} />; break;
+    case 'packages': page = <PackagesPage {...props} />; break;
+    case 'classification': page = <ClassificationPage {...props} />; break;
+    case 'ai-providers': page = <AiProvidersPage {...props} />; break;
+    case 'threat-intel': page = <ThreatIntelPage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <OverviewPage {...props} />;
   }
-  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'mcp-tools', 'packages', 'classification', 'ai-providers', 'threat-intel'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
 
   return (
     <div className="app">
