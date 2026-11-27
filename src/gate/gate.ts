@@ -44,6 +44,8 @@ export interface GateDeps {
   onResolved: (a: Approval) => void;
   killSession: (sessionId: string, ctx: ChangeContext) => Promise<unknown>;
   onAccessGranted?: (a: Approval, ctx: ChangeContext) => void;
+  /** WS-G: extra evidence (canaries, browser automation, forced sandbox) and absolute denials (paused session, exhausted budget) */
+  extra?: (req: ActionRequest, ev: AgentEvent) => { hits: Hit[]; hold: boolean; deny: string | null };
 }
 
 const SEV_SCORE: Record<Severity, number> = { INFO: 0, LOW: 20, MEDIUM: 45, HIGH: 70, CRITICAL: 95 };
@@ -56,7 +58,7 @@ function ruleDecision(mode: GateMode, risky: boolean, sev: Severity): Decision {
   return risky && severityAtLeast(sev, 'MEDIUM') ? 'ask' : 'allow';
 }
 
-interface Hit { rule_id: string; name: string; severity: Severity; reason: string }
+export interface Hit { rule_id: string; name: string; severity: Severity; reason: string }
 
 export class Gate {
   readonly approvals: ApprovalStore;
@@ -124,12 +126,16 @@ export class Gate {
     // 2. evaluation
     const ev = opts.event ?? eventFromAction(req);
     const hits = this.rules(ev);
+    const x = this.d.extra?.(req, ev);
+    if (x?.deny) return finish({ decision: 'deny', would_decision: 'deny', decided_by: 'rule', severity: 'HIGH', risk_score: SEV_SCORE.HIGH, rule_ids: [], policy_ids: [], reason: x.deny });
+    if (x) hits.push(...x.hits);
     const sev = maxSeverity(hits.map((h) => h.severity));
     const pol = this.d.policies.policies();
     const enforce = evaluate(pol, req, ['enforce']);
     const dry = evaluate(pol, req, ['dry_run']);
     const rd = ruleDecision(mode, risky, sev);
     let decision = enforce.winner ? mostRestrictive(enforce.winner.decision, rd) : rd;
+    if (x?.hold) decision = mostRestrictive(decision, 'ask'); // automation on a sensitive site is held in every mode
     const decided_by: DecidedBy = enforce.winner && enforce.winner.decision === decision ? 'policy' : decision !== 'allow' ? 'rule' : 'mode';
     // would_decision: with dry-run policies enforced and at least ask_on_risky: what promoting would change.
     const would = [dry.winner?.decision ?? 'allow', mode === 'observe' ? ruleDecision('ask_on_risky', risky, sev) : rd].reduce(mostRestrictive, decision);

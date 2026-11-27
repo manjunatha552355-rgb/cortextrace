@@ -30,6 +30,7 @@ import { AdapterRegistry, scanMcpConfigs, genericEvent } from '../adapters/regis
 import type { HookContext, HookDecision } from '../adapters/types.ts';
 import { normalizeOtlpLogs, normalizeOtlpMetrics, normalizeOtlpTraces } from '../adapters/otlp.ts';
 import { Detector, summaryOf, effectivePolicies } from '../detection/detector.ts';
+import { Advanced } from './advanced.ts';
 import { computeRisk } from '../detection/risk.ts';
 import { AlertManager } from '../detection/alerts.ts';
 import { DEFAULT_POLICIES, evaluatePolicies } from '../detection/policy.ts';
@@ -138,6 +139,8 @@ export class Engine extends EventEmitter {
   readonly metrics = new Metrics();
   readonly registry: AdapterRegistry;
   readonly detector: Detector;
+  /** WS-G: anomaly, canaries, usage, browser automation, rollback snapshots, sandbox */
+  readonly adv: Advanced;
   readonly alerts: AlertManager;
   readonly policies: PolicyStore;
   readonly gate: Gate;
@@ -208,6 +211,7 @@ export class Engine extends EventEmitter {
       if (next !== gateShape) { gateShape = next; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after gate change failed', { error: (e as Error).message }); } }
     });
     this.detector = new Detector(this.store, () => this.cfg());
+    this.adv = new Advanced(this);
     this.policies = new PolicyStore(this.store);
     this.policies.onIntegrityProblem = (m) => this.raiseSystemAlert('policy.integrity', 'Gate policy failed its integrity check', m);
     this.policies.reload();
@@ -240,6 +244,7 @@ export class Engine extends EventEmitter {
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
       killSession: (id, ctx) => this.killSession(id, ctx),
       onAccessGranted: (a, ctx) => this.grantAccess(a, ctx),
+      extra: (req, ev) => this.adv.gateExtra(req, ev),
     });
   }
 
@@ -485,6 +490,7 @@ export class Engine extends EventEmitter {
   private buildEvent(p: Pending): { event: AgentEvent; agent: ReturnType<Engine['resolveAgent']> } | null {
     const agent = this.resolveAgent(p);
     const labels = new Set<string>(p.security_labels ?? []);
+    this.adv.labelCanaryKeys(p.payload, labels); // fingerprints of canary keys, computed before redaction
     const extra = compileUserPatterns(this.cfg().privacy.custom_patterns);
     const payload = redactValue(p.payload ?? {}, labels, extra) as Record<string, unknown>;
     const { agent_hint: _h, adapter_id: _a, ...rest } = p;
@@ -622,6 +628,7 @@ export class Engine extends EventEmitter {
       this.trackHookWorkspace(e);
 
       const out = this.detector.analyze(e);
+      try { out.detections.push(...this.adv.analyze(e, out.detections)); } catch (err) { this.log.error('detection', 'advanced detection failed', { error: (err as Error).message }); }
       if (out.detections.length) {
         const top = out.detections.reduce((a, b) => (severityRank(b.severity) > severityRank(a.severity) ? b : a));
         e.severity = severityRank(top.severity) > severityRank(e.severity) ? top.severity : e.severity;
@@ -640,7 +647,7 @@ export class Engine extends EventEmitter {
           event_type: d.classification === 'policy_violation' ? 'policy_violation' : 'security_detection', source: 'engine',
           timestamp: e.timestamp, agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, workspace: e.workspace,
           process_id: e.process_id, severity: d.severity, correlation_id: e.event_id, risk_score: e.risk_score,
-          payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence },
+          payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence, ...(d.detection_type ? { detection_type: d.detection_type, details: d.details } : {}) },
           security_labels: [d.rule_id],
         });
         events.push({ ...detEvent, summary: d.rule_name });
@@ -754,6 +761,7 @@ export class Engine extends EventEmitter {
 
   retention() {
     const r = this.cfg().retention;
+    try { this.adv.snaps.gc(); } catch (e) { this.log.warn('rollback', 'snapshot cleanup failed', { error: (e as Error).message }); }
     const deleted = this.store.applyRetention(r.days, r.max_events);
     if (deleted) {
       this.log.info('storage', 'retention applied', { deleted });
@@ -1098,7 +1106,10 @@ export class Engine extends EventEmitter {
   }
 
   /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
-  private raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
+  userName() { return userName(); }
+  writeSecret(file: string, content: string) { writeSecretFile(file, content); }
+
+  raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     const d: Detection = {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,
       agent_type: agentType, session_id: sessionId, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
@@ -1134,6 +1145,7 @@ export class Engine extends EventEmitter {
     const { survivors } = await killTree(pids, cfg.kill.grace_s * 1000);
     if (survivors.length) this.log.warn('kill', 'processes survived the kill', { sessionId, survivors });
     this.enqueue({ event_type: 'agent_stopped', source: 'engine', agent_type: s.agent_type, adapter_id: s.agent_type, session_id: sessionId, severity: 'MEDIUM', payload: { killed: true, by: ctx.actor.id, reason: ctx.reason, pids, survivors } });
+    this.adv.afterKill(sessionId);
     return { session_id: sessionId, pids, survivors, soft: pids.length === 0 };
   }
 

@@ -113,6 +113,7 @@ export class UsageTracker {
   check(e: AgentEvent, tokens: number): RunawayHit[] {
     const c = this.cfg().cost;
     const out: RunawayHit[] = [];
+    if (Math.abs(Date.now() - e.timestamp) > 10 * 60_000) return out; // backfilled or imported history is not a live loop
     const sid = e.session_id ?? `agent:${e.agent_id}`;
     const p = e.payload as Record<string, any>;
     const now = e.timestamp;
