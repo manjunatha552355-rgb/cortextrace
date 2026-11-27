@@ -64,15 +64,12 @@ test('item 8: reversible mode restores only this session\'s placeholders, also i
   assert.equal(off.rehydrate(ph2), ph2, 'not reversible: nothing kept in memory');
 });
 
-test('item 8: redaction adds under 5 ms p95 for 32 KB bodies', () => {
+// The 5 ms p95 budget is measured in tests/perf/budgets.bench.ts (npm run bench:budgets), not in the parallel suite (INT-1).
+test('item 8: a 32 KB body with a key and an email is redacted', () => {
   const r = new SessionRedactor(() => settings());
   const filler = 'The quick brown fox jumps over the lazy dog. '.repeat(700).slice(0, 32 * 1024 - 200);
-  const body = `${filler} contact dev@example.com key ${AWS}`;
-  const lat: number[] = [];
-  for (let i = 0; i < 200; i++) { const t = performance.now(); r.redact(body); lat.push(performance.now() - t); }
-  lat.sort((a, b) => a - b);
-  const p95 = lat[Math.floor(lat.length * 0.95)]!;
-  assert.ok(p95 < 5, `p95 ${p95.toFixed(2)} ms`);
+  const out = r.redact(`${filler} contact dev@example.com key ${AWS}`);
+  assert.ok(!out.text.includes(AWS) && !out.text.includes('dev@example.com'));
 });
 
 test('item 8: a 500-sample corpus of real-format fake secrets and personal data is fully redacted', () => {

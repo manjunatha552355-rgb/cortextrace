@@ -117,3 +117,9 @@ Contracts are listed in [V2_CONTRACTS.md](V2_CONTRACTS.md). From here on, changi
 | WSA-13 | `@peculiar/x509` (MIT) is the only runtime dependency added, for the CA (M2-D9); its `@peculiar/*` subpackages, tsyringe and tslib are listed in `scripts/licenses.mjs`; a 15-line Reflect metadata shim replaces reflect-metadata | no hand-written X.509/Name Constraints encoder; licence allowed |
 | WSA-14 | The WS-A migration (`vaults`, `secret_refs`, `issued_tokens`, `correlation_exceptions`, `raw_key_findings`) is the last entry of `MIGRATIONS` at the time of writing | integrator renumbers when merging |
 | WSA-15 | The Secrets screen is one page with tabs (references, live tokens, vaults, raw keys, redaction, exposure) | one place for the whole secrets story; the Integrations screen of WS-F can link to the Vaults tab |
+
+## Integration (v2/integration)
+
+| ID | Decision | Why |
+|---|---|---|
+| INT-1 | Wall-clock latency budgets (gate p99 < 15 ms, redaction p95 < 5 ms) are measured by `npm run bench:budgets` (tests/perf/budgets.bench.ts: one process, warm-up, 5,000 / 1,000 samples) and checked at every milestone gate; the functional tests keep the behaviour checks without timing asserts | root cause of two intermittent failures: `node --test` runs test files concurrently and other worktrees loaded the machine, so the in-suite p99 measured the scheduler; measured alone the values are 0.9 ms and 1.1 ms. Not a retry or a looser limit: the budgets are unchanged and still fail the gate |

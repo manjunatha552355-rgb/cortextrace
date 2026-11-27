@@ -31,6 +31,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tests/*.test.ts\" \"tests/contracts/*.test.ts\"",
     "bench": "node tests/perf/ingest.bench.ts",
+    "bench:budgets": "node tests/perf/budgets.bench.ts",
     "e2e": "node scripts/build.mjs && node scripts/e2e.mjs",
     "icons": "electron scripts/icons.cjs",
     "licenses": "node scripts/licenses.mjs",
