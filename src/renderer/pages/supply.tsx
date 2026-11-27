@@ -32,7 +32,7 @@ function useAct() {
   return { act, banner };
 }
 
-const ZW = /[​-‏ -‮⁠-⁤⁦-⁩﻿\u{e0000}-\u{e007f}]/gu;
+const ZW = new RegExp('[\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]', 'gu');
 /** Invisible characters shown as visible markers (items 10 and 14). */
 export function Visible({ text }: { text: string }) {
   const parts: ReactNode[] = [];
