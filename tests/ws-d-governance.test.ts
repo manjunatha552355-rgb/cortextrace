@@ -303,7 +303,7 @@ test('item 81: encrypted backup to local and replica stores, tamper detected, re
       const drill = e.gov.backups.drill();
       assert.equal(drill.ok, true, drill.detail);
       assert.ok(drill.verify!.checked > 0);
-      assert.ok(e.gov.backups.runs().some((x) => x.type === 'endpoint_logs' && x.verified));
+      assert.ok(e.gov.backups.runs().some((x: any) => x.type === 'endpoint_logs' && x.verified));
       assert.throws(() => e.gov.backups.deleteBackup(key, desk()), /separation of duties/, 'the production admin cannot delete backups');
       assert.ok(e.gov.backups.local.get(key));
       e.gov.backups.run(); e.gov.backups.run();
@@ -316,9 +316,8 @@ test('item 81: encrypted backup to local and replica stores, tamper detected, re
 test('item 81: a failed backup alerts and never deletes audit data', async () => {
   await withEngine(async (e) => {
     const before = e.audit.head().seq;
-    e.store.db.exec('PRAGMA query_only = 1');
+    (e.gov.keys as any).backupKey = () => { throw new Error('disk full'); };
     const r = e.gov.backups.run();
-    e.store.db.exec('PRAGMA query_only = 0');
     assert.equal(r.status, 'failed');
     assert.ok(e.store.listAlerts({ limit: 10 }).some((a) => a.rule_id === 'backup.failed'));
     assert.ok(e.audit.head().seq >= before);
