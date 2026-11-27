@@ -162,6 +162,8 @@ export const configSchema = z.object({
       auto_rollback_multiplier: z.number().min(1).max(100).default(3),
     }).prefault({}),
   }).prefault({}),
+  /** item 31: strict also denies signals to the process and requires an uninstall token on managed devices */
+  self_protect: z.object({ level: z.enum(['standard', 'strict']).default('standard') }).prefault({}),
   policy: z.object({
     /** where policy files are authored and linted; they are never loaded live from here (D5) */
     dir: z.string().max(1024).nullable().default(null),
@@ -239,6 +241,7 @@ export function weakenings(a: Config, b: Config): string[] {
   if (SELF[b.approvals.self_approval] > SELF[a.approvals.self_approval]) w.push('widen self-approval');
   if (a.approvals.require_reason && !b.approvals.require_reason) w.push('stop requiring reasons for approvals');
   if (b.kill.respawn_block_min < a.kill.respawn_block_min) w.push('shorten the block after a kill');
+  if (a.self_protect.level === 'strict' && b.self_protect.level !== 'strict') w.push('lower the self-protection level');
   if (a.kill.fleet_requires_second_approver && !b.kill.fleet_requires_second_approver) w.push('drop the second approver for fleet-wide kills');
   if (a.fleet.server_url && a.fleet.server_url !== b.fleet.server_url) w.push('change or remove the fleet server');
   if (b.fleet.rollout.auto_rollback_multiplier > a.fleet.rollout.auto_rollback_multiplier) w.push('make automatic rollout rollback less sensitive');

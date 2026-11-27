@@ -144,3 +144,23 @@ export function deviceHandlers(d: { tenancy: Tenancy; pki: () => Pki }): Record<
 export async function touchDevice(q: Q, deviceId: string, now: number) {
   await q('UPDATE devices SET last_seen = $2 WHERE device_id = $1 AND (last_seen IS NULL OR last_seen < $3)', [deviceId, now, now - 60_000]);
 }
+
+// ---------- item 31: uninstall tokens (the HTTP routes are a contract change request; the service is ready) ----------
+export const UNINSTALL_TOKEN_TTL_MS = 30 * 60_000;
+
+/** Issues a one-time, time-limited uninstall token for one device; stored hashed, shown once, audited. */
+export async function issueUninstallToken(ctx: Pick<Ctx, 'q' | 'audit' | 'app' | 'principal'>, deviceId: string, reason: string) {
+  const dev = (await ctx.q('SELECT device_id FROM devices WHERE device_id = $1', [deviceId]))[0];
+  if (!dev) throw notFound('device not found');
+  const now = ctx.app.now();
+  const token = randomToken('ctu_');
+  await ctx.q('INSERT INTO uninstall_tokens (token_hash, device_id, issued_by, reason, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6)', [sha256(token), deviceId, ctx.principal.id, reason, now, now + UNINSTALL_TOKEN_TTL_MS]);
+  await ctx.audit({ action: 'device.uninstall_token_issued', category: 'protection', target: deviceId, subject: deviceId, reason, after: { expires_at: now + UNINSTALL_TOKEN_TTL_MS } });
+  return { token, expires_at: now + UNINSTALL_TOKEN_TTL_MS };
+}
+
+/** Called with the device's own certificate identity: valid for that device only, once, before it expires. */
+export async function consumeUninstallToken(q: Q, deviceId: string, token: string, now: number): Promise<boolean> {
+  const r = await q('UPDATE uninstall_tokens SET used_at = $3 WHERE token_hash = $1 AND device_id = $2 AND used_at IS NULL AND expires_at > $3 RETURNING 1', [sha256(token), deviceId, now]);
+  return r.length === 1;
+}

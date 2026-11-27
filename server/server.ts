@@ -80,6 +80,11 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         }
         // half-way through its life an unanswered approval escalates one level (shown in the inbox, pushed on the stream)
         await q(`UPDATE approvals SET escalation_level = 1 WHERE status = 'pending' AND escalation_level = 0 AND $1 >= created_at + (expires_at - created_at) / 2`, [now]);
+        // item 31: a device silent for more than 15 minutes is flagged once (heartbeat every 60 s); it clears when the device is seen again
+        for (const d of await q(`UPDATE devices SET protection = 'degraded', protection_reason = 'silent for more than 15 minutes' WHERE status = 'active' AND protection = 'protected' AND last_seen < $1 RETURNING device_id`, [now - 15 * 60_000])) {
+          await store.appendAudit({ actor: sys, action: 'device.silent', category: 'protection', target: d.device_id, subject: d.device_id, tenant_id: t, reason: 'no heartbeat for 15 minutes', after: { severity: 'HIGH' } });
+        }
+        await q(`UPDATE devices SET protection = 'protected', protection_reason = NULL WHERE protection = 'degraded' AND protection_reason LIKE 'silent%' AND last_seen >= $1`, [now - 15 * 60_000]);
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
         await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);

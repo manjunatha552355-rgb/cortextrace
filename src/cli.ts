@@ -24,6 +24,12 @@ const { values, positionals } = parseArgs({
     event: { type: 'string' },
     out: { type: 'string' },
     json: { type: 'boolean', default: false },
+    enrol: { type: 'boolean', default: false },
+    server: { type: 'string' },
+    token: { type: 'string' },
+    'ca-file': { type: 'string' },
+    'publisher-key': { type: 'string' },
+    'current-sequence': { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
   },
 });
@@ -34,6 +40,10 @@ const HELP = `cortextrace (headless)
   cortextrace audit verify [--json]    recompute the audit chain; check local and signed remote anchors
                                        exit code 0 = verified, 2 = verification failed
   cortextrace audit export --out FILE  write the audit chain as JSONL
+  cortextrace engine --enrol --server https://fleet.example --token TOKEN [--ca-file ca.pem]
+                                       enrol this device with a fleet server (token is used once, never stored)
+  cortextrace verify <file> --publisher-key key.pub.pem
+                                       verify a release artefact against its signed provenance
   cortextrace device-id                print this installation's device id (for anchor receiver provisioning)
   cortextrace run [--agent TYPE] -- <command> [args]
                                        run an agent through the egress proxy (per-session credential)
@@ -60,7 +70,20 @@ if (values.help) {
   process.exit(0);
 }
 
-if (cmd === 'engine') {
+if (values.enrol) {
+  if (!values.server || !values.token) throw new Error('usage: cortextrace engine --enrol --server https://fleet.example --token TOKEN [--ca-file ca.pem]');
+  const { FleetClient } = await import('./fleet/client.ts');
+  const { fleetDir } = await import('./fleet/link.ts');
+  const os = await import('node:os');
+  const { VERSION } = await import('./core/engine.ts');
+  const plat = os.platform();
+  const c = await FleetClient.enrol(fleetDir(dataDir), {
+    server_url: values.server, token: values.token, ca_pem: values['ca-file'] ? readFileSync(values['ca-file'], 'utf8') : undefined,
+    device: { hostname: os.hostname(), os: plat === 'win32' ? 'windows' : plat === 'darwin' ? 'macos' : 'linux', os_version: os.release(), arch: os.arch(), hardware_serial_sha256: null, engine_version: VERSION, sensor_version: null },
+  });
+  new ConfigStore(dataDir).update({ fleet: { server_url: values.server } });
+  console.log(`enrolled as device ${c.state.device_id} in tenant ${c.state.tenant_id}; certificate valid until ${new Date(c.state.not_after).toISOString()}`);
+} else if (cmd === 'engine') {
   const rt = await startRuntime({ dataDir, collectors: !values['no-collectors'], headless: true });
   const c = rt.engine.cfg();
   console.log(`Cortextrace engine running
@@ -79,6 +102,16 @@ if (cmd === 'engine') {
       process.exit(0);
     });
   }
+} else if (cmd === 'verify') {
+  // cortextrace verify <file> --publisher-key key.pub.pem [--current-sequence N]; reads <file>.provenance.json
+  const file = sub;
+  if (!file || !values['publisher-key']) throw new Error('usage: cortextrace verify <file> --publisher-key <public key PEM>');
+  const { verifyArtifact } = await import('./fleet/artifact.ts');
+  const { readFileSync } = await import('node:fs');
+  const { createPublicKey } = await import('node:crypto');
+  const r = verifyArtifact(file, JSON.parse(readFileSync(`${file}.provenance.json`, 'utf8')), { publisher: createPublicKey(readFileSync(String(values['publisher-key']), 'utf8')), current_sequence: Number(values['current-sequence'] ?? 0) });
+  console.log(r.ok ? `VERIFIED ${file}` : `FAILED ${file}: ${r.error}`);
+  if (!r.ok) process.exitCode = 1;
 } else if (cmd === 'audit' && (sub === 'verify' || sub === 'export')) {
   const cfg = new ConfigStore(dataDir).current;
   const store = new Store(join(dataDir, 'cortextrace.db'));
