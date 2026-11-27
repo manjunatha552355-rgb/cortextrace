@@ -7,6 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { ConfigStore, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
+import { ComplianceService } from '../compliance/service.ts';
+import { MarketplaceService } from '../marketplace/service.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
 import { killTree } from '../gate/kill.ts';
 import { ACTION_TARGET_MAX, actionFromEvent, actionRequestSchema, type ActionInput, type ActionRequest } from '../gate/action.ts';
@@ -140,6 +142,8 @@ export class Engine extends EventEmitter {
   readonly detector: Detector;
   readonly alerts: AlertManager;
   readonly policies: PolicyStore;
+  readonly compliance: ComplianceService;
+  readonly marketplace: MarketplaceService;
   readonly gate: Gate;
   readonly egress: EgressPolicy;
   readonly proxy: EgressProxy;
@@ -212,6 +216,8 @@ export class Engine extends EventEmitter {
     this.policies.onIntegrityProblem = (m) => this.raiseSystemAlert('policy.integrity', 'Gate policy failed its integrity check', m);
     this.policies.reload();
     this.gate = this.makeGate(); // closures reach alerts/audit lazily
+    this.marketplace = new MarketplaceService(this);
+    this.compliance = new ComplianceService(this, opts.dataDir, () => this.marketplace.activeMappings());
     this.egress = new EgressPolicy(this.store);
     this.proxy = new EgressProxy({
       decide: (sess, host, port, url) => this.egressDecide(sess, host, port, url),
@@ -317,6 +323,7 @@ export class Engine extends EventEmitter {
     every(this.cfg().audit.anchor_interval_s * 1000, () => this.anchorAudit());
     every(60_000, () => void this.shipAnchors());
     every(24 * 3600_000, () => void this.verifyAudit());
+    every(24 * 3600_000, () => { if (!this.stopped) void this.compliance.snapshotAll().catch((e: Error) => { if (!this.stopped) this.log.warn('compliance', 'daily snapshot failed', { error: e.message }); }); });
     every(this.cfg().monitoring.discovery_interval_ms, () => this.discoverInstalled());
     every(3600_000, () => this.retention());
     every(24 * 3600_000, () => this.integrity());
@@ -1098,6 +1105,9 @@ export class Engine extends EventEmitter {
   }
 
   /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
+  /** For services of this engine (marketplace revocations) */
+  systemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'HIGH') { this.raiseSystemAlert(ruleId, title, reason, severity); }
+
   private raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     const d: Detection = {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,

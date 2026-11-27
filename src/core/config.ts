@@ -163,6 +163,19 @@ export const configSchema = z.object({
     learn_started_at: z.number().int().nullable().default(null),
     block_doh: z.boolean().default(true),
   }).prefault({}),
+  /** WS-I item 36: community rule packs. Nothing is fetched until source_url is set; a pack is loaded only if signed by a trusted key. */
+  marketplace: z.object({
+    /** https URL or local path of a signed rule pack index; empty = not configured (no network use) */
+    source_url: z.string().max(2048).default(''),
+    /** third-party content is never updated without a person (item 36); turning this on is a weakening change */
+    auto_update: z.boolean().default(false),
+    /** publisher keys the admin has pinned (key id + raw Ed25519 public key); adding one is a weakening change */
+    trusted_keys: z.array(z.strictObject({ key_id: z.string().regex(/^ed25519-[0-9a-f]{32}$/), public_key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/), label: z.string().max(100).default('') })).max(50).default([]),
+  }).prefault({}),
+  /** WS-I item 29: which framework mappings appear in the compliance view (informational, not legal advice) */
+  compliance: z.object({
+    frameworks: z.array(z.string().regex(/^[a-z0-9_]{2,32}$/)).max(50).default(['iso27001', 'soc2', 'eu_ai_act', 'nist_ai_rmf', 'dpdp']),
+  }).prefault({}),
   ui: z.object({
     theme: z.enum(['system', 'light', 'dark']).default('system'),
     start_on_login: z.boolean().default(false),
@@ -229,6 +242,8 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.approvals.require_reason && !b.approvals.require_reason) w.push('stop requiring reasons for approvals');
   if (b.kill.respawn_block_min < a.kill.respawn_block_min) w.push('shorten the block after a kill');
   if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
+  if (addsTo(a.marketplace.trusted_keys, b.marketplace.trusted_keys)) w.push('trust a new rule pack publisher key');
+  if (!a.marketplace.auto_update && b.marketplace.auto_update) w.push('auto-install third-party rule pack updates');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
   return w;

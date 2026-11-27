@@ -53,6 +53,8 @@ export const packIndexSchema = z.strictObject({
     url: z.string().min(1).max(2048),
     /** envelope sha256 of the pack, so the index pins the exact pack */
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    /** display data asserted by the publisher or the mirror (no telemetry is collected by this app) */
+    rating: z.number().min(0).max(5).optional(), downloads: z.number().int().nonnegative().optional(),
   })).max(5000),
   /** packs withdrawn upstream (harmful or broken); applies only to packs signed by the same key as this index */
   revoked: z.array(z.strictObject({ pack_id: z.string().max(64), versions: z.array(z.string().max(32)).min(1).max(100), reason: z.string().min(1).max(1000) })).max(5000).default([]),
@@ -108,8 +110,8 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  */
 export function sigmaToPolicy(yamlText: string, id: string): { policy: Policy | null; errors: string[] } {
   const docs = parseAllDocuments(yamlText);
-  const d = Array.isArray(docs) ? docs[0] : docs;
-  if (!d || (Array.isArray(docs) && docs.length !== 1)) return { policy: null, errors: ['expected exactly one YAML document'] };
+  if (docs.length !== 1) return { policy: null, errors: ['expected exactly one YAML document'] };
+  const d = docs[0]!;
   if (d.errors.length) return { policy: null, errors: d.errors.map((e) => e.message) };
   let raw: unknown;
   try { raw = d.toJS({ maxAliasCount: 50 }); } catch (e) { return { policy: null, errors: [(e as Error).message] }; }
