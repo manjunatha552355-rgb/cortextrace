@@ -4,6 +4,7 @@ import { userInfo } from 'node:os';
 import { gunzip, inflate as inflateFn } from 'node:zlib';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { WSG_ROUTES } from './wsg-routes.ts';
 import { HttpError, VERSION, type Engine } from '../core/engine.ts';
 import { SEVERITIES, EVENT_TYPES, AGENT_EVENT_TYPES, DATA_CLASSES, DECISIONS, type EventType } from '../core/schema.ts';
 import { OPENAPI } from './openapi.ts';
@@ -18,7 +19,7 @@ import { OPENAPI } from './openapi.ts';
  */
 type Router = 'meta' | 'ingest' | 'read' | 'control';
 
-interface Route {
+export interface Route {
   method: 'GET' | 'POST';
   pattern: RegExp;
   router: Router;
@@ -155,6 +156,7 @@ export const ROUTES: Route[] = [
       return engine.closeProxySession(decodeURIComponent(params[0]!), b.data.token);
     },
   },
+  ...WSG_ROUTES,
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
   // ---- control router (headless socket only): kill and policy apply ----
   {

@@ -237,6 +237,18 @@ export class Advanced {
     }
   }
 
+  /** Native messaging host report from the browser extension: records the action and says whether it may proceed. */
+  browserReport(b: { url_host: string; action: BrowserAction['action']; field_types: string[]; browser: string; automated: boolean }) {
+    const cfg = this.eng.cfg();
+    const host = b.url_host.toLowerCase();
+    const a: BrowserAction = { url_host: host, action: b.action, automated: b.automated, automation: 'extension', sensitive_domain: isSensitive(host, cfg.browser.sensitive_domains), field_types: b.field_types };
+    const finds = browserFindings(a, cfg.browser.block_automation_on_sensitive);
+    const block = finds.some((f) => f.hold);
+    this.eng.enqueue({ event_type: 'browser_action', source: 'engine', agent_type: `browser-${b.browser}`, adapter_id: `browser-${b.browser}`, severity: block ? 'HIGH' : 'INFO', payload: a } as any);
+    if (block) this.eng.raiseSystemAlert('browser.automation_blocked', 'Browser automation blocked on a sensitive site', `${finds[0]!.reason} (${b.browser} extension).`, 'HIGH', null, `browser-${b.browser}`);
+    return { allow: !block, reason: block ? finds.find((f) => f.hold)!.reason : null };
+  }
+
   // item 38
   canaryList() { return this.canaries.list().map(({ match: _m, ...c }) => c); }
 
