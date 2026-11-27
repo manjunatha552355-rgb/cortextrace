@@ -76,7 +76,7 @@ export const BUILTIN_MAPPING_TEXT: string[] = [
   + ctl('A.5.34', 'Privacy and protection of PII', 'Prompt and tool output content is redacted or not stored by default.', ['privacy.redaction'])
   + ctl('A.8.3', 'Information access restriction', 'Agent actions are gated by policy before they run.', ['gate.enforcement', 'gate.policies'])
   + ctl('A.8.5', 'Secure authentication', 'Role bindings and single sign-on for operators (managed mode).', ['access.roles'])
-  + ctl('A.8.10', 'Information deletion', 'Retention is configured and applied.', ['retention.policy:90'])
+  + ctl('A.8.10', 'Information deletion', 'Retention is configured and applied.', ['retention.policy'])
   + ctl('A.8.15', 'Logging', 'Activity logs and a tamper-evident audit log are kept.', ['sessions.logs', 'audit.integrity'])
   + ctl('A.8.16', 'Monitoring activities', 'Monitoring covers agents; detections and alerts are handled.', ['monitoring.coverage', 'detection.rules', 'alerts.handling'])
   + ctl('A.8.20', 'Networks security', 'Agent network access is limited by an egress allowlist.', ['egress.control']),
@@ -104,7 +104,7 @@ export const BUILTIN_MAPPING_TEXT: string[] = [
   + ctl('S.6', 'Consent and withdrawal', 'Consent records exist and withdrawals are handled.', ['consent.records'])
   + ctl('S.8(5)', 'Reasonable security safeguards', 'Content is redacted; egress is limited; the audit log is tamper-evident.', ['privacy.redaction', 'egress.control', 'audit.integrity'])
   + ctl('S.8(6)', 'Intimation of a personal data breach', 'Breach-related events are logged and alerted.', ['breach.logs'])
-  + ctl('S.8(7)', 'Erasure when the purpose is served', 'Retention is configured and applied.', ['retention.policy:30']),
+  + ctl('S.8(7)', 'Erasure when the purpose is served', 'Retention is configured and applied.', ['retention.policy']),
 ];
 
 export function builtinMappings(): Mapping[] {

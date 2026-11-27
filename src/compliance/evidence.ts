@@ -37,7 +37,7 @@ function silentRange(db: Db, from: number, to: number, table = 'events', col = '
   const d0 = Math.floor(from / DAY), d1 = Math.floor(to / DAY);
   let silent = 0, first: number | undefined, last: number | undefined;
   for (let d = d0; d <= d1; d++) if (!have.has(d)) { silent++; first ??= d * DAY; last = (d + 1) * DAY - 1; }
-  return { days: d1 - d0 + 1, silent, first, last };
+  return { days: d1 - d0 + 1, silent, first: first == null ? undefined : Math.max(first, from), last: last == null ? undefined : Math.min(last, to) };
 }
 
 const notEnabled = (why: string, from: number, to: number) => res('gap', why, {}, {}, { gap_from: from, gap_to: to });
@@ -72,6 +72,7 @@ export const CHECKS: Record<EvidenceId, Check> = {
     const times = rows.filter((r) => r.acked_at != null).map((r) => num(r.acked_at) - num(r.first_ts)).sort((a, b) => a - b);
     const median = times.length ? times[Math.floor(times.length / 2)]! : null;
     const metrics = { alerts: rows.length, open, handled: rows.length - open, median_time_to_acknowledge_s: median == null ? null : Math.round(median / 1000) };
+    if (engine.cfg().monitoring.paused && !rows.length) return notEnabled('Monitoring is paused, so no alerts can be raised.', from, to);
     if (!rows.length) return res('met', 'No alerts in the period; alerting is active.', metrics, { alerts: rows });
     return open === 0 ? res('met', `${rows.length} alert(s), all acknowledged or suppressed.`, metrics, { alerts: rows })
       : res(open === rows.length ? 'gap' : 'partial', `${open} of ${rows.length} alert(s) are still open.`, metrics, { alerts: rows });
@@ -90,8 +91,9 @@ export const CHECKS: Record<EvidenceId, Check> = {
     const inPeriod = num(one(engine.store.db, 'SELECT COUNT(*) n FROM audit_log WHERE ts BETWEEN ? AND ?', from, to).n);
     const metrics = { chain_ok: v.ok, entries_checked: v.checked, entries_in_period: inPeriod, head_seq: v.head_seq, remote_anchored: !!v.remote && v.remote.checked > 0 };
     if (!v.ok) return res('gap', `Audit log verification FAILED: ${v.problems[0]?.message ?? 'unknown problem'}`, metrics);
-    return v.remote && v.remote.checked > 0 ? res('met', `Audit chain verified (${v.checked} entries) with remote anchors.`, metrics)
-      : res('partial', `Audit chain verified (${v.checked} entries); no remote anchor, so truncation by a local attacker is not independently detectable.`, metrics);
+    const anchored = (v.remote && v.remote.checked > 0) || engine.audit.anchors(0).length > 0;
+    return anchored ? res('met', `Audit chain verified (${v.checked} entries) and anchored outside the table${v.remote?.checked ? ' and at a remote receiver' : ''}.`, metrics)
+      : res('partial', `Audit chain verified (${v.checked} entries) but no anchor exists yet, so truncation is not independently detectable.`, metrics);
   },
 
   'sessions.logs': ({ engine, from, to }) => {
@@ -168,13 +170,14 @@ export const CHECKS: Record<EvidenceId, Check> = {
   'privacy.redaction': ({ engine }) => {
     const p = engine.cfg().privacy;
     const metrics = { prompts: p.prompts, tool_output: p.tool_output, custom_patterns: p.custom_patterns.length };
-    return p.prompts === 'full' ? res('partial', 'Full prompt text is stored; secrets are still redacted by the built-in patterns.', metrics) : res('met', `Prompts are stored as ${p.prompts}; secrets are redacted before storage.`, metrics);
+    if (p.prompts === 'full') return res('gap', 'Full prompt text is stored, so data minimisation cannot be shown (secrets are still redacted by the built-in patterns).', metrics);
+    return p.prompts === 'redacted' ? res('partial', 'Redacted prompt text is stored; content is kept, secrets are masked.', metrics) : res('met', 'Prompts are stored as metadata only; secrets are redacted before storage.', metrics);
   },
 
   'retention.policy': ({ engine, min }) => {
     const r = engine.cfg().retention;
     const metrics = { retention_days: r.days, max_events: r.max_events, required_days: min ?? null };
-    if (min != null && r.days < min) return res('partial', `Records are kept ${r.days} days; this control expects at least ${min}.`, metrics);
+    if (min != null && r.days < min) return res(r.days < min / 2 ? 'gap' : 'partial', `Records are kept ${r.days} days; this control expects at least ${min}.`, metrics);
     return res('met', `Records are kept ${r.days} days (maximum ${r.max_events} events).`, metrics);
   },
 
@@ -193,6 +196,7 @@ export const CHECKS: Record<EvidenceId, Check> = {
   },
 
   'breach.logs': ({ engine, from, to }) => {
+    if (engine.cfg().monitoring.paused) return notEnabled('Monitoring is paused, so breach-related events are not being recorded.', from, to);
     const db = engine.store.db;
     const crit = all(db, 'SELECT alert_id, first_ts, rule_id, severity, agent_type, status FROM alerts WHERE severity >= 3 AND last_ts BETWEEN ? AND ? LIMIT ?', from, to, RECORD_CAP)
       .map((r): Row => ({ ...r, severity: SEV[num(r.severity)] ?? String(r.severity) }));
