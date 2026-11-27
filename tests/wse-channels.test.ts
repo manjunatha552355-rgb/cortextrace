@@ -321,7 +321,7 @@ test('item 26: digest mode sends one summary for low and medium alerts; quiet ho
     e.store.db.prepare(`UPDATE wse_deliveries SET created_at = created_at - 7200000 WHERE status = 'digest'`).run();
     await e.connectors.notify.pump();
     assert.equal(posted.length, 2);
-    assert.match(JSON.stringify(posted[1]), /digest: d+ alert/);
+    assert.match(JSON.stringify(posted[1]), /digest: [0-9]+ alert/);
     // quiet hours: everything below HIGH waits
     const h = new Date().getHours();
     e.config.update({ notify: { quiet_hours: { start: h, end: (h + 1) % 24 } } });
