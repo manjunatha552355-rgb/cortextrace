@@ -44,6 +44,13 @@ const BROWSER_TOOL = /^(?:browser|playwright|puppeteer|computer)[_.-]|mcp__(?:pl
 
 /** Maps a normalised event to the action it represents, or null when the event is not something the gate decides. */
 export function actionFromEvent(e: AgentEvent): ActionRequest | null {
+  const r = actionOf(e);
+  // Payload strings are capped at 4096 plus a truncation marker; the gate target limit is 4096. A padded command must
+  // still be decided (and recorded), never rejected by validation (red-team RT-GATE-04).
+  return r && r.target.length > 4096 ? { ...r, target: r.target.slice(0, 4096) } : r;
+}
+
+function actionOf(e: AgentEvent): ActionRequest | null {
   const p = e.payload as Record<string, any>;
   const base = {
     agent_type: e.agent_type, session_id: e.session_id, workspace: e.workspace, tool_name: typeof p.tool_name === 'string' ? p.tool_name : null,
