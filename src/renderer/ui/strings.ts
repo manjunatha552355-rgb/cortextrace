@@ -179,6 +179,7 @@ export const STRINGS_EN = {
   'secrets.exp.blocked': 'Destination blocked',
   'secrets.exp.killed': 'Session killed',
   'secrets.exp.expected': 'Exception created for 30 days',
+  'secrets.lifetime': 'Token lifetime', 'secrets.lifetime.session': 'This session only (up to {s} s)', 'secrets.lifetime.minutes': '{m} minutes',
   'secrets.toast': '{n} secret(s) or personal value(s) were removed from your prompt',
 } as const;
 export type StringKey = keyof typeof STRINGS_EN;
