@@ -80,7 +80,7 @@ const CATEGORY_TYPES: Record<string, EventType[]> = {
 const OS_PRODUCTS = ['windows', 'linux', 'macos'];
 
 // ---------- compiled form ----------
-type Value = string | number | null;
+type Value = string | number | boolean | null;
 type Pred = (e: AgentEvent) => boolean;
 export interface CompiledSigma {
   id: string; title: string; level: Severity; description: string; event_types: EventType[] | null;
@@ -194,7 +194,7 @@ export function importSigma(yamlText: string, fieldMap: Record<string, string> =
   const fields: string[] = [];
   const fail = (m: string): SigmaImport => ({ rule: null, problems: [m], unmapped_fields: [], yaml: yamlText });
   if (yamlText.length > 64 * 1024) return fail('rule larger than 64 KB');
-  const d = parseDocument(yamlText, { maxAliasCount: 50, uniqueKeys: true });
+  const d = parseDocument(yamlText, { uniqueKeys: true });
   if (d.errors.length) return fail(`YAML: ${d.errors[0]!.message}`);
   let doc: any;
   try { doc = d.toJS({ maxAliasCount: 50 }); } catch (e) { return fail(`YAML: ${(e as Error).message}`); }
