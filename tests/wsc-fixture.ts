@@ -20,6 +20,7 @@ export interface Fixture {
   tenants: { a: string; b: string };
   api(method: string, path: string, o?: { token?: string; key?: string; body?: unknown; device?: Dev; headers?: Record<string, string>; idem?: string | false; cert?: string | null }): Promise<{ status: number; body: any; headers: Record<string, string> }>;
   user(tenant: string, roles: Role[], id?: string, email?: string): Promise<{ token: string; user_id: string }>;
+  stepUp(token: string): Promise<void>;
   device(tenant: string, o?: { tags?: string[]; groups?: string[]; hostname?: string }): Promise<Dev>;
   close(): Promise<void>;
 }
@@ -30,7 +31,7 @@ export async function fixture(over: Record<string, unknown> = {}): Promise<Fixtu
   await db.migrate();
   const config = serverConfigSchema.parse({ tenancy: { mode: 'multi' }, public_url: 'https://fleet.test', data_dir: './data-test', ...over });
   const clock = { now: Date.now() };
-  const srv = await createFleetServer({ config, db, kek: randomBytes(32), now: () => clock.now, pki: await pki(), log: () => {} });
+  const srv = await createFleetServer({ config, db, kek: randomBytes(32), now: () => clock.now, pki: await pki(), log: (l, m, d) => { if (process.env.WSC_LOG) console.error(l, m, JSON.stringify(d)); } });
   const mk = (n: string) => srv.tenancy.create(db, { name: n, region: 'eu', parent_tenant_id: null, quotas: {} }, 'test', `t_${n}`);
   const tenants = { a: await mk('a'), b: await mk('b') };
   let n = 0;
@@ -54,6 +55,7 @@ export async function fixture(over: Record<string, unknown> = {}): Promise<Fixtu
         return { token: s.token, user_id: id };
       });
     },
+    async stepUp(token) { await db.tx(tenants.a, (q) => q('UPDATE console_sessions SET step_up_at = $2, last_seen = $2 WHERE token_hash = $1', [sha256(token), clock.now])); },
     async device(tenant, o = {}) {
       const id = randomId('d_');
       const fp = sha256(`fp:${id}`);

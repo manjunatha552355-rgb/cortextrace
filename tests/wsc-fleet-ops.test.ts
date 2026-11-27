@@ -84,7 +84,10 @@ test('bundles: signed with the tenant key, content addressed, sequence rises, ta
     assert.equal(st.status, 204);
     const d = await fx.api('GET', `/v2/devices/${dev.device_id}`, { token: admin.token });
     assert.equal(d.body.bundle_sha256, b1.body.sha256);
-    // an old, built bundle can no longer start a rollout once a newer one exists
+    // b1 completes (applied, soaked), then b2 may roll out
+    fx.clock.now += 601_000;
+    await fx.db.tx(fx.tenants.a, (q) => q('UPDATE devices SET last_seen = $1', [fx.clock.now]));
+    await fx.srv.tick();
     assert.equal((await fx.api('POST', `/v2/bundles/${b2.body.bundle_id}/rollout`, { token: admin.token, body: { stages: [{ percent: 100 }] } })).status, 200);
     // rollback re-signs the previous content with a HIGHER sequence
     const rb = await fx.api('POST', `/v2/bundles/${b2.body.bundle_id}/rollback`, { token: admin.token, body: { reason: 'bad' } });
@@ -192,7 +195,7 @@ async function fleet(fx: Fixture, n: number, tags: string[] = ['fleet']) {
 }
 
 test('fleet kill: above 10 devices needs typed confirmation and a second approver who is not the issuer; devices get one signed command each', async () => {
-  const { fx, dev, keys } = await setup();
+  const { fx, admin, dev, keys } = await setup();
   try {
     const r1 = await fx.user(fx.tenants.a, ['responder'], 'u_r1');
     const r2 = await fx.user(fx.tenants.a, ['responder'], 'u_r2');
@@ -236,7 +239,7 @@ test('fleet kill: above 10 devices needs typed confirmation and a second approve
     // a single kill needs no second approver
     const one = await fx.api('POST', '/v2/commands', { token: r1.token, body: { type: 'kill', selector: { device_ids: [devs[0]!.device_id] }, reason: 'one' } });
     assert.equal(one.body.status, 'queued');
-    const acts = await fx.api('GET', '/v2/audit?category=protection', { token: r1.token });
+    const acts = await fx.api('GET', '/v2/audit?category=protection', { token: admin.token });
     assert.ok(acts.body.items.some((a: any) => a.action === 'command.kill.issued'));
     assert.ok(acts.body.items.some((a: any) => a.action === 'command.approved'));
   } finally { await fx.close(); }
@@ -260,10 +263,11 @@ test('commands: wipe needs a second approver and has a 10-minute cancel window; 
     assert.equal(can.status, 200);
     assert.equal(can.body.status, 'cancelled');
     fx.clock.now += 11 * 60_000;
+    await fx.stepUp(r1.token);
     assert.equal((await fx.api('GET', '/v2/devices/self/commands', { device: d })).body.commands.length, 0);
     // a lock expires after its lifetime
     const lock = await fx.api('POST', '/v2/commands', { token: r1.token, body: { type: 'lock', selector: { device_ids: [d.device_id] }, reason: 'brb', expires_in_s: 60 } });
-    assert.equal((await fx.api('GET', '/v2/devices/self/commands', { device: d })).body.commands.length, 1);
+    assert.equal((await fx.api('GET', '/v2/devices/self/commands', { device: d })).body.commands.length, 1, JSON.stringify(lock.body));
     fx.clock.now += 61_000;
     assert.equal((await fx.api('GET', '/v2/devices/self/commands', { device: d })).body.commands.length, 0);
     await fx.srv.tick();
@@ -395,9 +399,9 @@ test('query: filters, aggregation, time bound, cost guard with confirmation, RLS
     const now = fx.clock.now;
     const rows = 30_000;
     await fx.db.tx(fx.tenants.a, (q) => q(`INSERT INTO events (event_id, ts, device_id, user_id, agent_type, session_id, event_type, sev, summary, doc)
-      SELECT 'e' || g, $1 - (g * 86400000 * 30 / $2), 'dev' || (g % 50), 'u' || (g % 5), (ARRAY['claude-code','cursor','codex'])[1 + g % 3], 's' || (g % 100), 'tool_called', g % 5, 'summary ' || g,
-        jsonb_build_object('event_id', 'e' || g, 'timestamp', $1 - (g * 86400000 * 30 / $2), 'decision', CASE WHEN g % 10 = 0 THEN 'deny' ELSE 'allow' END, 'attack', '[]'::jsonb)
-      FROM generate_series(1, $2) g`, [now, rows]));
+      SELECT 'e' || g, $1 - (g::bigint * 86400000 * 30 / $2), 'dev' || (g % 50), 'u' || (g % 5), (ARRAY['claude-code','cursor','codex'])[1 + g % 3], 's' || (g % 100), 'tool_called', g % 5, 'summary ' || g,
+        $3::jsonb || jsonb_build_object('event_id', 'e' || g, 'timestamp', $1 - (g::bigint * 86400000 * 30 / $2), 'decision', CASE WHEN g % 10 = 0 THEN 'deny' ELSE 'allow' END, 'agent_type', (ARRAY['claude-code','cursor','codex'])[1 + g % 3], 'device_id', 'dev' || (g % 50))
+      FROM generate_series(1, $2) g`, [now, rows, JSON.stringify(ev())]));
     const base = { from: now - 30 * DAY, to: now };
     const r = await fx.api('POST', '/v2/query', { token: admin.token, body: { ...base, filters: { agent_types: ['cursor'], min_severity: 'HIGH' }, limit: 10 } });
     assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 400));

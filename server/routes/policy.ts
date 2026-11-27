@@ -87,10 +87,10 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
     },
     async createPolicies(ctx) { return reply(201, await save(ctx, ctx.body.yaml, ctx.body.comment, null)); },
     async updatePolicy(ctx) {
+      if (!(await ctx.store.getPolicyVersion(ctx.params.id!))) throw notFound('policy not found');
       const lint = parsePolicies(ctx.body.yaml);
       if (lint.errors.length) throw new ApiError(422, 'validation_failed', lint.errors.slice(0, 5).join('; '));
       if (lint.policies.length !== 1 || lint.policies[0]!.metadata.id !== ctx.params.id) throw new ApiError(422, 'validation_failed', 'the YAML must contain exactly the policy in the path');
-      if (!(await ctx.store.getPolicyVersion(ctx.params.id!))) throw notFound('policy not found');
       return save(ctx, ctx.body.yaml, ctx.body.comment, ctx.body.reason);
     },
     async listPolicyVersions(ctx) {
@@ -161,7 +161,8 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
       if (newer.length) throw new ApiError(409, 'conflict', 'a newer bundle exists for this scope');
       const cfg = await ctx.store.getSettings();
       const stages = ctx.body.stages;
-      if (stages.at(-1)!.percent !== 100 || stages.some((s: { percent: number }, i: number) => i && s.percent <= stages[i - 1].percent)) throw new ApiError(422, 'validation_failed', 'stages must increase and end at 100 percent');
+      if (stages.at(-1)!.percent !== 100 || stages.some((s: { percent: number }, i: number) => i && s.percent < stages[i - 1].percent)) throw new ApiError(422, 'validation_failed', 'stages must not decrease and must end at 100 percent');
+      if ((await ctx.q(`SELECT 1 FROM bundles WHERE scope_type = $1 AND scope_id = $2 AND status = 'rolling_out'`, [row.scope_type, row.scope_id])).length) throw new ApiError(409, 'conflict', 'another rollout is in progress for this scope');
       await startRollout(ctx.q, ctx.app.now(), row, stages, ctx.body.auto_rollback_multiplier ?? cfg.fleet.rollout.auto_rollback_multiplier);
       await ctx.audit({ action: 'bundle.rollout_started', category: 'policy', target: row.bundle_id, subject: `${row.scope_type}:${row.scope_id}`, after: { stages, auto_rollback_multiplier: ctx.body.auto_rollback_multiplier } });
       ctx.app.services.notifyBundles?.(ctx.principal.tenant_id);

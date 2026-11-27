@@ -67,8 +67,8 @@ async function createCommand(ctx: Ctx, sel: Record<string, any>, b: Record<strin
   const conds: string[] = [];
   const add = (sql: string, v: unknown) => { params.push(v); conds.push(sql.replace('?', `$${params.length}`)); };
   if (sel.device_ids?.length) add('d.device_id = ANY(?)', sel.device_ids);
-  if (sel.device_tags?.length) add('d.tags ?| ?', sel.device_tags);
-  if (sel.groups?.length) add('d.groups ?| ?', sel.groups);
+  if (sel.device_tags?.length) { params.push(sel.device_tags); conds.push('d.tags ?| $' + params.length + '::text[]'); }
+  if (sel.groups?.length) { params.push(sel.groups); conds.push('d.groups ?| $' + params.length + '::text[]'); }
   const devs = await ctx.q<{ device_id: string; hostname: string }>(`SELECT d.device_id, d.hostname FROM devices d WHERE ${vis} AND d.status NOT IN ('revoked','retired') ${conds.length ? `AND (${conds.join(' OR ')})` : ''} ORDER BY d.device_id`, params);
   if (!devs.length) throw notFound('no matching devices');
   const type = b.type as CommandType;
@@ -123,7 +123,7 @@ export function commandHandlers(): Record<string, Handler> {
       const now = ctx.app.now();
       if (now >= Number(row.expires_at)) throw new ApiError(409, 'conflict', 'this command has expired');
       // first write wins: the status guard in the UPDATE settles a race
-      const won = await ctx.q(`UPDATE commands SET status = 'queued', approved_by = $2, cancel_until = CASE WHEN cancel_until IS NULL THEN NULL ELSE $3 END WHERE command_id = $1 AND status = 'pending_approval' RETURNING *`, [row.command_id, p.user_id, now + CANCEL_WINDOW_MS]);
+      const won = await ctx.q(`UPDATE commands SET status = 'queued', approved_by = $2, cancel_until = CASE WHEN cancel_until IS NULL THEN NULL ELSE $3::bigint END WHERE command_id = $1 AND status = 'pending_approval' RETURNING *`, [row.command_id, p.user_id, now + CANCEL_WINDOW_MS]);
       if (!won[0]) throw new ApiError(409, 'conflict', 'this command was already decided');
       await queueMessages(ctx.q, ctx.app.services.tenancy, p.tenant_id, won[0], p.user_id, now);
       await ctx.audit({ action: 'command.approved', category: 'protection', target: row.command_id, subject: row.type, reason: ctx.body.reason, after: { issued_by: row.issued_by } });
