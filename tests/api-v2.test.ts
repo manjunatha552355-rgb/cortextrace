@@ -42,11 +42,24 @@ async function boot(dir: string, port: number, isHeadless: boolean) {
   return startRuntime({ dataDir: dir, collectors: false, home, headless: isHeadless });
 }
 
+/**
+ * Test files run in parallel processes that also pick random ports. A port another file already holds leaves the API
+ * unbound (startRuntime degrades instead of failing) and requests then reach the other process: retry on a new port.
+ */
+async function bootListening(dir: string, isHeadless: boolean, avoid: number[] = []): Promise<[Runtime, number]> {
+  for (let attempt = 0; ; attempt++) {
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    if (avoid.includes(port)) continue;
+    const rt = await boot(dir, port, isHeadless);
+    if (rt.engine.interfaces.tcp.listening || attempt >= 5) return [rt, port];
+    await rt.stop();
+  }
+}
+
 before(async () => {
-  dPort = 20000 + Math.floor(Math.random() * 20000);
-  hPort = dPort + 7;
-  desktop = await boot(desk.dir, dPort, false);
-  headless = await boot(head.dir, hPort, true);
+  [desktop, dPort] = await bootListening(desk.dir, false);
+  [headless, hPort] = await bootListening(head.dir, true, [dPort]);
+  assert.ok(desktop.engine.interfaces.tcp.listening && headless.engine.interfaces.tcp.listening, 'both test APIs listen');
   headless.engine.store.insertAlert({ alert_id: ALERT, dedup_key: 'k', incident_id: 'inc-9', first_ts: 1, last_ts: 1, count: 1, rule_id: 'r', title: 't', severity: 'HIGH', agent_id: 'a', agent_type: 'claude-code', session_id: null, detection_id: 'd', status: 'open', acked_at: null });
 });
 

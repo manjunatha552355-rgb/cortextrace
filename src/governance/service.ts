@@ -1,0 +1,139 @@
+// WS-D governance wiring for the engine: consent gate (76 to 78), escalation (79), backups and retention (81).
+import { userInfo } from 'node:os';
+import type { NotificationChannel } from '../contracts/connectors.ts';
+import type { BlobStore } from '../contracts/storage.ts';
+import type { ChangeContext, Config } from '../core/config.ts';
+import type { AuditInput, EventInput, Severity } from '../core/schema.ts';
+import type { AuditLog } from '../storage/audit.ts';
+import type { Store } from '../storage/db.ts';
+import { Backups } from './backup.ts';
+import { ConsentService } from './consent.ts';
+import { Escalations, type CausedBy } from './escalation.ts';
+import { KeyVault, verifySignature, type KeyProtector } from './keys.ts';
+import { Outbox, type FleetTransport } from './outbox.ts';
+
+/** Event types that may be recorded before consent: the consent events themselves and protection changes (item 76 acceptance). */
+export const PRE_CONSENT_TYPES: ReadonlySet<string> = new Set(['consent_given', 'consent_withdrawn', 'protection_disabled']);
+
+/** Weakenings that turn a protection layer off (item 79 trigger "protection disabled by any route"), by component. */
+const PROTECTION_OFF: [RegExp, 'monitoring' | 'gate' | 'egress' | 'app'][] = [
+  [/^pause monitoring$/, 'monitoring'], [/^turn off (process|network|filesystem|otlp) monitoring$/, 'monitoring'],
+  [/^turn off the policy gate$/, 'gate'], [/^turn off the egress proxy$/, 'egress'], [/^leave managed consent mode$/, 'app'],
+];
+
+export interface GovernanceOptions {
+  keyProtector?: KeyProtector | null;
+  fleet?: FleetTransport | null;
+  channels?: NotificationChannel[];
+  replica?: () => BlobStore | null;
+  userId?: string;
+  consoleUrl?: string;
+}
+
+export interface GovernanceDeps extends GovernanceOptions {
+  store: Store;
+  cfg: () => Config;
+  audit: AuditLog;
+  emit: (e: EventInput) => void;
+  alert: (ruleId: string, title: string, reason: string, severity: Severity) => void;
+  log: (msg: string, detail: Record<string, unknown>) => void;
+  dataDir: string;
+  deviceId: string;
+  appVersion: string;
+  stopped: () => boolean;
+  onStateChange: () => void;
+}
+
+export function localUserId(): string {
+  let u = 'local-user';
+  try { u = userInfo().username; } catch { /* keep default */ }
+  return `os:${u.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'user'}`;
+}
+
+export class Governance {
+  readonly keys: KeyVault;
+  readonly outbox: Outbox;
+  readonly escalations: Escalations;
+  readonly consent: ConsentService;
+  readonly backups: Backups;
+  readonly userId: string;
+  private d: GovernanceDeps;
+  fleet: FleetTransport | null;
+  channels: NotificationChannel[];
+
+  constructor(d: GovernanceDeps) {
+    this.d = d;
+    this.userId = d.userId ?? localUserId();
+    this.fleet = d.fleet ?? null;
+    this.channels = d.channels ?? [];
+    this.keys = new KeyVault(d.dataDir, d.keyProtector ?? null);
+    d.audit.cutKeyPem = () => this.keys.publicKeyPem(); // lazy: the key is created on first use, not at every start
+    d.audit.verifySig = verifySignature;
+    const appendAudit = (a: AuditInput) => d.audit.append(a);
+    this.outbox = new Outbox(d.store);
+    this.escalations = new Escalations({
+      store: d.store, cfg: d.cfg, audit: appendAudit, alert: d.alert, channels: () => this.channels, log: d.log,
+      deviceState: () => this.consent.state() === 'active' ? 'normal' : this.consent.state().replace('_', ' '),
+      consoleUrl: d.consoleUrl ?? 'https://console.invalid',
+    });
+    this.backups = new Backups({
+      store: d.store, cfg: d.cfg, keys: this.keys, audit: d.audit, appendAudit, dataDir: d.dataDir, deviceId: d.deviceId, userId: this.userId,
+      alert: (id, t, r) => d.alert(id, t, r, 'HIGH'), replica: d.replica,
+    });
+    this.consent = new ConsentService({
+      store: d.store, cfg: d.cfg, keys: this.keys, audit: appendAudit, emit: d.emit, outbox: this.outbox, escalations: this.escalations,
+      deviceId: d.deviceId, userId: this.userId, appVersion: d.appVersion, legalHold: () => this.backups.held(), onStateChange: d.onStateChange,
+      selectiveWipe: () => d.alert('consent.byod_wipe_due', 'Work profile data removal is due', 'The grace period after consent was withdrawn on this personal device has ended. Company data in the work profile is removed by your organisation (selective wipe).', 'MEDIUM'),
+    });
+  }
+
+  /** The collection gate: before consent (or after withdrawal) only consent and protection events are recorded. */
+  allows(eventType: string): boolean { return PRE_CONSENT_TYPES.has(eventType) || this.consent.collecting(); }
+
+  /** Optional capabilities turn off at once when not consented (content capture -> metadata only). */
+  effectivePrivacy(c: Config): Config['privacy'] {
+    return this.consent.capability('content_capture') ? c.privacy : { ...c.privacy, prompts: 'metadata', tool_output: 'metadata' };
+  }
+
+  /** Non-null while agents may run read-only actions only (pending notice, restricted mode, work profile off). */
+  gateRestriction(): string | null {
+    const s = this.consent.state();
+    if (s === 'pending') return 'waiting for the privacy notice to be acknowledged on this device: only read-only actions run';
+    if (s === 'restricted') return 'restricted mode: baseline monitoring consent was withdrawn on this company device; only read-only actions run';
+    if (s === 'work_profile_off') return 'the work profile is off on this device; only read-only actions run';
+    return null;
+  }
+
+  /** After every applied config change (its audit entry is already written). */
+  onConfigChange(before: Config, after: Config, ctx: ChangeContext, weakenings: string[], auditSeq: number) {
+    const hits = weakenings.map((w) => PROTECTION_OFF.find(([re]) => re.test(w))?.[1]).filter((x): x is NonNullable<typeof x> => !!x);
+    if (!hits.length) return;
+    const by: CausedBy = ctx.actor.type === 'system' ? 'system' : ctx.actor.role === 'admin' && before.consent.device_mode !== 'personal' ? 'admin' : 'user';
+    for (const component of new Set(hits)) {
+      this.d.emit({ event_type: 'protection_disabled', source: 'engine', agent_type: 'cortextrace', severity: 'MEDIUM', payload: { component, route: 'setting', by, audit_seq: auditSeq } });
+    }
+    // Personal devices belong to the user: nobody else is told. Company and work-profile devices escalate (item 79).
+    if (before.consent.device_mode === 'personal') return;
+    this.escalations.raise({ trigger: 'protection_disabled', user_id: this.userId, device_id: this.d.deviceId, caused_by: by, actor: ctx.actor.id, detail: [...new Set(hits)].join(', ') });
+    void after;
+  }
+
+  /** Every minute: SLA, wipe grace, outbox delivery, scheduled backups and drills. */
+  async tick(now = Date.now()) {
+    if (this.d.stopped()) return;
+    this.escalations.tick(now);
+    this.consent.tick(now);
+    const due = this.backups.due(now);
+    if (due.backup) this.backups.run();
+    else if (due.drill) this.backups.drill();
+    await this.outbox.flush(this.fleet, this.d.stopped);
+  }
+
+  /** Daily retention jobs: consent records, backups, audit prefix (signed cut). Each paused by a legal hold, each audited. */
+  retention(now = Date.now()) {
+    if (this.d.stopped()) return;
+    this.consent.applyRetention(now);
+    this.backups.applyRetention(now);
+    this.backups.auditRetention(now);
+  }
+}

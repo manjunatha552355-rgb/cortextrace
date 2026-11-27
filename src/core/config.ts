@@ -163,6 +163,40 @@ export const configSchema = z.object({
     learn_started_at: z.number().int().nullable().default(null),
     block_doh: z.boolean().default(true),
   }).prefault({}),
+  // ---- WS-D governance (items 76 to 79, 81) ----
+  consent: z.object({
+    /**
+     * personal: v1 behaviour, the onboarding notice is shown and acknowledged but never gates collection.
+     * managed (company-owned), work_profile (personal device, item 74), headless (servers, CI): collection waits for
+     * the notice acknowledgement or consent. Set by fleet enrolment (WS-C); leaving a managed mode is a weakening.
+     */
+    device_mode: z.enum(['personal', 'managed', 'work_profile', 'headless']).default('personal'),
+    require_for_personal_mode: z.boolean().default(true),
+    organisation: z.string().max(200).nullable().default(null),
+    grievance_contact: z.string().max(500).nullable().default(null),
+    /** where records are stored, shown in the notice */
+    storage_region: z.string().max(100).default('This device'),
+    languages: z.array(z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/)).min(1).max(30).default(['en']),
+    /** kept after the relationship ends; lawyer to confirm (V2_MANUAL_CHECKS, release blocker) */
+    record_retention_years: z.number().int().min(1).max(30).default(7),
+    byod_wipe_grace_h: z.number().int().min(0).max(720).default(72),
+    withdraw_rate_limit_min: z.number().int().min(0).max(1440).default(10),
+  }).prefault({}),
+  escalation: z.object({
+    notify_manager: z.boolean().default(true),
+    ack_sla_h: z.number().int().min(1).max(720).default(24),
+  }).prefault({}),
+  backup: z.object({
+    /** auto: daily on managed, work-profile and headless devices, off in personal mode (v1 behaviour) */
+    schedule: z.enum(['auto', 'daily', 'weekly', 'off']).default('auto'),
+    /** off-device replica: a directory on another disk or a mounted share; the fleet object store replaces it when enrolled */
+    replica_location: z.string().max(1024).nullable().default(null),
+    keep_days: z.number().int().min(1).max(3650).default(30),
+    keep_local: z.number().int().min(1).max(30).default(2),
+    restore_drill: z.enum(['monthly', 'weekly', 'off']).default('monthly'),
+    /** optional RSA public key (PEM) of the organisation: every backup data key is also wrapped for it (recovery after device loss) */
+    recovery_public_key: z.string().max(8192).nullable().default(null),
+  }).prefault({}),
   ui: z.object({
     theme: z.enum(['system', 'light', 'dark']).default('system'),
     start_on_login: z.boolean().default(false),
@@ -231,6 +265,21 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
+  // governance (WS-D)
+  if (a.consent.device_mode !== 'personal' && b.consent.device_mode !== a.consent.device_mode) w.push('leave managed consent mode');
+  if (a.consent.require_for_personal_mode && !b.consent.require_for_personal_mode) w.push('stop recording the notice acknowledgement');
+  if (b.consent.record_retention_years < a.consent.record_retention_years) w.push('delete consent records sooner');
+  if (b.consent.byod_wipe_grace_h > a.consent.byod_wipe_grace_h) w.push('lengthen the work-profile wipe grace period');
+  if (b.consent.withdraw_rate_limit_min < a.consent.withdraw_rate_limit_min) w.push('loosen the consent change rate limit');
+  if (a.escalation.notify_manager && !b.escalation.notify_manager) w.push('stop notifying managers of escalations');
+  if (b.escalation.ack_sla_h > a.escalation.ack_sla_h) w.push('lengthen the escalation acknowledgement time');
+  const BACKUP = { off: 0, weekly: 1, auto: 2, daily: 2 } as const;
+  if (BACKUP[b.backup.schedule] < BACKUP[a.backup.schedule]) w.push('back up less often');
+  if (a.backup.replica_location && a.backup.replica_location !== b.backup.replica_location) w.push('change or remove the backup replica');
+  if (b.backup.keep_days < a.backup.keep_days || b.backup.keep_local < a.backup.keep_local) w.push('delete backups sooner');
+  if (a.backup.restore_drill !== 'off' && b.backup.restore_drill === 'off') w.push('stop restore drills');
+  if (a.backup.recovery_public_key && a.backup.recovery_public_key !== b.backup.recovery_public_key) w.push('change or remove the backup recovery key');
+  if (b.audit.retention_years < a.audit.retention_years) w.push('delete audit entries sooner');
   return w;
 }
 

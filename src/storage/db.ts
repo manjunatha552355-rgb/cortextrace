@@ -122,6 +122,47 @@ export const MIGRATIONS: string[] = [
      agent_type TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
      count INTEGER NOT NULL, PRIMARY KEY (agent_type, host, port)
    );`,
+  // ---- WS-D governance (items 76 to 79, 81). Tables prefixed ws_d_; the integrator renumbers this block. ----
+  `CREATE TABLE ws_d_notice_versions (
+     version TEXT PRIMARY KEY, sha256 TEXT NOT NULL, tenant_id TEXT, generated_from_config_sha TEXT NOT NULL,
+     source TEXT NOT NULL, legal_review TEXT NOT NULL, texts TEXT NOT NULL, published_at INTEGER NOT NULL
+   );
+   CREATE TABLE ws_d_consents (
+     rec_id INTEGER PRIMARY KEY, consent_id TEXT NOT NULL, user_id TEXT NOT NULL, device_id TEXT NOT NULL, tier TEXT NOT NULL,
+     notice_version TEXT NOT NULL, notice_sha256 TEXT NOT NULL, language TEXT NOT NULL, choices TEXT NOT NULL, status TEXT NOT NULL,
+     method TEXT NOT NULL, given_at INTEGER, withdrawn_at INTEGER, app_version TEXT NOT NULL, device_signature TEXT NOT NULL,
+     shared_comment TEXT, record TEXT NOT NULL, audit_seq INTEGER NOT NULL, created_at INTEGER NOT NULL
+   );
+   CREATE INDEX ix_ws_d_consents_user ON ws_d_consents(user_id, device_id, rec_id);
+   CREATE INDEX ix_ws_d_consents_id ON ws_d_consents(consent_id, rec_id);
+   -- Consent records are append-only: a change is a new row. Only the retention job deletes (after record_retention).
+   CREATE TRIGGER ws_d_consents_no_update BEFORE UPDATE ON ws_d_consents BEGIN SELECT RAISE(ABORT, 'consent records are append-only'); END;
+   CREATE TABLE ws_d_escalations (
+     escalation_id TEXT PRIMARY KEY, trigger TEXT NOT NULL, user_id TEXT, device_id TEXT, notified TEXT NOT NULL, status TEXT NOT NULL,
+     acknowledged_by TEXT, resolution TEXT, note TEXT, exception_expires_at INTEGER, created_at INTEGER NOT NULL, resolved_at INTEGER,
+     sla_due_at INTEGER NOT NULL, sla_escalated INTEGER NOT NULL DEFAULT 0, caused_by TEXT NOT NULL, group_count INTEGER NOT NULL DEFAULT 1,
+     flags TEXT NOT NULL DEFAULT '[]', delivered TEXT NOT NULL DEFAULT '[]'
+   );
+   CREATE INDEX ix_ws_d_escalations_status ON ws_d_escalations(status, created_at);
+   CREATE TABLE ws_d_outbox (
+     id INTEGER PRIMARY KEY, op TEXT NOT NULL, body TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, attempts INTEGER NOT NULL DEFAULT 0,
+     next_at INTEGER NOT NULL, last_error TEXT, created_at INTEGER NOT NULL
+   );
+   CREATE TABLE ws_d_backup_runs (
+     backup_id TEXT PRIMARY KEY, type TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER, size INTEGER NOT NULL DEFAULT 0,
+     location TEXT NOT NULL, status TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, detail TEXT
+   );
+   CREATE INDEX ix_ws_d_backup_runs ON ws_d_backup_runs(type, started_at);
+   CREATE TABLE ws_d_legal_holds (
+     hold_id TEXT PRIMARY KEY, scope TEXT NOT NULL, reason TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, released_at INTEGER
+   );
+   -- Audit retention cuts (V2_OPEN_QUESTIONS Q7): the signed anchor of the last deleted entry replaces the genesis hash.
+   CREATE TABLE ws_d_audit_cuts (
+     cut_seq INTEGER PRIMARY KEY, cut_hash TEXT NOT NULL, cut_at INTEGER NOT NULL, deleted INTEGER NOT NULL,
+     public_key TEXT NOT NULL, signature TEXT NOT NULL
+   );
+   CREATE TRIGGER ws_d_audit_cuts_no_update BEFORE UPDATE ON ws_d_audit_cuts BEGIN SELECT RAISE(ABORT, 'audit cuts are append-only'); END;
+   CREATE TRIGGER ws_d_audit_cuts_no_delete BEFORE DELETE ON ws_d_audit_cuts BEGIN SELECT RAISE(ABORT, 'audit cuts are append-only'); END;`,
 ];
 
 export interface EventQuery {

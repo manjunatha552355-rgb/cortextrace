@@ -156,6 +156,25 @@ export const ROUTES: Route[] = [
     },
   },
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
+  // ---- consent (items 76 to 78, WS-D): reading is open to the read router; giving and withdrawing are not HTTP actions ----
+  { method: 'GET', pattern: /^\/api\/v2\/consent\/notice$/, router: 'read', handler: ({ engine, query }) => engine.gov.consent.notice(query.get('language')?.slice(0, 16) ?? 'en') },
+  { method: 'GET', pattern: /^\/api\/v2\/consent\/history$/, router: 'read', handler: ({ engine }) => ({ items: engine.gov.consent.history() }) },
+  {
+    // Desktop: consent is a click in the app window (IPC). Headless: an admin accepts on behalf of the service account.
+    method: 'POST', pattern: /^\/api\/v2\/consent$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ choices: z.record(z.string().max(64), z.boolean()), reason: z.string().min(1).max(2000), notice_version: z.string().max(80).optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"choices": {...}, "reason": "...", "notice_version"?: "..."}');
+      try {
+        return engine.gov.consent.give(b.data.choices, cliActor(b.data.reason), { method: 'admin_on_behalf', notice_version: b.data.notice_version }).record;
+      } catch (e) { throw new HttpError(403, (e as Error).message, 'consent_refused'); }
+    },
+  },
+  {
+    // Item 78 security: withdrawal needs a person in the app window; no process (agent, script, CLI) can withdraw.
+    method: 'POST', pattern: /^\/api\/v2\/consent\/withdraw$/, router: 'control', maxBody: 16 * 1024,
+    handler: () => { throw new HttpError(403, 'consent can be withdrawn only in the desktop app (Settings › Privacy)', 'consent_ui_only'); },
+  },
   // ---- control router (headless socket only): kill and policy apply ----
   {
     method: 'POST', pattern: /^\/api\/v2\/control\/sessions\/([^/]{1,200})\/kill$/, router: 'control', maxBody: 16 * 1024,
