@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { HttpError, VERSION, type Engine } from '../core/engine.ts';
 import { SEVERITIES, EVENT_TYPES, AGENT_EVENT_TYPES, DATA_CLASSES, DECISIONS, type EventType } from '../core/schema.ts';
 import { OPENAPI } from './openapi.ts';
+import { ChangeRefused } from '../core/config.ts';
 
 /**
  * Routers by trust (item 34):
@@ -82,6 +83,15 @@ export const apiEventSchema = z.object({
   attack: z.array(z.string().max(32)).max(32).optional(),
 });
 
+/** A refused weakening change is the caller's problem (403 / 422), never an internal error. Works for sync and async handlers. */
+function refusal<T>(fn: () => T): T {
+  const map = (e: unknown) => (e instanceof ChangeRefused ? new HttpError(e.code === 'admin_required' ? 403 : 422, e.message) : e);
+  try {
+    const r = fn();
+    return (r instanceof Promise ? r.catch((e) => { throw map(e); }) : r) as T;
+  } catch (e) { throw map(e); }
+}
+const periodQuery = (q: URLSearchParams) => ({ from: intParam(q, 'from'), to: intParam(q, 'to') });
 const controlBody = z.object({ reason: z.string().max(2000).optional() }).strict();
 function cliActor(reason: string | null) {
   let user = 'local-user';
@@ -156,7 +166,47 @@ export const ROUTES: Route[] = [
     },
   },
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
+  // ---- compliance evidence (item 29) and rule marketplace (item 36): read views here; generating packs, installing and promoting are control actions ----
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/frameworks$/, router: 'read', handler: ({ engine }) => ({ items: engine.compliance.frameworks(), tasks: engine.compliance.tasks() }) },
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/packs$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.compliance.packs(query.get('framework') ?? undefined) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/packs\/(ep-[0-9a-f-]{36})$/, router: 'read', handler: ({ engine, params }) => { const p = engine.compliance.pack(params[0]!); return { ...p, verification: p.status === 'ready' ? engine.compliance.verify(p.pack_id) : null }; } },
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/packs\/(ep-[0-9a-f-]{36})\/download$/, router: 'read', handler: ({ engine, params }) => engine.compliance.bundle(params[0]!) },
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/([a-z0-9_]{2,32})\/status$/, router: 'read', handler: async ({ engine, params, query }) => { const p = periodQuery(query); return { ...(await engine.compliance.status(params[0]!, p.from, p.to)), trend: engine.compliance.trend(params[0]!, 30) }; } },
+  { method: 'GET', pattern: /^\/api\/v2\/marketplace\/items$/, router: 'read', handler: ({ engine, query }) => ({ ...engine.marketplace.catalog({ search: query.get('search') ?? undefined, type: query.get('type') ?? undefined }), installed: engine.marketplace.items(), trusted_keys: engine.marketplace.trustedKeys().map((k) => ({ key_id: k.key_id, label: k.label, pinned: k.pinned })) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/marketplace\/items\/([a-z0-9._-]{1,120})$/, router: 'read', handler: ({ engine, params }) => engine.marketplace.item(params[0]!) },
   // ---- control router (headless socket only): kill and policy apply ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/compliance\/([a-z0-9_]{2,32})\/packs$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, params, body }) => {
+      const b = z.object({ from: z.number().int().positive(), to: z.number().int().positive(), mode: z.enum(['summary', 'full']).default('summary'), identify_users: z.boolean().optional(), reason: z.string().max(2000).optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"from": ms, "to": ms, "mode"?: "summary"|"full", "identify_users"?: boolean, "reason"?: string}');
+      return refusal(() => engine.compliance.generate(params[0]!, { from: b.data.from, to: b.data.to, mode: b.data.mode, identify_users: b.data.identify_users }, cliActor(b.data.reason ?? null)));
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/marketplace\/refresh$/, router: 'control', maxBody: 4096,
+    handler: ({ engine }) => engine.marketplace.refresh(),
+  },
+  {
+    // spec: POST /v2/marketplace/items/{id}/install; it is a control action, so it lives on the control router
+    method: 'POST', pattern: /^\/api\/v2\/control\/marketplace\/items\/([a-z0-9-]{2,24})\/install$/, router: 'control', maxBody: 3 * MB,
+    handler: ({ engine, params, body }) => {
+      const b = z.object({ pack_file: z.string().max(2 * MB).optional(), reason: z.string().max(2000).optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"pack_file"?: "<signed pack file text>", "reason"?: string}');
+      const ctx = cliActor(b.data.reason ?? null);
+      const file = b.data.pack_file;
+      return refusal(() => (file ? engine.marketplace.install(file, ctx) : engine.marketplace.installFromIndex(params[0]!, ctx)));
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/marketplace\/items\/([a-z0-9._-]{1,120})\/(promote|uninstall)$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, params, body }) => {
+      const b = controlBody.safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"reason"?: string}');
+      const ctx = cliActor(b.data.reason ?? null);
+      return refusal(() => (params[1] === 'promote' ? engine.marketplace.promote(params[0]!, ctx) : engine.marketplace.uninstall(params[0]!, ctx)));
+    },
+  },
   {
     method: 'POST', pattern: /^\/api\/v2\/control\/sessions\/([^/]{1,200})\/kill$/, router: 'control', maxBody: 16 * 1024,
     handler: async ({ engine, params, body }) => {
