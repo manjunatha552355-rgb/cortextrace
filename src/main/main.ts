@@ -312,7 +312,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   event: z.object({ id: s }),
   agents: none, processes: none, system: none, rules: none, 'config.get': none, integrations: none,
   'maintenance.integrity': none, 'maintenance.retention': none, 'maintenance.rediscover': none,
-  'export.diagnostics': none, 'open.dataDir': none, 'app.quit': none, 'security.status': none, 'audit.verify': none, 'audit.export': none,
+  'export.diagnostics': none, 'open.dataDir': none, 'app.quit': none, 'security.status': none, 'audit.verify': none, 'audit.export': none, 'selftest.run': none,
   'agent.trust': z.object({ agent_id: s, trust: z.enum(['trusted', 'untrusted', 'unknown']), reason }),
   sessions: z.object({ agent_id: s.optional(), active_since: n.optional(), limit: n.optional() }),
   session: z.object({ id: s }),
@@ -438,6 +438,7 @@ function registerIpc() {
     'policy.dryrun': ({ policy_id, days }) => e().dryRunReport(policy_id, days ?? 7),
     // ---- kill switch (item 4): reason and explicit confirmation required ----
     'session.kill': ({ session_id, reason: r }) => e().killSession(session_id, asUser(r)),
+    'selftest.run': () => e().selfTest(asUser('guided onboarding self-test')),
     // ---- egress (item 15) ----
     'egress.status': () => ({ mode: e().cfg().egress.mode, port: e().cfg().egress.port, listening: e().proxy.server.listening, sessions: e().proxy.activeSessions(), learn_days: e().cfg().egress.learn_days, learn_started_at: e().cfg().egress.learn_started_at }),
     'egress.rules': ({ scope }) => e().egress.rules(scope),
