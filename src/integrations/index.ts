@@ -9,6 +9,7 @@ import { RuleManager } from './rules.ts';
 import { ConnectorStore } from './connectors.ts';
 import { IdentityService } from './identity.ts';
 import { NotificationService } from './notify.ts';
+import { PostureService } from './posture.ts';
 import { AccountService } from './accounts.ts';
 import { setScopeResolver } from '../gate/policy.ts';
 import type { AgentEvent } from '../core/schema.ts';
@@ -27,6 +28,7 @@ export class Integrations {
   readonly identity: IdentityService;
   readonly accounts: AccountService;
   readonly notify: NotificationService;
+  readonly posture: PostureService;
   private timers: NodeJS.Timeout[] = [];
   private inflight = new Set<Promise<unknown>>();
 
@@ -57,6 +59,14 @@ export class Integrations {
       respond: (id, verdict, ctx) => engine.gate.respond(id, verdict, ctx), ackAlert: (id, ctx) => engine.setAlertStatus(id, 'acknowledged', ctx),
       alertsOfIncident: (inc) => (db().prepare('SELECT * FROM alerts WHERE incident_id = ?').all(inc) as any[]), getApproval: (id) => engine.gate.approvals.get(id),
       deviceName: () => engine.deviceId, systemAlert: (r, t, why) => engine.systemAlert(r, t, why, 'MEDIUM'), log: (m, x) => engine.log.warn('integrations', m, x),
+    });
+    this.posture = new PostureService({
+      db, cfg: () => engine.cfg(), identity: this.identity, now: () => Date.now(), deviceId: engine.deviceId,
+      health: () => ({ paused: engine.cfg().monitoring.paused, db_ok: engine.health.db_ok, collectors_failing: [...(engine.supervisor?.status.values() ?? [])].filter((c) => c.consecutive_failures >= 3).length }),
+      uninstrumented: () => {
+        const running = new Set(engine.store.listAgents().filter((a) => a.running).map((a) => a.agent_type));
+        return [...new Set(engine.integrations().filter((i) => i.kind === 'hooks' && !i.installed && running.has(i.adapter_id)).map((i) => i.adapter_id))];
+      },
     });
     engine.alerts.listeners.push((o, d) => this.notify.onAlert(o, d));
     setScopeResolver(this.accounts.scopeResolver);
@@ -100,6 +110,7 @@ export class Integrations {
 
   start() {
     this.every(5_000, 'export', () => this.exports.pump());
+    this.every(60_000, 'posture', async () => this.posture.snapshot());
     this.every(5_000, 'notify', () => this.notify.pump());
     this.every(5 * 60_000, 'identity.signals', () => this.identity.syncAll('signals'));
     this.every(Math.max(60_000, this.engine.cfg().identity.sync_interval_h * 3600_000), 'identity.sync', () => this.identity.syncAll('full'));
