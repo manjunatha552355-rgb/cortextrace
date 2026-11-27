@@ -148,6 +148,9 @@ export interface Detection {
   evidence: string[];
   recommended_action: string;
   related_event_ids: string[];
+  /** v2 typed detections (DETECTION_DETAIL_SCHEMAS): carried in the security_detection payload */
+  detection_type?: string;
+  details?: Record<string, unknown>;
 }
 
 export interface AgentRecord {
