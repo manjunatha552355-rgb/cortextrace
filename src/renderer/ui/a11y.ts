@@ -54,7 +54,9 @@ function visible(el: Element): boolean {
   if (r.width === 0 && r.height === 0) return false;
   for (let e: Element | null = el; e; e = e.parentElement) {
     const s = getComputedStyle(e);
-    if (s.display === 'none' || s.visibility === 'hidden') return false;
+    if (s.display === 'none' || s.visibility === 'hidden' || s.contentVisibility === 'hidden') return false;
+    // content of a closed <details> is not rendered (only its summary is)
+    if (e instanceof HTMLDetailsElement && !e.open && !el.closest('summary')) return false;
   }
   return true;
 }

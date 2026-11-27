@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
-import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate } from '../ui.tsx';
+import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t } from '../ui.tsx';
 import { KillControls } from './gate.tsx';
 import type { Detection } from '../../core/schema.ts';
 
@@ -153,6 +153,7 @@ export function SessionDetailPage({ route, nav }: PageProps) {
   const id = route.params.id!;
   const { data } = useQuery<{ session: any; detections: Detection[] }>('session', { id }, { interval: 5000 });
   const { data: events } = useQuery<EventRow[]>('events', { session_id: id, order: 'asc', limit: 5000 }, { interval: 5000 });
+  const [replay, setReplay] = useState(false);
   if (!data) return <div className="muted">Loading…</div>;
   if (!data.session) return <Empty title="Session not found">It may have been removed by the retention policy.</Empty>;
   const s = data.session;
@@ -174,6 +175,9 @@ export function SessionDetailPage({ route, nav }: PageProps) {
         </Card>
         <RiskExplanation risk={s.risk} detections={data.detections} />
       </div>
+      <Card title={t('chain.title')} sub="how one action led to the next" right={<button className="btn sm" aria-pressed={replay} onClick={() => setReplay(!replay)}>{replay ? t('chain.title') : t('replay.title')}</button>}>
+        {!events ? <Skeleton rows={3} /> : replay ? <ReplayPlayer events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} /> : <AttackChainView events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} title={`${t('chain.title')} of session ${id}`} />}
+      </Card>
     </div>
   );
 }

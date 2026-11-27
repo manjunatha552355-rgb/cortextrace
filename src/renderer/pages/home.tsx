@@ -1,10 +1,11 @@
 // Home dashboard led by the live posture score (item 52). Personal mode: one device, no fleet tiles. The score is the
 // local estimate from posture.ts (same rules as the fleet score); history is kept per user in localStorage.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { useQuery, fmtAgo, agentName, SEVERITIES, seriesColor } from '../lib.ts';
-import { Card, Stat, SeverityLabel, PostureRing, Time, Skeleton, StateView, t, scorePosture, localPostureFactors, deltaSince, recordSnapshot, signed, waitTime, SEVERITY, type PostureSnapshot, type LocalPostureInput } from '../ui.tsx';
+import { Card, Stat, SeverityLabel, PostureRing, Time, Skeleton, StateView, t, deltaSince, recordSnapshot, signed, waitTime, SEVERITY, type PostureSnapshot } from '../ui.tsx';
 import { StackedColumns } from '../charts.tsx';
+import { useLocalPosture } from './use-posture.ts';
 
 const TILES = ['incidents', 'approvals', 'sessions', 'blocked'] as const;
 type TileId = (typeof TILES)[number];
@@ -39,41 +40,20 @@ export function HomePage({ nav }: PageProps) {
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(i); }, []);
   const ov = useQuery<any>('overview', { from: now - 30 * DAY, to: now + 1000 }, { interval: 60_000 });
   const alerts = useQuery<any[]>('alerts', { status: 'open', from: now - 90 * DAY }, { interval: 10_000 });
-  const suppressed = useQuery<any[]>('alerts', { status: 'suppressed', from: now - 30 * DAY }, { interval: 60_000 });
   const pending = useQuery<any[]>('gate.pending', null, { interval: 5000 });
   const decisions = useQuery<{ items: any[] }>('gate.decisions', { decision: 'deny', limit: 500 }, { interval: 30_000 });
   const agents = useQuery<any[]>('agents', null, { interval: 30_000 });
-  const sys = useQuery<any>('system', null, { interval: 15_000 });
-  const integ = useQuery<any[]>('integrations', null, { interval: 60_000 });
-  const cfg = useQuery<any>('config.get', null, { interval: 30_000 });
   const [layout, setLayout] = useLayout();
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState<PostureSnapshot[]>(() => load(HISTORY_KEY, []));
 
-  const posture = useMemo(() => {
-    if (!alerts.data || !pending.data || !agents.data || !sys.data || !cfg.data) return null;
-    const open = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
-    for (const a of alerts.data) if (a.severity in open) open[a.severity as keyof typeof open]++;
-    const hooked = new Set((integ.data ?? []).filter((i) => i.kind === 'hooks' && i.installed).map((i) => i.adapter_id));
-    const hookable = new Set((integ.data ?? []).filter((i) => i.kind === 'hooks').map((i) => i.adapter_id));
-    const running = agents.data.filter((a) => a.running);
-    const input: LocalPostureInput = {
-      open_alerts: open, suppressed_alerts: suppressed.data?.length ?? 0,
-      agents_without_hooks: running.filter((a) => hookable.has(a.agent_type) && !hooked.has(a.agent_type)).length,
-      gate_mode: cfg.data.config.gate.mode, egress_mode: cfg.data.config.egress.mode,
-      untrusted_agents_active: running.filter((a) => a.trust === 'untrusted').length, pending_approvals: pending.data.length,
-      monitoring_paused: !!cfg.data.config.monitoring.paused, collectors_degraded: sys.data.collectors.filter((c: any) => c.state === 'degraded').length,
-    };
-    return scorePosture(localPostureFactors(input));
-  }, [alerts.data, suppressed.data, pending.data, agents.data, sys.data, cfg.data, integ.data]);
-
+  const { posture, error: postureError, refetch: refetchPosture } = useLocalPosture();
   useEffect(() => {
     if (!posture) return;
     setHistory((h) => { const n = recordSnapshot(h, posture.score); if (n !== h) localStorage.setItem(HISTORY_KEY, JSON.stringify(n)); return n; });
   }, [posture?.score]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const firstError = [alerts, pending, agents, sys, cfg].find((q) => q.error);
-  if (firstError?.error && !posture) return <StateView state={{ kind: 'error', message: firstError.error, support_id: `local-${now.toString(36)}`, onRetry: () => { void firstError.refetch(); } }}>{null}</StateView>;
+  if (postureError && !posture) return <StateView state={{ kind: 'error', message: postureError, support_id: `local-${now.toString(36)}`, onRetry: refetchPosture }}>{null}</StateView>;
   if (!posture) return <Skeleton rows={6} />;
 
   const d1 = deltaSince(history, posture.score, DAY), d7 = deltaSince(history, posture.score, 7 * DAY);

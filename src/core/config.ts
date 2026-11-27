@@ -164,7 +164,7 @@ export const configSchema = z.object({
     block_doh: z.boolean().default(true),
   }).prefault({}),
   ui: z.object({
-    theme: z.enum(['system', 'light', 'dark']).default('system'),
+    theme: z.enum(['system', 'light', 'dark', 'high-contrast']).default('system'),
     start_on_login: z.boolean().default(false),
     onboarded: z.boolean().default(false),
     minimize_to_tray: z.boolean().default(true),

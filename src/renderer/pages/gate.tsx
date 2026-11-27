@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtDateTime, fmtAgo, agentName } from '../lib.ts';
-import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage } from '../ui.tsx';
+import { PolicyBuilder, PolicyTemplates } from './policy-builder.tsx';
+import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage, ApprovalInbox, t, Skeleton, StateView, supportId, type InboxItem } from '../ui.tsx';
 
 export interface ApprovalRow {
   approval_id: string; created_at: number; expires_at: number; status: string; kind: string; severity: any; risk_score: number;
@@ -43,7 +44,7 @@ function DecisionControls({ a, onDone, compact }: { a: ApprovalRow; onDone: () =
   return (
     <div className="gate-controls">
       <label className="dim" htmlFor={`reason-${a.approval_id}`}>Reason {high || !compact ? <span>(required to deny{high ? ` and to allow a ${a.severity} action` : ''})</span> : null}</label>
-      <textarea id={`reason-${a.approval_id}`} data-testid="gate-reason" className="input" rows={2} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <textarea id={`reason-${a.approval_id}`} data-testid="gate-reason" data-inbox-reason className="input" rows={2} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
       {confirm && (
         <div className="banner warn" role="alert" style={{ margin: '6px 0' }}>
           <strong>CRITICAL action.</strong> Confirm you want to allow it once. This is recorded in the audit log with your reason.
@@ -53,9 +54,9 @@ function DecisionControls({ a, onDone, compact }: { a: ApprovalRow; onDone: () =
       )}
       {error && <div className="banner warn" role="alert" style={{ margin: '6px 0' }}>{error}</div>}
       <div className="gate-buttons">
-        <button className="btn primary" data-testid="gate-allow-once" disabled={busy} onClick={() => void act('allow_once')}>Allow once</button>
+        <button className="btn primary" data-testid="gate-allow-once" data-inbox-action="approve" disabled={busy} onClick={() => void act('allow_once')}>Allow once</button>
         {!isAccess(a) && <button className="btn" data-testid="gate-allow-always" disabled={busy || high} title={high ? 'Not available for HIGH or CRITICAL actions' : 'Allow this exact action for this agent and session'} onClick={() => void act('allow_always')}>Allow always for this agent</button>}
-        <button className="btn danger" data-testid="gate-deny" disabled={busy} onClick={() => void act('deny')}>Deny</button>
+        <button className="btn danger" data-testid="gate-deny" data-inbox-action="deny" disabled={busy} onClick={() => void act('deny')}>Deny</button>
         {!isAccess(a) && a.session_id && <button className="btn danger" data-testid="gate-deny-kill" disabled={busy} onClick={() => void act('deny_kill')}>Deny and kill session</button>}
       </div>
     </div>
@@ -116,39 +117,30 @@ export function GateModal() {
   );
 }
 
-export function ApprovalsPage(_: PageProps) {
-  const { data: pending, refetch } = useQuery<ApprovalRow[]>('gate.pending', null, { interval: 3000 });
+const toItem = (a: ApprovalRow): InboxItem => ({
+  id: a.approval_id, severity: a.severity, risk_score: a.risk_score, kind: isAccess(a) ? 'Access request' : KIND_LABEL[a.kind] ?? a.kind, target: a.request.target, agent_type: a.agent_type,
+  user: null, device: null, session_id: a.session_id, created_at: a.created_at, expires_at: a.expires_at, status: 'pending', reasons: a.reasons, policy_ids: [], approvers: [], approver: null,
+  channel: null, decided_at: null, timeout_outcome: 'denied', mine: true, my_groups: true,
+});
+
+/** Approval inbox (item 56): two panes, J/K/A/D shortcuts, the same decision controls as the held-action modal. */
+export function ApprovalsPage({ nav }: PageProps) {
+  const { data: pending, error, refetch } = useQuery<ApprovalRow[]>('gate.pending', null, { interval: 3000 });
   useEffect(() => window.cortex.onGate(() => void refetch()), [refetch]);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [msg, setMsg] = useState<string | null>(null);
-  const sorted = useMemo(() => [...(pending ?? [])].sort((x, y) => sevRank(y.severity) - sevRank(x.severity) || x.created_at - y.created_at), [pending]);
-  const selRows = sorted.filter((a) => selected.includes(a.approval_id));
-  const bulkBlocked = selRows.some((a) => sevRank(a.severity) >= 2);
-  const bulk = async (verdict: string) => {
-    try { await mutate('gate.bulk', { approval_ids: selected, verdict, reason: verdict === 'deny' ? 'bulk deny' : null }); setSelected([]); setMsg(null); }
-    catch (e) { setMsg(ipcMessage(e)); }
-    await refetch();
-  };
-  if (!pending) return <div className="muted" aria-busy="true">Loading…</div>;
+  const items = useMemo(() => (pending ?? []).map(toItem), [pending]);
+  const byId = useMemo(() => new Map((pending ?? []).map((a) => [a.approval_id, a])), [pending]);
+  if (error && !pending) return <StateView state={{ kind: 'error', message: error, support_id: supportId(error), onRetry: () => { void refetch(); } }}>{null}</StateView>;
+  if (!pending) return <Skeleton rows={5} />;
   return (
-    <div style={{ maxWidth: 980 }}>
-      {selected.length > 0 && (
-        <div className="toolbar">
-          <span>{selected.length} selected</span>
-          {bulkBlocked && <span className="banner warn" style={{ margin: 0 }}>A MEDIUM or higher request is selected: bulk decisions are only for identical low-risk requests.</span>}
-          <button className="btn sm" disabled={bulkBlocked} onClick={() => void bulk('allow_once')}>Allow selected</button>
-          <button className="btn sm danger" disabled={bulkBlocked} onClick={() => void bulk('deny')}>Deny selected</button>
-        </div>
-      )}
-      {msg && <div className="banner warn">{msg}</div>}
-      {!sorted.length ? <Card><Empty title="Nothing is waiting for approval">Held actions and access requests appear here, most urgent first. In observe mode nothing is held; switch to "Ask on risky actions" in Settings › Gate.</Empty></Card> : sorted.map((a) => (
-        <Card key={a.approval_id} title={<label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" aria-label="Select for bulk decision" checked={selected.includes(a.approval_id)} onChange={(e) => setSelected((s) => (e.target.checked ? [...s, a.approval_id] : s.filter((x) => x !== a.approval_id)))} />{isAccess(a) ? 'Access request' : 'Held action'}</label>}
-          sub={<>waiting {fmtAgo(a.created_at)} · expires in <Countdown until={a.expires_at} /></>}>
-          <ActionView a={a} />
-          <WhyHeld a={a} />
-          <DecisionControls key={a.approval_id} a={a} onDone={() => void refetch()} compact />
-        </Card>
-      ))}
+    <div style={{ maxWidth: 1180 }}>
+      <ApprovalInbox items={items} filterable
+        loadContext={async (i) => {
+          const [sim, recent] = await Promise.all([invoke<any[]>('gate.similar', { approval_id: i.id }), i.session_id ? invoke<any[]>('events', { session_id: i.session_id, order: 'desc', limit: 8 }) : Promise.resolve([])]);
+          return { similar: sim.map((s) => ({ decision: s.decision, at: s.ts })), recent: recent.map((e) => ({ at: e.timestamp, summary: e.summary ?? e.event_type })) };
+        }}
+        renderActions={(i, done) => { const a = byId.get(i.id); return a ? <DecisionControls key={a.approval_id} a={a} onDone={() => { done(); void refetch(); }} /> : null; }}
+        onOpenEvents={(i) => i.session_id && nav('sessions', { id: i.session_id })} />
+      {!items.length && <p className="dim">In observe mode nothing is held; switch to "Ask on risky actions" in Settings, Gate.</p>}
     </div>
   );
 }
@@ -253,6 +245,10 @@ export function GatePoliciesPage(_: PageProps) {
             ))}</tbody></table>
         </Card>
       )}
+      <Card title={t('builder.title')} sub="no code needed; the YAML on the right updates as you change it">
+        <details style={{ marginBottom: 10 }}><summary>{t('builder.templates')}</summary><div style={{ marginTop: 8 }}><PolicyTemplates onPick={setText} /></div></details>
+        <PolicyBuilder text={text} onText={setText} matched={lint?.backtest?.[0] ?? null} />
+      </Card>
       <div className="grid cols-2" style={{ alignItems: 'start' }}>
         <Card title="Editor" sub="YAML · cortextrace.io/v2">
           <textarea className="input policy-editor" spellCheck={false} aria-label="Policy YAML" value={text} onChange={(e) => setText(e.target.value)} />
@@ -260,7 +256,7 @@ export function GatePoliciesPage(_: PageProps) {
           {lint?.warnings?.length > 0 && <ul className="lint warnings">{lint.warnings.map((w: string) => <li key={w}>{w}</li>)}</ul>}
           <div className="toolbar" style={{ marginTop: 8 }}>
             <input className="input" style={{ flex: 1 }} placeholder="Change comment (required)" value={comment} onChange={(e) => setComment(e.target.value)} aria-label="Change comment" />
-            <button className="btn primary" disabled={!!lint?.errors?.length || !comment.trim()} onClick={() => void run(() => mutate('policy.save', { yaml: text, comment }), 'saved')}>Save</button>
+            <button className="btn primary" disabled={!!lint?.errors?.length || !comment.trim()} onClick={() => void run(() => mutate('policy.save', { yaml: text, comment }), /mode:\s*dry_run|"mode":\s*"dry_run"/.test(text) ? `saved. ${t('builder.dry_run_reminder')}` : 'saved')}>Save</button>
           </div>
         </Card>
         <Card title="Test" sub="paste an action and see the decision">

@@ -63,6 +63,7 @@ if (report.errors.length) failures.push(`renderer errors:\n  ${report.errors.joi
 for (const r of report.results) {
   if (!r.sidebar || !r.title) failures.push(`page ${r.page} did not render the dashboard shell`);
   if (r.text < 20) failures.push(`page ${r.page} rendered almost no content (${r.text} chars)`);
+  for (const v of (r.a11y ?? []).filter((x) => x.impact === 'serious')) failures.push(`a11y ${r.page}: ${v.rule} ${v.target}: ${v.message}`);
 }
 if (!existsSync(join(shots, '99-session-detail.png'))) failures.push('session detail not captured');
 if (snapshot().some((s, i) => s !== before[i])) failures.push('e2e modified a real agent config under the user home directory');

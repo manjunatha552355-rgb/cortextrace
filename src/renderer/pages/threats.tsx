@@ -74,6 +74,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
                   <span className="sub">{fmtAgo(inc.last)}</span>
                   <div className="right">
                     <AgentChip type={inc.top.agent_type} />
+                    <button className="btn sm primary" onClick={() => nav('incident', { id: inc.id })}>Open incident</button>
                     {inc.top.session_id && <button className="btn sm" onClick={() => nav('sessions', { id: inc.top.session_id })}>Session</button>}
                   </div>
                 </div>

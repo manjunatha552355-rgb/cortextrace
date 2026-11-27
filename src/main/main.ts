@@ -176,21 +176,33 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       }
     }
   };
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,settings').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,settings').split(',');
   await wait(2500);
   await shot('00-onboarding');
   rt!.engine.config.update({ ui: { onboarded: true } });
   w.webContents.reload();
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   await wait(1500);
-  const results: { page: string; text: number; title: string; sidebar: boolean }[] = [];
+  const results: { page: string; text: number; title: string; sidebar: boolean; a11y?: { rule: string; impact: string; target: string; message: string }[] }[] = [];
   for (const [i, p] of pages.entries()) {
     await w.webContents.executeJavaScript(`location.hash = '#/${p}'`);
     await wait(Number(process.env.CORTEXTRACE_E2E_WAIT ?? 2500));
     const probe = await w.webContents.executeJavaScript('({ text: document.querySelector("main.content")?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") })');
-    results.push({ page: p, ...probe });
+    // item 59: the renderer's WCAG checks run on every page; serious violations fail the run
+    const a11y = await w.webContents.executeJavaScript('window.__cortexA11y ? window.__cortexA11y() : []');
+    results.push({ page: p, ...probe, a11y });
     await shot(`${String(i + 1).padStart(2, '0')}-${p}`);
     progress(`page ${p}`);
+  }
+  // item 57: the incident page for the first real incident, in the same checks
+  const firstAlert = rt!.engine.store.listAlerts({ limit: 1 })[0];
+  if (firstAlert) {
+    await w.webContents.executeJavaScript(`location.hash = '#/incident?id=${encodeURIComponent(firstAlert.incident_id)}'`);
+    await wait(2500);
+    const probe = await w.webContents.executeJavaScript('({ text: document.querySelector("main.content")?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") })');
+    const a11y = await w.webContents.executeJavaScript('window.__cortexA11y ? window.__cortexA11y() : []');
+    results.push({ page: 'incident', ...probe, a11y });
+    await shot('97-incident');
   }
   const firstSession = rt!.engine.store.listSessions({ limit: 1 })[0];
   if (firstSession) {
@@ -313,6 +325,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   agents: none, processes: none, system: none, rules: none, 'config.get': none, integrations: none,
   'maintenance.integrity': none, 'maintenance.retention': none, 'maintenance.rediscover': none,
   'export.diagnostics': none, 'open.dataDir': none, 'app.quit': none, 'security.status': none, 'audit.verify': none, 'audit.export': none, 'selftest.run': none,
+  'export.save': z.object({ name: z.string().min(1).max(200), mime: z.string().max(100), text: z.string().max(20_000_000).optional(), base64: z.string().max(28_000_000).optional() }),
   'agent.trust': z.object({ agent_id: s, trust: z.enum(['trusted', 'untrusted', 'unknown']), reason }),
   sessions: z.object({ agent_id: s.optional(), active_since: n.optional(), limit: n.optional() }),
   session: z.object({ id: s }),
@@ -439,6 +452,18 @@ function registerIpc() {
     // ---- kill switch (item 4): reason and explicit confirmation required ----
     'session.kill': ({ session_id, reason: r }) => e().killSession(session_id, asUser(r)),
     'selftest.run': () => e().selfTest(asUser('guided onboarding self-test')),
+    // generated files (reports, incident exports, graph images): the person picks the place; nothing is written silently
+    'export.save': async ({ name, mime, text, base64 }) => {
+      if (text == null && base64 == null) throw new Error('nothing to save');
+      const ext = (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? 'txt').toLowerCase();
+      const r = await dialog.showSaveDialog(win!, { defaultPath: name.replace(/[\\/:*?"<>|]/g, '_'), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+      if (r.canceled || !r.filePath) return null;
+      const data = text != null ? Buffer.from(text, 'utf8') : Buffer.from(base64!, 'base64');
+      writeFileSync(r.filePath, data, { mode: 0o600 });
+      e().auditExport('report', r.filePath, data.length, asUser());
+      void mime;
+      return { file: r.filePath, bytes: data.length };
+    },
     // ---- egress (item 15) ----
     'egress.status': () => ({ mode: e().cfg().egress.mode, port: e().cfg().egress.port, listening: e().proxy.server.listening, sessions: e().proxy.activeSessions(), learn_days: e().cfg().egress.learn_days, learn_started_at: e().cfg().egress.learn_started_at }),
     'egress.rules': ({ scope }) => e().egress.rules(scope),

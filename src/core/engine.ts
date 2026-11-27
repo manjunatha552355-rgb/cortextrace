@@ -1068,7 +1068,7 @@ export class Engine extends EventEmitter {
     this.store.setAlertStatus(alertId, status);
   }
 
-  auditExport(kind: 'events' | 'diagnostics' | 'audit', file: string, count: number | null, ctx: ChangeContext) {
+  auditExport(kind: 'events' | 'diagnostics' | 'audit' | 'report', file: string, count: number | null, ctx: ChangeContext) {
     this.audit.append({ actor: ctx.actor, action: `export.${kind}`, category: 'system', target: file, after: { count } });
   }
 
@@ -1236,17 +1236,20 @@ export class Engine extends EventEmitter {
     let scanned = 0, matched = 0;
     const byDay = new Map<string, number>();
     const agents = new Map<string, number>();
+    const samples: { event_id: string; timestamp: number; agent_type: string; summary: string | null }[] = [];
     // ponytail: scans up to 100k recent events; an index on action kind would help beyond that
     for (const e of this.store.iterateEvents({ from })) {
       if (++scanned > 100_000) break;
       const req = actionFromEvent(e);
       if (!req || !policyMatches(asEnforce, req)) continue;
       matched++;
+      samples.push({ event_id: e.event_id, timestamp: e.timestamp, agent_type: e.agent_type, summary: summaryOf(e) });
+      if (samples.length > 20) samples.shift(); // the last 20 matches, for the builder's sample panel (item 55)
       const day = new Date(e.timestamp).toISOString().slice(0, 10);
       byDay.set(day, (byDay.get(day) ?? 0) + 1);
       agents.set(e.agent_type, (agents.get(e.agent_type) ?? 0) + 1);
     }
-    return { days, scanned: Math.min(scanned, 100_000), matched, would_decision: p.spec.decision, by_day: [...byDay].sort(), agents: [...agents].sort((a, b) => b[1] - a[1]) };
+    return { days, scanned: Math.min(scanned, 100_000), matched, would_decision: p.spec.decision, samples: samples.reverse(), by_day: [...byDay].sort(), agents: [...agents].sort((a, b) => b[1] - a[1]) };
   }
 
   // ---------- egress (item 15) ----------

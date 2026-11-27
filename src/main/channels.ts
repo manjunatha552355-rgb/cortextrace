@@ -11,6 +11,6 @@ export const CHANNELS = [
   'session.kill',
   'egress.status', 'egress.rules', 'egress.rule_add', 'egress.rule_remove', 'egress.proposal', 'egress.enforce', 'egress.blocked', 'egress.request_access',
   // WS-F: guided onboarding self-test (item 60)
-  'selftest.run',
+  'selftest.run', 'export.save',
 ] as const;
 export type Channel = (typeof CHANNELS)[number];

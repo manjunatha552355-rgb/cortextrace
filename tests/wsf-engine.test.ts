@@ -24,3 +24,18 @@ test('self-test creates a demo detection from synthetic events only, and is audi
     assert.ok(e.audit.list({ limit: 20 } as any).entries.some((a) => a.action === 'selftest.run'));
   });
 });
+
+test('policy lint back-test returns the last matching events as samples (item 55 sample-match panel)', async () => {
+  await withEngine(async (e) => {
+    for (let i = 0; i < 25; i++) e.ingestApiEvents([{ event_type: 'command_execution', agent_type: 'sdk-agent', session_id: 's1', timestamp: Date.now() - (25 - i) * 1000, payload: { command: `git push --force origin b${i}` } }]);
+    await e.flush();
+    const yaml = 'apiVersion: cortextrace.io/v2\nkind: Policy\nmetadata: { id: force-push, name: Force push }\nspec: { mode: dry_run, priority: 10, decision: deny, match: { action: [git_push] }, conditions: [{ field: target, op: contains, value: "--force" }] }\n';
+    const r = e.lintPolicies(yaml);
+    assert.deepEqual(r.errors, []);
+    const bt = r.backtest[0]!;
+    assert.ok(bt.matched >= 20, `matched ${bt.matched}`);
+    assert.equal(bt.samples.length, 20);
+    assert.ok(bt.samples[0]!.timestamp >= bt.samples[19]!.timestamp, 'newest first');
+    assert.ok(bt.samples.every((s) => s.event_id && /force/.test(s.summary ?? '')));
+  });
+});

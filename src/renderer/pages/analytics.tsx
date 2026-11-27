@@ -1,3 +1,4 @@
+import { HealthCheck } from './health-check.tsx';
 import { useMemo } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, seriesColor, agentName, fmtDuration, fmtNum, fmtAgo, DIM_LABEL, TYPE_LABEL, SEVERITIES } from '../lib.ts';
@@ -101,7 +102,7 @@ export function AnalyticsPage({ from, to, nav }: PageProps) {
   );
 }
 
-export function HealthPage(_: PageProps) {
+export function HealthPage({ nav }: PageProps) {
   const { data: s, refetch } = useQuery<any>('system', null, { interval: 3000 });
   if (!s) return <div className="muted">Loading…</div>;
   const c = s.metrics.counters;
@@ -115,6 +116,7 @@ export function HealthPage(_: PageProps) {
 
   return (
     <div className="grid" style={{ gap: 14 }}>
+      <HealthCheck nav={nav} />
       <div className="stats">
         <Stat label="Events stored" value={fmtNum(c['events.stored'] ?? 0)} hint={`${fmtNum(c['events.received'] ?? 0)} received`} />
         <Stat label="Dropped" value={fmtNum(c['events.dropped'] ?? 0)} hint="backpressure / failed batches" tone={c['events.dropped'] ? 'HIGH' : undefined} />
