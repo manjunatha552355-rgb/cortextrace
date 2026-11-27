@@ -6,7 +6,7 @@ import { lookup } from 'node:dns/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
-import { splitTarget } from './egress.ts';
+import { splitTarget, canonicalHost, isLoopbackAddress } from './egress.ts';
 import type { OutboundHit, SessionRedactor } from './outbound.ts';
 
 export interface ProxySession { session_id: string; agent_type: string; token: string; created_at: number; intercept: boolean; /** pid of the `cortextrace run` wrapper: the root of the session's process tree (broker caller check) */ root_pid: number | null }
@@ -102,9 +102,9 @@ export class EgressProxy {
     return this.sessionFor(decoded.slice(decoded.indexOf(':') + 1));
   }
 
+  /** Our own listeners, by name or by address. Checked again on the resolved address, so no spelling of loopback gets through. */
   private isSelf(host: string, port: number) {
-    const local = ['127.0.0.1', 'localhost', '::1', '0.0.0.0'].includes(host.toLowerCase());
-    return local && this.d.selfPorts().includes(port);
+    return (host === 'localhost' || isLoopbackAddress(host)) && this.d.selfPorts().includes(port);
   }
 
   private track(s: ProxySession, sock: Socket) {
@@ -126,8 +126,9 @@ export class EgressProxy {
     socket.on('error', () => socket.destroy());
     const s = this.auth(req);
     if (!s) return forbid(socket, '407 Proxy Authentication Required', 'Cortextrace egress proxy: missing or invalid session credential', 'Proxy-Authenticate: Basic realm="cortextrace"\r\n');
-    const { host, port } = splitTarget(req.url ?? '');
-    const p = port ?? 443;
+    const t = splitTarget(req.url ?? '');
+    const host = canonicalHost(t.host);
+    const p = t.port ?? 443;
     if (!host) return forbid(socket, '400 Bad Request', 'bad CONNECT target');
     if (this.isSelf(host, p)) return forbid(socket, '403 Forbidden', 'Cortextrace: agents may not reach Cortextrace itself through the proxy');
     const v = await this.d.decide(s, host, p, null);
@@ -139,6 +140,7 @@ export class EgressProxy {
     if (c?.block) { this.d.onBlocked(s, host, p, c.reason); return forbid(socket, '403 Forbidden', `Blocked by Cortextrace: ${c.reason}`); }
     let addr: string;
     try { addr = await this.resolve(host); } catch { return forbid(socket, '502 Bad Gateway', `cannot resolve ${host}`); }
+    if (this.isSelf(addr, p)) return forbid(socket, '403 Forbidden', 'Cortextrace: agents may not reach Cortextrace itself through the proxy');
     this.track(s, socket);
     const up = connect(p, addr, () => {
       socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
@@ -175,7 +177,7 @@ export class EgressProxy {
     try { url = new URL(req.url ?? ''); } catch { res.writeHead(400); return res.end('absolute URL required'); }
     if (url.protocol !== 'http:') { res.writeHead(400); return res.end('only http:// is proxied directly; use CONNECT for https'); }
     const port = Number(url.port || 80);
-    const host = url.hostname.replace(/^\[|\]$/g, '');
+    const host = canonicalHost(url.hostname.replace(/^\[|\]$/g, ''));
     if (this.isSelf(host, port)) { res.writeHead(403); return res.end('Cortextrace: agents may not reach Cortextrace itself through the proxy'); }
     const v = await this.d.decide(s, host, port, url.toString());
     if (!v.allowed) { this.d.onBlocked(s, host, port, v.reason); res.writeHead(403, { 'content-type': 'text/plain' }); return res.end(`Blocked by Cortextrace: ${v.reason}. Use "Request access" in Cortextrace.`); }
@@ -232,6 +234,7 @@ export class EgressProxy {
     // 3. upstream
     let addr: string;
     try { addr = await this.resolve(t.host); } catch { return refuse(res, 502, `cannot resolve ${t.host}`); }
+    if (this.isSelf(addr, t.port)) return refuse(res, 403, 'Cortextrace: agents may not reach Cortextrace itself through the proxy');
     if (streaming || (overflow && !redactable) || (overflow && out?.oversize === 'pass')) delete headers['content-length'];
     else headers['content-length'] = String(body.length);
     if (out?.reversible) headers['accept-encoding'] = 'identity'; // placeholders must be visible in the response

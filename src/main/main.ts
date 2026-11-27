@@ -12,6 +12,7 @@ import type { ChangeContext } from '../core/config.ts';
 import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
 import { actionHash } from '../gate/action.ts';
+import { isTrustedRendererUrl } from './trust.ts';
 
 const DEV_URL = process.env.CORTEXTRACE_DEV_URL;
 let rt: Runtime | null = null;
@@ -304,7 +305,7 @@ function applyLoginItem() {
 }
 
 function isTrustedUrl(url: string) {
-  return DEV_URL ? url.startsWith(DEV_URL) : url.startsWith('file://');
+  return isTrustedRendererUrl(url, __dirname, DEV_URL);
 }
 
 // ---------- IPC ----------
@@ -514,7 +515,7 @@ function registerIpc() {
     if (!fn) throw new Error(`no handler for IPC channel ${channel}`);
     const schema = IPC_SCHEMAS[channel];
     ipcMain.handle(channel, async (ev: IpcMainInvokeEvent, args) => {
-      if (!ev.senderFrame || !isTrustedUrl(ev.senderFrame.url)) throw new Error('untrusted sender');
+      if (!ev.senderFrame || !isTrustedRendererUrl(ev.senderFrame.url, __dirname, DEV_URL)) throw new Error('untrusted sender');
       const parsed = schema.safeParse(args ?? {});
       if (!parsed.success) throw new Error(`invalid arguments for ${channel}: ${parsed.error.issues.slice(0, 3).map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
       return fn(parsed.data);

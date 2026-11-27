@@ -29,6 +29,23 @@ const hostGlob = (pattern: string, host: string) => {
   return false;
 };
 
+/** One spelling per host: lower case, no trailing dot(s). `Evil.Example.` and `evil.example` are the same destination. */
+export const canonicalHost = (h: string) => h.trim().toLowerCase().replace(/\.+$/, '');
+
+/** "host:port" with the host canonicalised (gate network targets). */
+export function canonicalTarget(t: string) {
+  const { host, port } = splitTarget(t.trim());
+  const h = canonicalHost(host);
+  return port == null ? h : `${h.includes(':') ? `[${h}]` : h}:${port}`;
+}
+
+/** True for addresses that land on this machine (127/8, ::1, v4-mapped loopback, unspecified). */
+export function isLoopbackAddress(ip: string) {
+  const a = ip.toLowerCase().replace(/^\[|\]$/g, '');
+  const v4 = a.startsWith('::ffff:') ? a.slice(7) : a;
+  return /^127\./.test(v4) || v4 === '0.0.0.0' || a === '::1' || a === '::' || /^0*:(0*:)*0*1$/.test(a);
+}
+
 /** Parses "host:port" / "[v6]:port" / "host". */
 export function splitTarget(t: string): { host: string; port: number | null } {
   const v6 = /^\[([^\]]+)\](?::(\d+))?$/.exec(t);
@@ -73,10 +90,11 @@ export class EgressPolicy {
     }
   }
 
-  isDoh(host: string) { return DOH_HOSTS.includes(host.toLowerCase()) || DOH_IPS.includes(host); }
+  isDoh(host: string) { const h = canonicalHost(host); return DOH_HOSTS.includes(h) || DOH_IPS.includes(h); }
 
   /** Allowlist match for one destination. Deny rules win over allow rules. */
-  match(agentType: string, host: string, port: number): EgressRule | null {
+  match(agentType: string, rawHost: string, port: number): EgressRule | null {
+    const host = canonicalHost(rawHost);
     const names = isIP(host) ? [host, ...(this.dnsCache.get(host) ?? [])] : [host];
     let allow: EgressRule | null = null;
     for (const r of this.rules(agentType)) {
@@ -89,7 +107,8 @@ export class EgressPolicy {
     return allow;
   }
 
-  check(agentType: string, host: string, port: number, mode: 'learn' | 'enforce', blockDoh: boolean): EgressVerdict {
+  check(agentType: string, rawHost: string, port: number, mode: 'learn' | 'enforce', blockDoh: boolean): EgressVerdict {
+    const host = canonicalHost(rawHost);
     const doh = this.isDoh(host);
     if (mode === 'learn') {
       this.learn(agentType, host, port);
