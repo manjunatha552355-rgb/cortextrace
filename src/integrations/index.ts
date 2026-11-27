@@ -10,6 +10,8 @@ import { ConnectorStore } from './connectors.ts';
 import { IdentityService } from './identity.ts';
 import { NotificationService } from './notify.ts';
 import { PostureService } from './posture.ts';
+import { LabelService } from './labels.ts';
+import { MailCorrelator, createMail } from './mail.ts';
 import { AccountService } from './accounts.ts';
 import { setScopeResolver } from '../gate/policy.ts';
 import type { AgentEvent } from '../core/schema.ts';
@@ -29,6 +31,8 @@ export class Integrations {
   readonly accounts: AccountService;
   readonly notify: NotificationService;
   readonly posture: PostureService;
+  readonly labels: LabelService;
+  readonly mail: MailCorrelator;
   private timers: NodeJS.Timeout[] = [];
   private inflight = new Set<Promise<unknown>>();
 
@@ -60,6 +64,9 @@ export class Integrations {
       alertsOfIncident: (inc) => (db().prepare('SELECT * FROM alerts WHERE incident_id = ?').all(inc) as any[]), getApproval: (id) => engine.gate.approvals.get(id),
       deviceName: () => engine.deviceId, systemAlert: (r, t, why) => engine.systemAlert(r, t, why, 'MEDIUM'), log: (m, x) => engine.log.warn('integrations', m, x),
     });
+    this.labels = new LabelService({ db, cfg: () => engine.cfg(), now: () => Date.now(), audit: (a) => engine.audit.append(a), fetch: () => this.deps.fetch, credentials: () => this.deps.credentials });
+    this.mail = new MailCorrelator({ cfg: () => engine.cfg(), companyDomains: () => engine.cfg().accounts.company_domains.map((d) => d.toLowerCase()) });
+    engine.detector.extensions.push(this.labels.extension, this.mail.extension);
     this.posture = new PostureService({
       db, cfg: () => engine.cfg(), identity: this.identity, now: () => Date.now(), deviceId: engine.deviceId,
       health: () => ({ paused: engine.cfg().monitoring.paused, db_ok: engine.health.db_ok, collectors_failing: [...(engine.supervisor?.status.values() ?? [])].filter((c) => c.consecutive_failures >= 3).length }),
@@ -73,7 +80,17 @@ export class Integrations {
   }
 
   /** Extra gate rule hits from integrations (account type, ...). Called on the gate's fast path: no I/O. */
-  gateHits(e: AgentEvent) { return [...this.accounts.gateHits(e)]; }
+  gateHits(e: AgentEvent) { return [...this.accounts.gateHits(e), ...this.labels.gateHits(e), ...this.mail.gateHits(e)]; }
+
+  /** Engine-assigned identity and label fields, set before detection and the gate see the event. */
+  annotate(e: AgentEvent) { this.accounts.annotate(e); this.labels.annotate(e); }
+
+  /** Mail connector client (metadata only); mailboxes come from the identity directory. */
+  mailClient(id: string) {
+    const row = this.store.get(id);
+    if (!row || row.kind !== 'mail') throw new Error('mail connector not found');
+    return createMail(row.config, { fetch: this.deps.fetch, credentials: this.deps.credentials, mailboxes: () => this.identity.users().filter((u) => u.active && u.account_kind === 'person').map((u) => u.email) });
+  }
 
   /** Audited, governed change: weakening items need the admin role and a reason (checkChange), then the audit entry is written first. */
   govern(ctx: ChangeContext, weak: string[], entry: Omit<AuditInput, 'actor' | 'reason'>) {

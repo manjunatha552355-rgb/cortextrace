@@ -521,7 +521,7 @@ export class Engine extends EventEmitter {
       this.log.warn('pipeline', 'invalid event dropped', { issue: parsed.error.issues[0]?.message, type: p.event_type });
       return null;
     }
-    this.connectors.accounts.annotate(parsed.data); // item 51: user_id is engine-assigned
+    this.connectors.annotate(parsed.data); // item 51: user_id is engine-assigned
     return { event: parsed.data, agent };
   }
 
