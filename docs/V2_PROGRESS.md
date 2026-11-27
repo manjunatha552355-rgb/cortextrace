@@ -94,7 +94,7 @@ Each workstream works in its own git worktree and branch, starting from `v2/cont
 | WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | running | 0 / 8 | — | — |
 | WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | running | 0 / 14 | — | — |
 | WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | running | 0 / 3 | — | — |
-| WS-J Red team and fuzzing | 33 | `v2/ws-j-redteam` | `wt\ws-j` | running | 0 / 1 | — | — |
+| WS-J Red team and fuzzing | 33 | `v2/ws-j-redteam` | `wt\ws-j` | **reported, verified** (97 scenarios: 77 pass, 0 fail, 20 pending for later workstreams; 7 fuzz properties; 1 CRITICAL + 3 HIGH + 3 MEDIUM + 2 LOW findings fixed with regression scenarios). Awaiting review and integration | 1 / 1 | 268 pass, 0 fail (289 incl. 20 todo, 1 skipped) | 3 / 3 |
 
 **Next steps:**
 - **Step 3:** a reviewer checks every workstream against its spec items and the design principles. WS-J runs its attack scenarios against each workstream as it matures.
