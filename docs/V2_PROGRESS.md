@@ -1,6 +1,6 @@
 # CorteXtrace v2: progress
 
-Last updated: 2026-11-27, 22:25 IST. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
+Last updated: 2026-11-27, 23:00 IST. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
 
 Related documents:
 - [V2_DECISIONS.md](V2_DECISIONS.md): every decision and why.
@@ -12,26 +12,25 @@ Related documents:
 
 ---
 
-## 0. Status at a glance (2026-11-27, 22:25 IST)
+## 0. Status at a glance (2026-11-27, 23:00 IST)
 
 **Done**
-- M1 Foundations, M2a Enforcement core, frozen contracts.
-- Security backport of the red-team findings into `v2/m2a`, `v2/contracts` and `v2/integration`; every workstream branch rebased onto it. `v2/m2a`: 20 / 20 e2e after the backport.
-- Workstreams reported and verified here: **WS-A** (secrets, M2b), **WS-B** (MCP and supply chain, M3), **WS-C** (fleet server, M4, with gaps), **WS-D** (governance, M4), **WS-F** (UI, M6), **WS-G** (detection, M7), **WS-J** (red team, item 33).
-- WS-A merged into `v2/integration`. Flaky timing tests root-caused and fixed (INT-1).
+- **13 of 81 spec items**: 1, 2, 3, 4, 5, 6, 7, 8, 15, 28, 33, 34, 80.
+- Milestones through the quality gate: M1, M2a, **M2b** (20 / 20 e2e on `v2/integration`, 248 tests, latency budgets met).
+- Security backport of the red-team findings into `v2/m2a`, `v2/contracts`, `v2/integration`; all workstream branches rebased onto it (`v2/m2a` 20 / 20 e2e afterwards).
+- Workstreams reported and verified: WS-A, WS-B, WS-C (with gaps), WS-D, **WS-E**, WS-F, WS-G, WS-J (8 of 10).
+- Flaky timing tests fixed (INT-1): all latency budgets (gate, redaction, MCP shim) now run alone in `npm run bench:budgets`.
 
 **In progress now**
-- **M2b gate on `v2/integration`**: typecheck clean, 248 / 249 tests (1 skipped), latency budgets pass (gate p99 0.9 ms / 15, redaction p95 1.1 ms / 5). 20-run e2e streak: first attempt reached 12 / 20, then the PC went to sleep during run 13 (Windows event log, 17:46:35); restarted with sleep blocked for the duration.
-- Agents (Sonnet, 3 at a time): **WS-E** integrations, **WS-H** privileged sensor, **WS-I** SDKs and compliance.
-- WS-F (UI) and WS-G (detection) reported and verified at 22:24.
+- **M3 gate on `v2/integration`**: WS-B merged (conflicts resolved keeping both workstreams); typecheck clean, 286 tests (285 pass, 0 fail, 1 skipped); budgets met (gate p99 0.9 ms / 15, redaction p95 1.0 ms / 5, MCP shim p95 0.02 ms / 3); 20-run e2e streak running with sleep blocked.
+- Agents (Sonnet, 3 at a time): **WS-H** privileged sensor, **WS-I** SDKs and compliance, **WS-C second pass** (offline buffer, duplicate-certificate and clock-skew checks, Compose and Helm, SCIM, break-glass, custom roles, retention archive, user-space integrity watchdog).
 
 **Planned next, in order**
-1. M2b gate passes → mark items 5–8 done.
-2. Merge WS-B (M3) into `v2/integration` → M3 gate (tests, 20 e2e, MCP shim p95 < 3 ms).
-3. Merge WS-C + WS-D (M4); decide WS-C's three contract change requests (uninstall-token routes, bundle long-poll, role CRUD) and log them.
-4. As agent slots free: a **WS-C second pass** for what can be built here (offline disk buffer, duplicate-certificate and clock-skew checks, Docker Compose and Helm files), and WS-B follow-ups (registry TLS pinning).
-5. M5 (WS-E), M6 (WS-F), M7 (WS-G), M8 (WS-H), M9 (WS-I + remaining red-team scenarios) gates in that order.
-6. Final gate (step 5): full suite, 20 e2e, red team ≥ 50 scenarios (98 written, 78 passing, 20 waiting for features), fuzzing, benchmarks, coverage table of all 81 items, release checklist.
+1. M3 gate passes → items 9–14, 16, 40, 42, 45 done.
+2. Merge WS-C + WS-D (M4) once the WS-C second pass reports; decide WS-C's contract change requests (uninstall-token routes, bundle long-poll, role CRUD) and log them.
+3. M5 (WS-E), M6 (WS-F), M7 (WS-G), M8 (WS-H), M9 (WS-I) merges and gates, in that order.
+4. WS-B follow-up: registry TLS pinning (spec), optional ONNX classifier. WS-F follow-up: page copy into strings.ts; review of the removed bulk-approve bar.
+5. Final gate: full suite, 20 e2e, red team (98 scenarios written; 20 waiting for features), fuzzing, benchmarks, coverage table of all 81 items, release checklist.
 
 **Waiting on the owner** (section 6): manual checks that need other machines, services, agents or a lawyer.
 
@@ -41,9 +40,9 @@ Related documents:
 
 | | |
 |---|---|
-| Spec items done (built, tested, committed, milestone quality bar met) | **9 of 81**: 1, 2, 3, 4, 15, 28, 33, 34, 80. Item 4 is done for the local kill switch; its fleet part comes with WS-C |
+| Spec items done (built, tested, committed, milestone quality bar met) | **13 of 81**: 1, 2, 3, 4, 5, 6, 7, 8, 15, 28, 33, 34, 80. Item 4 is done for the local kill switch; its fleet part comes with WS-C |
 | Also built (not spec items) | Foundations (event schema v2, config conventions), remote anchor receiver (owner addition), frozen contracts |
-| Reported and verified, not yet through the milestone gate | 5, 6, 7, 8 (WS-A, merged into `v2/integration`; M2b gate pending) |
+| Reported and verified, not yet through the milestone gate | M3 9–14, 16, 40, 42, 45 (gate running); M4 17–21, 31, 32, 76–79, 81; M5 22–27, 47–51; M6 52–61; M7 30, 37–39, 41, 43, 44, 46 |
 | Tests | `v2/m2a`: 168 run, 167 pass, 0 fail, 1 skipped. `v2/contracts`: 200 run, 199 pass, 0 fail, 1 skipped. Skipped = POSIX-only file-permission check |
 | e2e | `v2/m2a` after the security backport: **20 / 20 consecutive green runs** (0 uncaught errors) |
 | Typecheck | clean on `v2/m2a`, `v2/contracts`, `v2/integration` |
@@ -56,10 +55,10 @@ Related documents:
 | M1 Foundations | 28, 34, 80 (+ schema v2, config) | **done** (`v2/m1`) | 3 / 3 | 123 / 123 (1 skipped) | 5 runs (before the 20-run rule) | red-team fixes to M1 code backported via `v2/m2a` |
 | M2a Enforcement core | 1, 2, 3, 4, 15 | **done**, security backport applied (`v2/m2a`) | 5 / 5 | 167 / 168 (1 skipped) | **20 / 20** after the backport | macOS/Linux kill: not yet run, manual check |
 | Contracts | all interfaces | **done** (`v2/contracts`), backport merged | (not spec items) | 199 / 200 (1 skipped) | 4 runs | none |
-| M2b Secrets and outbound | 5, 6, 7, 8 | **gate running** on `v2/integration` (WS-A merged) | 0 / 4 (4 on gate pass) | 248 / 249 (1 skipped) | 12 / 20, broken by system sleep; re-running with sleep blocked | none open (timing flake fixed, INT-1) |
-| M3 Agent supply chain and injection | 9, 10, 11, 12, 13, 14, 16, 40, 42, 45 | WS-B reported and verified; M3 gate next | 0 / 10 | 236 / 237 on `v2/ws-b-mcp-supply` (1 skipped) | WS-B: 2 runs green, third not confirmed | ONNX classifier not built; registry TLS pinning missing (spec asks) |
+| M2b Secrets and outbound | 5, 6, 7, 8 | **done** (gate passed on `v2/integration`) | 4 / 4 | 248 / 249 (1 skipped) | **20 / 20** | — |
+| M3 Agent supply chain and injection | 9, 10, 11, 12, 13, 14, 16, 40, 42, 45 | **gate running** (WS-B merged into `v2/integration`) | 0 / 10 (10 on gate pass) | 285 / 286 (1 skipped) | streak running | ONNX classifier not built; registry TLS pinning missing (spec asks) |
 | M4 Fleet server and governance | 17, 18, 19, 20, 21, 31, 32, 76, 77, 78, 79, 81 | WS-C and WS-D reported and verified; WS-C has gaps (see section 4) | 0 / 12 | WS-C 230 / 231, WS-D 214 / 215 (1 skipped each) | 3–4 runs each | WS-C: SAML, SCIM, gRPC, Compose/Helm, ClickHouse, offline buffer, watchdog not built |
-| M5 Integrations | 22, 23, 24, 25, 26, 27, 47, 48, 49, 50, 51 | WS-E running | 0 / 11 | — | — | — |
+| M5 Integrations | 22, 23, 24, 25, 26, 27, 47, 48, 49, 50, 51 | WS-E reported and verified; M5 gate later | 0 / 11 | 255 / 256 on `v2/ws-e-integrations` | 3 runs | real tenants, MDM, VMs, clusters: manual |
 | M6 Experience (UI and UX) | 52–61 | WS-F reported and verified; M6 gate later | 0 / 10 | 231 / 232 on `v2/ws-f-ui` | 3 + 2 theme runs | item 61 partial |
 | M7 Advanced detection | 30, 37, 38, 39, 41, 43, 44, 46 | WS-G reported and verified; M7 gate later | 0 / 8 | 232 / 233 on `v2/ws-g-detection` | 2 runs | Linux/macOS sandbox manual |
 | M8 Privileged sensor | 62–75 | WS-H running | 0 / 14 | — | — | no Rust/clang/Swift toolchain here: native code unbuilt |
@@ -111,11 +110,11 @@ Each workstream has its own git worktree and branch. **All branches were rebased
 
 | Workstream | Items | Branch | Worktree | State | Spec items done / total | Tests | e2e |
 |---|---|---|---|---|---|---|---|
-| WS-A Secrets and outbound | 5, 6, 7, 8 | `v2/ws-a-secrets` | `F:\Cortextrace\wt\ws-a` | **done** (reported, verified, merged into `v2/integration`) | 4 / 4 reported (counted at the M2b gate) | 248 pass, 0 fail, 1 skipped | 3 / 3 |
-| WS-B MCP and supply chain | 9–14, 16, 40, 42, 45 | `v2/ws-b-mcp-supply` | `wt\ws-b` | **done** (reported, verified; ONNX classifier and registry TLS pinning not built) | 10 / 10 reported (counted at the M3 gate) | 236 pass, 0 fail, 1 skipped | 2 runs green |
-| WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | **done, with gaps** (17, 18, 20 pass; 19 OIDC only, no SAML/SCIM/break-glass; 21 Postgres only, no ClickHouse; 31 server side only; 32 verify CLI + SBOM only; offline buffer, Compose/Helm not built). A second pass is queued for what can be built here | 3 full + 4 partial of 7 | 230 pass, 0 fail, 1 skipped | 3 / 3 |
+| WS-A Secrets and outbound | 5, 6, 7, 8 | `v2/ws-a-secrets` | `F:\Cortextrace\wt\ws-a` | **done, integrated** (M2b gate passed) | 4 / 4 | 248 pass, 0 fail, 1 skipped | 3 / 3 (branch); 20 / 20 (integration) |
+| WS-B MCP and supply chain | 9–14, 16, 40, 42, 45 | `v2/ws-b-mcp-supply` | `wt\ws-b` | **done, merged** into `v2/integration` (M3 gate running); ONNX classifier and registry TLS pinning not built | 10 / 10 reported | 236 pass, 0 fail, 1 skipped | 2 runs green |
+| WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | **second pass running** (first pass: 17, 18, 20 pass; 19 OIDC only; 21 Postgres only; 31 server side only; 32 verify CLI + SBOM only) | 3 full + 4 partial of 7 | 230 pass, 0 fail, 1 skipped (first pass) | 3 / 3 |
 | WS-D Governance | 76–79, 81 | `v2/ws-d-governance` | `wt\ws-d` | **done** (reported, verified; server half of 81 and IdP manager lookup deferred to WS-C/WS-E; notice text needs lawyer review) | 5 / 5 reported (counted at the M4 gate) | 214 pass, 0 fail, 1 skipped | 4 runs (one 180 s timeout under load, to investigate) |
-| WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | **running** (9 commits so far) | 0 / 11 | — | — |
+| WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | **done** (reported, verified; real tenants, MDM installs and K8s are manual checks) | 11 / 11 reported (counted at the M5 gate) | 255 pass, 0 fail, 1 skipped | 3 / 3 |
 | WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | **done** (reported, verified; 61 partial: PPTX, schedules and branding deferred; fleet tiles deferred to WS-C; page copy partly not yet in strings.ts; bulk-approve bar removed, to review at the M6 gate) | 9 full + 1 partial of 10 | 231 pass, 0 fail, 1 skipped | 3 runs + dark + high contrast; in-house WCAG check, 0 serious violations |
 | WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | **done** (reported, verified; Linux/macOS sandbox and browser extension are manual checks; DNS canary trigger moved to WS-H) | 8 / 8 reported (counted at the M7 gate) | 232 pass, 0 fail, 1 skipped | 2 runs confirmed |
 | WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | **running** (engine side in TypeScript; native sources written but cannot be compiled here) | 0 / 14 | — | — |
