@@ -2,6 +2,22 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 WS-E Integrations (M5)
+
+### Added
+- SIEM export in OCSF 1.3 with Splunk HEC, Sentinel, Elastic, syslog over TLS and signed webhook destinations, at-least-once delivery, dead letters and lag alerts.
+- ATT&CK, ATLAS and OWASP tags on every built-in rule, Sigma import (safe subset, unsupported modifiers reported) and export, and a coverage matrix.
+- Identity correlation with Okta, Microsoft Entra ID and Google Workspace; risky sign-in plus cloud credential use detection; audited session revocation.
+- Account-based policies: sessions bound to a person and an agent account type; `group:` and `account:` policy scopes; personal account in a company repository finding.
+- Ticketing and chat alerting (Jira, ServiceNow, PagerDuty, Opsgenie, Slack, Teams, Google Chat, SMTP) with routing, digest, quiet hours, rate limits, two-way ticket sync and chat approvals.
+- Organisation posture score with versioned, bounded weights and history.
+- Email-aware `email_exfil` detection and Microsoft 365 and Gmail connectors (metadata only); Purview and sidecar label reading with a mapping table and a public-LLM block.
+- MDM connectors (Intune, Jamf, Kandji), deployment templates and managed settings that cannot be changed locally; AI inventory and shadow AI report.
+- `cortextrace ci`, CI OIDC token exchange, Kubernetes admission review, Docker event parser and deployment assets.
+- Integration screens (Posture, Rules and Coverage, Identity, AI Inventory, Notifications, SIEM Export, Connectors), read API routes and IPC channels.
+
+Documentation: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md); decisions WSE-1 to WSE-21.
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
