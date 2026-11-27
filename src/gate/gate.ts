@@ -49,7 +49,9 @@ export interface GateDeps {
    * agent identity, tainted sessions). Their findings join the rule findings; a finding's `decision` applies in every
    * gate mode except observe, where it only shapes `would_decision`.
    */
-  checks?: (req: ActionRequest, ev: AgentEvent) => GateFinding[];
+  checks?: (req: ActionRequest, ev: AgentEvent) => GateFinding[] | Promise<GateFinding[]>;
+  /** called with every recorded decision (WS-B remembers remotes once a push is allowed) */
+  decided?: (req: ActionRequest, r: GateResult) => void;
   /** engine-assigned data classification of the action's target (item 16, contract C-5) */
   classify?: (req: ActionRequest) => DataClass | null;
 }
@@ -107,7 +109,7 @@ export class Gate {
    */
   async decide(input: ActionInput, opts: { event?: AgentEvent; signal?: AbortSignal; event_id?: string; hold?: boolean } = {}): Promise<GateResult> {
     const t0 = performance.now();
-    if (this.closed) return { decision_id: randomUUID(), decision: 'deny', would_decision: 'deny', decided_by: 'abandoned', mode: 'enforce', severity: 'INFO', risk_score: 0, rule_ids: [], policy_ids: [], reason: 'Cortextrace is shutting down', approval_id: null, latency_ms: 0 };
+    if (this.closed) return this.shuttingDown();
     const cfg = this.d.cfg();
     const parsed = actionRequestSchema.parse(input);
     // Network targets are decided on one spelling of the host (no trailing dot or case evasion of policies).
@@ -120,6 +122,7 @@ export class Gate {
     const finish = (r: Omit<GateResult, 'decision_id' | 'mode' | 'latency_ms' | 'approval_id'> & { approval_id?: string | null }): GateResult => {
       const res: GateResult = { ...base, approval_id: r.approval_id ?? base.approval_id, ...r, latency_ms: performance.now() - t0 };
       this.record(req, hash, res, opts.event_id ?? null);
+      this.d.decided?.(req, res);
       return res;
     };
 
@@ -134,7 +137,9 @@ export class Gate {
 
     // 2. evaluation
     const ev = opts.event ?? eventFromAction(req);
-    const findings = this.d.checks?.(req, ev) ?? [];
+    const findings = (await this.d.checks?.(req, ev)) ?? [];
+    // An async check (registry lookup) may outlive engine shutdown: the store is closed, so nothing is recorded.
+    if (this.closed) return this.shuttingDown();
     const hits = [...this.rules(ev), ...findings];
     let sev = maxSeverity(hits.map((h) => h.severity));
     if (findings.some((f) => f.raise)) sev = SEVERITIES[Math.min(SEVERITIES.length - 1, SEVERITIES.indexOf(sev) + 1)]!;
@@ -265,6 +270,9 @@ export class Gate {
   pending(): Approval[] { return this.approvals.list({ status: 'pending' }); }
 
   private closed = false;
+  private shuttingDown(): GateResult {
+    return { decision_id: randomUUID(), decision: 'deny', would_decision: 'deny', decided_by: 'abandoned', mode: 'enforce', severity: 'INFO', risk_score: 0, rule_ids: [], policy_ids: [], reason: 'Cortextrace is shutting down', approval_id: null, latency_ms: 0 };
+  }
   /**
    * Engine shutdown: every held action resolves as abandoned now (recorded while the store is still open), so no hold
    * timer can fire into a closed store later. Decisions asked after this point are denied without being recorded.
