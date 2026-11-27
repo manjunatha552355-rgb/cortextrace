@@ -169,3 +169,5 @@ pre.diff { max-height: 260px; }
 
 /* ---------- role view switcher ---------- */
 .view-switch { display: flex; gap: 6px; align-items: center; }
+.vlist:focus-visible { outline-offset: -2px; }
+.vrow.active { box-shadow: inset 3px 0 0 var(--accent); }

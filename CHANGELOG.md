@@ -2,6 +2,22 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 M6 UI screens (WS-F)
+
+Items 52 to 61; see [docs/V2_UI.md](docs/V2_UI.md) and decisions WSF-1 to WSF-17.
+
+### Added
+- Home dashboard led by the posture score, with top actions, tiles, charts and lists (item 52).
+- Live feed with URL filters, saved views, pause with buffer, group by session and export (item 53).
+- Attack-chain graph and session replay on the incident and session pages (item 54), and the incident page with SLA, response and notes (item 57).
+- Visual policy builder with templates and sample matches (item 55); approval inbox with keyboard shortcuts (item 56).
+- Role views and a view switcher (item 58); command palette, shortcut sheet, density, high-contrast theme and an in-house WCAG check run by e2e on every page (item 59).
+- Health check with fix paths and a safe self-test (item 60); local executive reports as Markdown, CSV and print layout (item 61).
+- IPC `selftest.run` and `export.save`; `disk_free_mb` in system health; samples in the policy back-test.
+
+### Changed
+- `ui.theme` also accepts `high-contrast`. The Approvals page is the inbox (the multi-select bulk bar was removed).
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).

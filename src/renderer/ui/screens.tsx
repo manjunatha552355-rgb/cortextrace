@@ -353,7 +353,7 @@ export function ListScreen<T>(p: ListScreenProps<T> & { initial?: { search?: str
   );
 }
 
-function SavedViews({ sv, current, onApply, capture }: { sv: NonNullable<ListScreenProps<unknown>['savedViews']>; current: string | null; onApply: (v: SavedView | undefined) => void; capture: () => Omit<SavedView, 'id' | 'name'> }) {
+export function SavedViews({ sv, current, onApply, capture }: { sv: NonNullable<ListScreenProps<unknown>['savedViews']>; current: string | null; onApply: (v: SavedView | undefined) => void; capture: () => Omit<SavedView, 'id' | 'name'> }) {
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
   const sel = sv.list.find((v) => v.name === current);

@@ -42,7 +42,7 @@ export const DESKTOP_NAV: Record<View, NavGroup[]> = {
     { group: 'Inventory', items: [D.agents, D.sessions, D.graph, D.processes] },
     { group: 'Activity', items: [D.commands, D.files, D.tools, D.network, D.mcp] },
     { group: 'Control', items: [D.approvals, D.decisions, D.gatePolicies, D.egress] },
-    { group: 'Manage', items: [D.policies, D.analytics, D.reports, D.health, D.audit, D.settings] },
+    { group: 'Manage', items: [D.policies, D.analytics, D.reports, D.health, D.audit, D.settings, D.help] },
   ],
   analyst: [
     { group: 'Investigate', items: [D.home, D.live, D.threats, D.timeline, D.sessions, D.graph] },

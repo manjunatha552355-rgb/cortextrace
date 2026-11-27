@@ -153,7 +153,7 @@ export function SessionDetailPage({ route, nav }: PageProps) {
   const id = route.params.id!;
   const { data } = useQuery<{ session: any; detections: Detection[] }>('session', { id }, { interval: 5000 });
   const { data: events } = useQuery<EventRow[]>('events', { session_id: id, order: 'asc', limit: 5000 }, { interval: 5000 });
-  const [replay, setReplay] = useState(false);
+  const [replay, setReplay] = useState(route.params.replay === '1');
   if (!data) return <div className="muted">Loading…</div>;
   if (!data.session) return <Empty title="Session not found">It may have been removed by the retention policy.</Empty>;
   const s = data.session;

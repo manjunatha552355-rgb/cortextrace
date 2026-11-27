@@ -1,5 +1,5 @@
 // Local posture (items 27 and 52 in personal mode): the same score the home page shows, from IPC data. Shared by Home and Reports.
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '../lib.ts';
 import { scorePosture, localPostureFactors, type LocalPostureInput, type Posture } from '../ui.tsx';
 
@@ -21,8 +21,10 @@ export function localPostureInput(d: Sources): LocalPostureInput {
 }
 
 export function useLocalPosture(): { posture: Posture | null; error: string | null; refetch: () => void } {
-  const alerts = useQuery<any[]>('alerts', { status: 'open', from: Date.now() - 90 * 86400_000 }, { interval: 10_000 });
-  const suppressed = useQuery<any[]>('alerts', { status: 'suppressed', from: Date.now() - 30 * 86400_000 }, { interval: 60_000 });
+  // the query arguments are the cache key: a clock read on every render would refetch on every render
+  const [t0] = useState(Date.now());
+  const alerts = useQuery<any[]>('alerts', { status: 'open', from: t0 - 90 * 86400_000 }, { interval: 10_000 });
+  const suppressed = useQuery<any[]>('alerts', { status: 'suppressed', from: t0 - 30 * 86400_000 }, { interval: 60_000 });
   const pending = useQuery<any[]>('gate.pending', null, { interval: 5000 });
   const agents = useQuery<any[]>('agents', null, { interval: 30_000 });
   const sys = useQuery<any>('system', null, { interval: 15_000 });

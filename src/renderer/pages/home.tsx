@@ -58,11 +58,13 @@ export function HomePage({ nav }: PageProps) {
 
   const d1 = deltaSince(history, posture.score, DAY), d7 = deltaSince(history, posture.score, 7 * DAY);
   const empty = ov.data && ov.data.kpis.events === 0 && !(agents.data?.length);
-  const bySev = (s: string) => (alerts.data ?? []).filter((a) => a.severity === s).length;
+  // open incidents: alerts grouped by incident, each counted at its top severity
+  const incidents = [...(alerts.data ?? []).reduce((m, a) => { const c = m.get(a.incident_id); if (!c || SEVERITIES.indexOf(a.severity) > SEVERITIES.indexOf(c)) m.set(a.incident_id, a.severity); return m; }, new Map<string, string>()).values()];
+  const bySev = (s: string) => incidents.filter((x) => x === s).length;
   const oldest = (pending.data ?? []).reduce((m, a) => Math.min(m, a.created_at), Infinity);
   const blocked24 = (decisions.data?.items ?? []).filter((x) => x.ts >= now - DAY).length;
   const tileBody: Record<TileId, () => ReactNode> = {
-    incidents: () => <Stat label={t('home.tiles.incidents')} value={(alerts.data ?? []).length} hint={<>{(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((s) => <span key={s} style={{ marginRight: 8 }}>{SEVERITY[s].label} {bySev(s)}</span>)}</>} onClick={() => nav('threats')} />,
+    incidents: () => <Stat label={t('home.tiles.incidents')} value={incidents.length} hint={<>{(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((s) => <span key={s} style={{ marginRight: 8 }}>{SEVERITY[s].label} {bySev(s)}</span>)}</>} onClick={() => nav('threats')} />,
     approvals: () => <Stat label={t('home.tiles.approvals')} value={(pending.data ?? []).length} hint={pending.data?.length ? t('home.oldest_wait', { wait: waitTime(now - oldest) }) : t('home.none_waiting')} onClick={() => nav('approvals')} />,
     sessions: () => <Stat label={t('home.tiles.sessions')} value={ov.data?.kpis.active_sessions ?? '—'} hint={ov.data ? `${ov.data.kpis.active_agents} active agents` : undefined} onClick={() => nav('sessions')} />,
     blocked: () => <Stat label={t('home.tiles.blocked')} value={decisions.error ? '—' : blocked24} hint="denied by the gate" onClick={() => nav('decisions')} />,
