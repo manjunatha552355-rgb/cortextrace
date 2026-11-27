@@ -10,6 +10,7 @@ import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/ex
 import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
+import { CanariesPage, UsagePage, SandboxPage, UpdatesPage, BrowserPage, BehaviourPage } from './pages/advanced.tsx';
 
 export interface Route { page: string; params: Record<string, string> }
 export interface PageProps {
@@ -37,9 +38,13 @@ const NAV: { group: string; items: { id: string; label: string; icon: string }[]
     { id: 'approvals', label: 'Approvals', icon: 'approvals' }, { id: 'decisions', label: 'Gate Decisions', icon: 'gate' },
     { id: 'gate-policies', label: 'Gate Policies', icon: 'policies' }, { id: 'network-control', label: 'Egress Control', icon: 'network' },
   ] },
+  { group: 'Safety nets', items: [
+    { id: 'canaries', label: 'Canaries', icon: 'threats' }, { id: 'sandbox', label: 'Sandbox', icon: 'gate' }, { id: 'usage', label: 'Usage and cost', icon: 'analytics' },
+    { id: 'behaviour', label: 'Normal behaviour', icon: 'analytics' }, { id: 'browser', label: 'Sensitive sites', icon: 'network' },
+  ] },
   { group: 'Manage', items: [
     { id: 'policies', label: 'Policies', icon: 'policies' }, { id: 'analytics', label: 'Analytics', icon: 'analytics' },
-    { id: 'health', label: 'System Health', icon: 'health' }, { id: 'audit', label: 'Audit Log', icon: 'audit' }, { id: 'settings', label: 'Settings', icon: 'settings' },
+    { id: 'health', label: 'System Health', icon: 'health' }, { id: 'updates', label: 'Updates', icon: 'health' }, { id: 'audit', label: 'Audit Log', icon: 'audit' }, { id: 'settings', label: 'Settings', icon: 'settings' },
   ] },
 ];
 const TITLES = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.label])));
@@ -111,9 +116,15 @@ export function App() {
     case 'decisions': page = <DecisionsPage {...props} />; break;
     case 'gate-policies': page = <GatePoliciesPage {...props} />; break;
     case 'network-control': page = <NetworkControlPage {...props} />; break;
+    case 'canaries': page = <CanariesPage {...props} />; break;
+    case 'usage': page = <UsagePage {...props} />; break;
+    case 'sandbox': page = <SandboxPage {...props} />; break;
+    case 'updates': page = <UpdatesPage {...props} />; break;
+    case 'browser': page = <BrowserPage {...props} />; break;
+    case 'behaviour': page = <BehaviourPage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <OverviewPage {...props} />;
   }
-  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'canaries', 'sandbox', 'updates', 'browser', 'behaviour'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
 
   return (
     <div className="app">
@@ -146,6 +157,7 @@ export function App() {
         <header className="topbar">
           <h1>{route.page === 'sessions' && route.params.id ? <><span className="crumb" role="link" onClick={() => nav('sessions')}>Sessions /</span> Session</> : TITLES[route.page] ?? 'Overview'}</h1>
           <div className="spacer" />
+          {cfg?.config?.mode?.air_gapped && <span className="badge" data-testid="air-gapped-badge"><Icon name="health" size={12} /> Air-gapped</span>}
           {showRange && <Segmented label="Time range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={changeRange} />}
         </header>
         {paused && <div className="banner warn">Monitoring is paused. Collectors, hooks and OTLP ingestion are discarding events until you resume.</div>}

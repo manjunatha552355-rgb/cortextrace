@@ -232,8 +232,8 @@ export class Advanced {
 
   private needAdmin(ctx: ChangeContext, what: string) {
     if (ctx.actor.type === 'user') {
-      if (ctx.actor.role !== 'admin') throw new HttpError(403, `${what} needs the admin role`, 'admin_required');
-      if (!ctx.reason?.trim()) throw new HttpError(422, `${what} needs a reason`, 'reason_required');
+      if (ctx.actor.role !== 'admin') throw new HttpError(403, `admin_required: you need the admin role to ${what}`, 'admin_required');
+      if (!ctx.reason?.trim()) throw new HttpError(422, `reason_required: a reason is required to ${what}`, 'reason_required');
     }
   }
 
@@ -253,7 +253,7 @@ export class Advanced {
   canaryList() { return this.canaries.list().map(({ match: _m, ...c }) => c); }
 
   deployCanaries(ctx: ChangeContext, kinds?: CanaryKind[]) {
-    this.needAdmin(ctx, 'deploying canaries');
+    this.needAdmin(ctx, 'deploy canaries');
     const cfg = this.eng.cfg();
     const k = (kinds?.length ? kinds : [...CANARY_KINDS]).filter((x) => (CANARY_KINDS as readonly string[]).includes(x));
     const made = this.canaries.deploy(cfg.canaries.locations, this.eng.home, this.eng.deviceId, cfg.canaries.url_domain, k);
@@ -262,7 +262,7 @@ export class Advanced {
   }
 
   retireCanaries(ctx: ChangeContext) {
-    this.needAdmin(ctx, 'removing canaries');
+    this.needAdmin(ctx, 'remove canaries');
     this.canaries.retire();
     this.eng.appendAudit({ actor: ctx.actor, action: 'canary.retired', category: 'protection', target: this.eng.deviceId, reason: ctx.reason ?? null });
     return true;
@@ -284,7 +284,7 @@ export class Advanced {
 
   // item 37
   markExpected(scope: string, feature: string, value: string, ctx: ChangeContext) {
-    if (ctx.actor.type === 'user' && !ctx.reason?.trim()) throw new HttpError(422, 'marking a pattern as expected needs a reason', 'reason_required');
+    if (ctx.actor.type === 'user' && !ctx.reason?.trim()) throw new HttpError(422, 'reason_required: a reason is required to mark a pattern as expected', 'reason_required');
     this.model.markExpected(scope, feature, value, ctx.actor.id);
     this.eng.appendAudit({ actor: ctx.actor, action: 'anomaly.marked_expected', category: 'policy', target: `${scope}:${feature}`, reason: ctx.reason ?? null, after: { value_sha256: createHash('sha256').update(value).digest('hex').slice(0, 16) } });
     return true;
@@ -295,19 +295,19 @@ export class Advanced {
     if (!(b.limit_usd > 0) || !Number.isFinite(b.limit_usd)) throw new HttpError(422, 'limit_usd must be a positive number');
     const before = b.budget_id ? this.usage.budgets().find((x) => x.budget_id === b.budget_id) : undefined;
     // raising a limit or switching a hard stop off weakens a control
-    if (before && (b.limit_usd > before.limit_usd || (before.hard_stop && !b.hard_stop))) this.needAdmin(ctx, 'loosening a budget');
+    if (before && (b.limit_usd > before.limit_usd || (before.hard_stop && !b.hard_stop))) this.needAdmin(ctx, 'loosen a budget');
     const saved = this.usage.saveBudget(b, ctx.actor.id);
     this.eng.appendAudit({ actor: ctx.actor, action: before ? 'budget.updated' : 'budget.created', category: 'policy', target: saved.budget_id, reason: ctx.reason ?? null, before: before ?? null, after: saved });
     return saved;
   }
   removeBudget(id: string, ctx: ChangeContext) {
-    this.needAdmin(ctx, 'removing a budget');
+    this.needAdmin(ctx, 'remove a budget');
     const ok = this.usage.removeBudget(id);
     if (ok) this.eng.appendAudit({ actor: ctx.actor, action: 'budget.removed', category: 'policy', target: id, reason: ctx.reason ?? null });
     return ok;
   }
   resumeSession(sessionId: string, ctx: ChangeContext) {
-    this.needAdmin(ctx, 'resuming a paused session');
+    this.needAdmin(ctx, 'resume a paused session');
     const ok = this.resume(sessionId);
     this.eng.appendAudit({ actor: ctx.actor, action: 'session.resumed', category: 'protection', target: sessionId, reason: ctx.reason ?? null });
     return ok;
@@ -338,7 +338,7 @@ export class Advanced {
   }
 
   async rollback(sessionId: string, scope: 'session' | 'point' | 'files', opts: { point?: number; files?: string[] }, ctx: ChangeContext, trigger: 'user' | 'kill' | 'detection' = 'user') {
-    if (trigger === 'user') this.needAdmin(ctx, 'rolling back files');
+    if (trigger === 'user') this.needAdmin(ctx, 'roll back files');
     const { snapshot_id, plan } = await this.rollbackPlan(sessionId, scope, opts);
     const todo = plan.filter((x) => x.action !== 'none');
     // evidence first: the audit entry (counts only, never content or names) is written before any file changes
@@ -399,7 +399,7 @@ export class Advanced {
   }
 
   importBundle(text: string, ctx: ChangeContext) {
-    this.needAdmin(ctx, 'importing an offline bundle');
+    this.needAdmin(ctx, 'import an offline bundle');
     let v;
     try { v = verifyBundle(text, this.eng.cfg().offline.trusted_keys); } catch (e) {
       if (!(e instanceof BundleError)) throw e;
@@ -487,7 +487,7 @@ export class Advanced {
   }
   /** Merge-back of a strict run: only the accepted files reach the project. */
   sandboxMerge(runId: string, accepted: string[], ctx: ChangeContext) {
-    this.needAdmin(ctx, 'merging sandbox changes');
+    this.needAdmin(ctx, 'merge sandbox changes');
     const r = this.runRow(runId);
     if (this.running.has(runId)) throw new HttpError(409, 'the run is still running');
     if (r.profile !== 'strict') throw new HttpError(409, 'only strict runs work on a copy');

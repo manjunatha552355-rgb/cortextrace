@@ -3,6 +3,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
 import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate } from '../ui.tsx';
 import { KillControls } from './gate.tsx';
+import { SessionExtras } from './advanced.tsx';
 import type { Detection } from '../../core/schema.ts';
 
 export function AgentsPage({ nav }: PageProps) {
@@ -174,6 +175,7 @@ export function SessionDetailPage({ route, nav }: PageProps) {
         </Card>
         <RiskExplanation risk={s.risk} detections={data.detections} />
       </div>
+      <SessionExtras session={s} />
     </div>
   );
 }

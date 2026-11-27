@@ -178,7 +178,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       }
     }
   };
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,settings').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,canaries,sandbox,usage,behaviour,browser,updates,settings').split(',');
   await wait(2500);
   await shot('00-onboarding');
   rt!.engine.config.update({ ui: { onboarded: true } });
