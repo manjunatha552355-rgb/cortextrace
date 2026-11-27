@@ -232,3 +232,80 @@ test('a11y: contrast ratio matches the WCAG reference values', () => {
   assert.equal(parseColor('not a colour'), null);
   assert.deepEqual(over([0, 0, 0, 0.5], [255, 255, 255, 1]).map(Math.round), [128, 128, 128, 1]);
 });
+
+// ---- health check (item 60): each item has a failing fixture and a fix path
+import { healthItems, healthProgress, type HealthInput } from '../src/renderer/ui/health.ts';
+import { REPORT_TYPES, buildReport, reportMarkdown, reportCsv, reportHtml } from '../src/renderer/ui/report.ts';
+
+const healthy: HealthInput = { paused: false, database: { ok: true }, disk_free_mb: 50_000, collectors: [{ name: 'process', state: 'running' }], collectors_enabled: true,
+  integrations: [{ label: 'Claude Code', kind: 'hooks', installed: true }], egress: { mode: 'enforce', listening: true }, gate_mode: 'enforce', fleet: null };
+const by = (i: HealthInput, id: string) => healthItems(i).find((x) => x.id === id)!;
+test('health: a healthy device has no warnings or failures', () => {
+  assert.ok(healthItems(healthy).every((x) => x.state === 'ok' || x.state === 'info'));
+  assert.equal(healthProgress(healthItems(healthy)).done, healthItems(healthy).length);
+});
+test('health: every failing fixture gives a state and a fix', () => {
+  const cases: [string, Partial<HealthInput>, string][] = [
+    ['engine', { paused: true }, 'warn'], ['database', { database: { ok: false, detail: 'bad page' } }, 'fail'],
+    ['collectors', { collectors: [{ name: 'net', state: 'degraded', last_error: 'x' }] }, 'warn'],
+    ['hooks', { integrations: [{ label: 'Cursor', kind: 'hooks', installed: false }] }, 'warn'],
+    ['egress', { egress: { mode: 'enforce', listening: false } }, 'fail'], ['egress', { egress: { mode: 'learn', listening: true } }, 'warn'],
+    ['gate', { gate_mode: 'observe' }, 'warn'], ['storage', { disk_free_mb: 100 }, 'fail'], ['storage', { disk_free_mb: 500 }, 'warn'],
+    ['server', { fleet: { connected: false, last_sync_at: null, bundle_current: true } }, 'fail'],
+    ['bundle', { fleet: { connected: true, last_sync_at: 1, bundle_current: false } }, 'warn'],
+    ['config', { config_error: 'bad yaml' }, 'fail'],
+  ];
+  for (const [id, patch, state] of cases) {
+    const it = by({ ...healthy, ...patch }, id);
+    assert.equal(it.state, state, `${id}: ${JSON.stringify(patch)}`);
+    assert.ok(it.fix, `${id} has a fix`);
+  }
+  assert.equal(by({ ...healthy, collectors_enabled: false }, 'collectors').state, 'info');
+  assert.equal(by({ ...healthy, disk_free_mb: null }, 'storage').state, 'info');
+});
+
+// ---- reports (item 61)
+const posture = scorePosture([{ id: 'mcp', label: '12 MCP servers waiting for review', count: 12, weight: 2, fix: { label: 'Review now', target: 'mcp' } }], 5);
+const baseReport = { type: 'weekly' as const, period: { from: 0, to: 7 * 86400_000 }, generated_at: 1, posture, posture_trend: [{ at: 0, score: 70 }], incidents: { total: 2, by_severity: { HIGH: 1, LOW: 1, CRITICAL: 0 }, median_response_minutes: 12 }, adoption: { agents: 3, sessions: 40, users: null }, shadow_ai: 1, blocked: 4, scope: 'This device' };
+test('report: contents, plain-language recommendations and formats', () => {
+  assert.equal(REPORT_TYPES.length, 5);
+  const r = buildReport(baseReport);
+  assert.equal(r.no_activity, false);
+  const md = reportMarkdown(r);
+  assert.match(md, /Posture score 76 of 100: Fair.*up 6 points/);
+  assert.match(md, /Review now: 12 mcp servers waiting for review/i);
+  assert.match(md, /1 high, 1 low/);
+  assert.match(reportCsv(r), /^metric,value\nposture_score,76\n/);
+  const html = reportHtml({ ...r, title: '<script>x</script>' });
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!/https?:\/\//.test(html), 'no remote assets');
+});
+test('report: an empty period still produces a report that says so', () => {
+  const r = buildReport({ ...baseReport, incidents: { total: 0, by_severity: {}, median_response_minutes: null }, adoption: { agents: 0, sessions: 0, users: null }, blocked: 0, posture: scorePosture([]), posture_trend: [] });
+  assert.equal(r.no_activity, true);
+  assert.match(reportMarkdown(r), /No activity in this period/);
+  assert.match(reportMarkdown(r), /no earlier history/);
+});
+
+// ---- incident model (item 57)
+import { toIncidentStatus, toAlertStatus, groupStatus, slaStatus, incidentMarkdown } from '../src/renderer/ui/incident.ts';
+test('incident: status mapping and SLA timers', () => {
+  assert.equal(toIncidentStatus('open'), 'new'); assert.equal(toAlertStatus('false_positive'), 'suppressed'); assert.equal(toAlertStatus('resolved'), null);
+  assert.equal(groupStatus([{ status: 'suppressed' }, { status: 'open' }]), 'new');
+  assert.equal(groupStatus([{ status: 'suppressed' }, { status: 'acknowledged' }]), 'investigating');
+  const t0 = 1_000_000;
+  assert.equal(slaStatus('CRITICAL', t0, null, t0 + 10 * 60_000).state, 'running');
+  assert.equal(slaStatus('CRITICAL', t0, null, t0 + 16 * 60_000).state, 'breached');
+  assert.equal(slaStatus('CRITICAL', t0, t0 + 5 * 60_000, t0 + 99 * 60_000).state, 'met');
+  assert.equal(slaStatus('CRITICAL', t0, t0 + 20 * 60_000, t0 + 99 * 60_000).state, 'breached');
+  assert.equal(slaStatus('INFO', t0, null, t0 + 1e9).state, 'none');
+});
+test('incident: markdown report lists every timeline event and action, one line each', () => {
+  const md = incidentMarkdown({ id: 'i1', title: 'Exfil\nattempt', severity: 'HIGH', status: 'investigating', first_ts: 0, last_ts: 1000,
+    summary: { what: 'a', why: 'b', next: 'c' }, timeline: [{ ts: 0, type: 'command', severity: 'HIGH', summary: 'curl x\n## injected' }, { ts: 1, type: 'file', severity: 'INFO', summary: 'read .env' }],
+    actions: [{ ts: 2, action: 'session.kill', by: 'me', reason: 'contain' }], notes: [] });
+  assert.match(md, /# Incident: Exfil attempt/);
+  assert.equal(md.split('\n').filter((l) => l.startsWith('- 1970')).length, 3);
+  assert.ok(!/^## injected/m.test(md), 'newlines in event text cannot start a heading');
+  assert.match(md, /None\./);
+});
