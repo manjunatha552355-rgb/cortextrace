@@ -210,6 +210,8 @@ export const configSchema = z.object({
     feeds: z.array(z.object({
       id: z.string().min(1).max(64).regex(/^[a-z0-9._-]+$/), type: z.enum(['cortextrace', 'stix', 'taxii', 'urlhaus']),
       url: z.string().url().refine((u) => u.startsWith('https://'), 'feed URLs must be https'), collection: z.string().max(200).nullable().default(null), enabled: z.boolean().default(true),
+      /** file holding the full Authorization header value for feeds that need one (TAXII servers); never the token itself in config */
+      token_file: z.string().max(1024).nullable().default(null),
     })).max(50).default([]),
     sync_interval_min: z.number().int().min(5).max(10_080).default(60),
     min_confidence: z.number().int().min(0).max(100).default(50),
