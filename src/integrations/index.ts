@@ -8,13 +8,14 @@ import { ExportPipeline } from './siem.ts';
 import { RuleManager } from './rules.ts';
 import { ConnectorStore } from './connectors.ts';
 import { IdentityService } from './identity.ts';
+import { NotificationService } from './notify.ts';
 import { AccountService } from './accounts.ts';
 import { setScopeResolver } from '../gate/policy.ts';
 import type { AgentEvent } from '../core/schema.ts';
 import { checkChange, type ChangeContext } from '../core/config.ts';
 import type { AuditInput } from '../core/schema/audit.ts';
 
-export interface IntegrationDeps { fetch: Fetch; credentials: CredentialResolver }
+export interface IntegrationDeps { fetch: Fetch; credentials: CredentialResolver; tls?: import("node:tls").ConnectionOptions }
 
 export class Integrations {
   readonly engine: Engine;
@@ -25,6 +26,7 @@ export class Integrations {
   readonly store: ConnectorStore;
   readonly identity: IdentityService;
   readonly accounts: AccountService;
+  readonly notify: NotificationService;
   private timers: NodeJS.Timeout[] = [];
   private inflight = new Set<Promise<unknown>>();
 
@@ -50,6 +52,13 @@ export class Integrations {
     this.identity = new IdentityService({ db, store: this.store, deps: () => this.deps, audit: (a) => engine.audit.append(a), now: () => Date.now(), windowS: () => engine.cfg().identity.signal_window_s, stopped: () => engine.stopped });
     this.accounts = new AccountService({ db, cfg: () => engine.cfg(), identity: this.identity, home: engine.home, now: () => Date.now() });
     engine.detector.extensions.push(this.identity.extension, this.accounts.extension);
+    this.notify = new NotificationService({
+      db, store: this.store, deps: () => this.deps, audit: (a) => engine.audit.append(a), now: () => Date.now(), cfg: () => engine.cfg(), stopped: () => engine.stopped,
+      respond: (id, verdict, ctx) => engine.gate.respond(id, verdict, ctx), ackAlert: (id, ctx) => engine.setAlertStatus(id, 'acknowledged', ctx),
+      alertsOfIncident: (inc) => (db().prepare('SELECT * FROM alerts WHERE incident_id = ?').all(inc) as any[]), getApproval: (id) => engine.gate.approvals.get(id),
+      deviceName: () => engine.deviceId, systemAlert: (r, t, why) => engine.systemAlert(r, t, why, 'MEDIUM'), log: (m, x) => engine.log.warn('integrations', m, x),
+    });
+    engine.alerts.listeners.push((o, d) => this.notify.onAlert(o, d));
     setScopeResolver(this.accounts.scopeResolver);
   }
 
@@ -91,6 +100,7 @@ export class Integrations {
 
   start() {
     this.every(5_000, 'export', () => this.exports.pump());
+    this.every(5_000, 'notify', () => this.notify.pump());
     this.every(5 * 60_000, 'identity.signals', () => this.identity.syncAll('signals'));
     this.every(Math.max(60_000, this.engine.cfg().identity.sync_interval_h * 3600_000), 'identity.sync', () => this.identity.syncAll('full'));
     this.track('identity.sync', () => this.identity.syncAll('full'));

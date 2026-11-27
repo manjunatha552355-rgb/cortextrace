@@ -136,6 +136,8 @@ export const configSchema = z.object({
     console_url: z.url({ protocol: /^https$/ }).nullable().default(null),
     quiet_hours: z.object({ start: z.number().int().min(0).max(23).nullable().default(null), end: z.number().int().min(0).max(23).nullable().default(null) }).prefault({}),
     digest_interval_min: z.number().int().min(5).max(1440).default(60),
+    /** external ids (Slack user ids, Teams AAD object ids) allowed to press chat buttons; empty = nobody (fail closed) */
+    chat_approvers: z.array(z.string().max(200)).max(200).default([]),
   }).prefault({}),
   /** item 27: per-factor weight overrides, clamped to documented bounds (src/integrations/posture.ts) */
   posture: z.object({ weights: z.record(z.string().max(64), z.number().min(0).max(100)).default({}) }).prefault({}),
@@ -280,6 +282,7 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
   // WS-E
   if (b.export.max_lag_alert_s > a.export.max_lag_alert_s) w.push('alert later on SIEM export lag');
+  if (addsTo(a.notify.chat_approvers, b.notify.chat_approvers)) w.push('allow more people to approve from chat');
   if (b.identity.signal_window_s < a.identity.signal_window_s) w.push('shorten the identity correlation window');
   for (const [k, v] of Object.entries(a.posture.weights)) if ((b.posture.weights[k] ?? Infinity) < v) w.push(`lower the posture weight of ${k}`);
   if (b.email.correlation_window_s < a.email.correlation_window_s) w.push('shorten the email correlation window');

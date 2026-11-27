@@ -158,7 +158,7 @@ export const MIGRATIONS: string[] = [
    );
    CREATE TABLE wse_deliveries (
      id TEXT PRIMARY KEY, alert_id TEXT NOT NULL, channel_id TEXT NOT NULL, status TEXT NOT NULL, external_ref TEXT, attempts INTEGER NOT NULL DEFAULT 0,
-     last_error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (alert_id, channel_id)
+     last_error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, message TEXT, severity TEXT, next_attempt INTEGER NOT NULL DEFAULT 0, UNIQUE (alert_id, channel_id)
    );
    CREATE INDEX ix_wse_deliveries_ts ON wse_deliveries(created_at);
    CREATE TABLE wse_approval_tokens (

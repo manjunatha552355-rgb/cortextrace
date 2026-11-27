@@ -241,7 +241,7 @@ export class Engine extends EventEmitter {
       alert: (ruleId, title, reason, severity, sessionId, agentType) => this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType),
       emit: (e) => this.enqueue({ ...e, adapter_id: e.agent_type }),
       hasApprover: () => this.gateUi.attached,
-      onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); },
+      onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a)); },
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
       killSession: (id, ctx) => this.killSession(id, ctx),
       extraHits: (e) => this.connectors.gateHits(e),
@@ -1056,6 +1056,7 @@ export class Engine extends EventEmitter {
       links: { alert_id: alertId, incident_id: before.incident_id },
     });
     this.store.setAlertStatus(alertId, status);
+    if (status === 'acknowledged') this.connectors.notify.onAlertAcknowledged(before);
   }
 
   auditExport(kind: 'events' | 'diagnostics' | 'audit', file: string, count: number | null, ctx: ChangeContext) {
