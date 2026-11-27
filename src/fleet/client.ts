@@ -1,0 +1,96 @@
+// Endpoint side of the fleet channel (item 17): enrolment with a CSR, mutual TLS 1.3 requests, certificate renewal.
+// The private key is written to a user-only file next to the state (ponytail: OS keystore / TPM / Secure Enclave is a
+// manual check). The state file never holds an enrolment token: it is used once and not stored.
+import { request } from 'node:https';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { createCsr, exportPrivatePem, generateKeyPair } from './pki.ts';
+
+export interface FleetState {
+  server_url: string; tenant_id: string; device_id: string; chain_pem: string; cert_pem: string; not_after: number; renew_after: number;
+  server_keys: { key_id: string; alg: 'Ed25519'; public_key: string; purposes: string[]; not_after: number | null }[];
+  /** highest applied bundle sequence per scope ("type:id"): rollback protection survives restarts */
+  applied: Record<string, number>;
+  /** commands already executed (replay protection), newest last */
+  seen_commands: string[];
+  /** ship cursor: events with timestamp >= ship_ts are (re)sent; the server de-duplicates by event_id */
+  ship_ts: number; device_seq: number;
+}
+export interface HttpResult { status: number; body: any }
+export interface EnrolDevice { hostname: string; os: 'windows' | 'macos' | 'linux'; os_version: string; arch: string; hardware_serial_sha256: string | null; engine_version: string; sensor_version: string | null }
+
+const idemKey = () => randomBytes(16).toString('hex');
+
+function send(url: string, method: string, path: string, o: { ca?: string; cert?: string; key?: string; body?: unknown; headers?: Record<string, string>; gzip?: boolean; timeout?: number }): Promise<HttpResult> {
+  const u = new URL(path, url);
+  let payload: Buffer | undefined = o.body === undefined ? undefined : Buffer.from(JSON.stringify(o.body));
+  const headers: Record<string, string> = { accept: 'application/json', ...(o.headers ?? {}) };
+  if (payload) {
+    headers['content-type'] = 'application/json';
+    if (o.gzip) { payload = gzipSync(payload); headers['content-encoding'] = 'gzip'; }
+    headers['content-length'] = String(payload.length);
+  }
+  return new Promise((resolve, reject) => {
+    const req = request({ host: u.hostname, port: u.port || 443, path: u.pathname + u.search, method, headers, ca: o.ca, cert: o.cert, key: o.key, minVersion: 'TLSv1.3', servername: /^[\d.]+$/.test(u.hostname) ? undefined : u.hostname, timeout: o.timeout ?? 30_000 }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => { const t = Buffer.concat(chunks).toString('utf8'); let body: unknown = null; try { body = t ? JSON.parse(t) : null; } catch { body = t; } resolve({ status: res.statusCode ?? 0, body }); });
+    });
+    req.on('timeout', () => req.destroy(new Error('request timed out')));
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
+export class FleetClient {
+  readonly dir: string;
+  state: FleetState;
+  private keyPem: string;
+  constructor(dir: string) {
+    this.dir = dir;
+    this.state = JSON.parse(readFileSync(join(dir, 'fleet.json'), 'utf8'));
+    this.keyPem = readFileSync(join(dir, 'device.key'), 'utf8');
+  }
+  static enrolled(dir: string) { return existsSync(join(dir, 'fleet.json')) && existsSync(join(dir, 'device.key')); }
+
+  /** token: one-time, never stored. caPem: the server's root (or the chain) when it is not in the system trust store. */
+  static async enrol(dir: string, o: { server_url: string; token: string; ca_pem?: string; device: EnrolDevice }): Promise<FleetClient> {
+    if (!o.server_url.startsWith('https://')) throw new Error('the fleet server must use https');
+    const keys = await generateKeyPair();
+    const csr = await createCsr(keys, o.device.hostname);
+    const r = await send(o.server_url, 'POST', '/v2/enrol', { ca: o.ca_pem, headers: { 'idempotency-key': idemKey() }, body: { token: o.token, csr_pem: csr, device: o.device } });
+    if (r.status !== 201) throw new Error(`enrolment refused (${r.status}): ${r.body?.error?.message ?? 'unknown error'}`);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(join(dir, 'device.key'), await exportPrivatePem(keys.privateKey), { mode: 0o600 });
+    const b = r.body;
+    const state: FleetState = { server_url: o.server_url, tenant_id: b.tenant_id, device_id: b.device_id, chain_pem: b.chain_pem, cert_pem: b.certificate_pem, not_after: b.not_after, renew_after: b.renew_after,
+      server_keys: b.server_keys, applied: {}, seen_commands: [], ship_ts: 0, device_seq: 0 };
+    writeFileSync(join(dir, 'fleet.json'), JSON.stringify(state), { mode: 0o600 });
+    return new FleetClient(dir);
+  }
+
+  save() { const f = join(this.dir, 'fleet.json'); writeFileSync(`${f}.tmp`, JSON.stringify(this.state), { mode: 0o600 }); renameSync(`${f}.tmp`, f); }
+
+  /** mTLS call; trusts only the CA chain pinned at enrolment. */
+  call(method: string, path: string, body?: unknown, o: { gzip?: boolean; idem?: string } = {}): Promise<HttpResult> {
+    const headers: Record<string, string> = {};
+    if (method !== 'GET') headers['idempotency-key'] = o.idem ?? idemKey();
+    return send(this.state.server_url, method, path, { ca: this.state.chain_pem, cert: this.state.cert_pem + this.state.chain_pem, key: this.keyPem, body, headers, gzip: o.gzip });
+  }
+
+  /** from 20 days into the 30-day certificate; the new certificate keeps the same key pair would be weaker than rotating, so a new key is made */
+  async renewIfDue(now = Date.now()): Promise<boolean> {
+    if (now < this.state.renew_after) return false;
+    const keys = await generateKeyPair();
+    const csr = await createCsr(keys, this.state.device_id);
+    const r = await this.call('POST', '/v2/devices/self/renew', { csr_pem: csr });
+    if (r.status !== 200) throw new Error(`certificate renewal refused (${r.status})`);
+    writeFileSync(join(this.dir, 'device.key'), await exportPrivatePem(keys.privateKey), { mode: 0o600 });
+    this.keyPem = readFileSync(join(this.dir, 'device.key'), 'utf8');
+    Object.assign(this.state, { cert_pem: r.body.certificate_pem, chain_pem: r.body.chain_pem, not_after: r.body.not_after, renew_after: r.body.renew_after });
+    this.save();
+    return true;
+  }
+}

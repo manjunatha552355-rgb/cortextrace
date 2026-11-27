@@ -9,6 +9,7 @@ import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
 import { killTree } from '../gate/kill.ts';
+import { startFleetLink, fleetDir } from '../fleet/link.ts';
 import { ACTION_TARGET_MAX, actionFromEvent, actionRequestSchema, type ActionInput, type ActionRequest } from '../gate/action.ts';
 import { evaluate, policyMatches, parsePolicies, type GatePolicy } from '../gate/policy.ts';
 import type { Approval } from '../gate/approvals.ts';
@@ -322,17 +323,20 @@ export class Engine extends EventEmitter {
     every(24 * 3600_000, () => this.integrity());
     every(10_000, () => this.sample());
     every(30_000, () => this.recomputeAgentRisk());
-    this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir });
+    this.fleetLink = startFleetLink(this, { dir: fleetDir(this.opts.dataDir), version: VERSION });
+    this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir, fleet: !!this.fleetLink });
   }
 
   /** true from the start of stop(): work deferred from engine events must check it before touching the store */
   stopped = false;
+  fleetLink: ReturnType<typeof startFleetLink> = null;
 
   async stop() {
     this.stopped = true;
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
     this.gate.shutdown();
     await new Promise((r) => setImmediate(r));
+    this.fleetLink?.stop();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.supervisor?.stop();

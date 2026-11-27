@@ -7,7 +7,7 @@ import { ROLES } from '../src/contracts/fleet.ts';
 
 const https = z.string().url().refine((u) => u.startsWith('https://'), 'must be https');
 export const serverConfigSchema = z.strictObject({
-  listen: z.strictObject({ host: z.string().default('0.0.0.0'), port: z.number().int().min(1).max(65535).default(8443) }).prefault({}),
+  listen: z.strictObject({ host: z.string().default('0.0.0.0'), port: z.number().int().min(0).max(65535).default(8443) }).prefault({}),
   /** how endpoints and browsers reach this server */
   public_url: https.default('https://localhost:8443'),
   /** names in the server certificate when it is issued by the internal CA */
