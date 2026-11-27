@@ -10,5 +10,11 @@ export const CHANNELS = [
   'policy.list', 'policy.get', 'policy.versions', 'policy.lint', 'policy.save', 'policy.test', 'policy.promote', 'policy.rollback', 'policy.remove', 'policy.dryrun',
   'session.kill',
   'egress.status', 'egress.rules', 'egress.rule_add', 'egress.rule_remove', 'egress.proposal', 'egress.enforce', 'egress.blocked', 'egress.request_access',
+  // WS-G: anomaly baselines, canaries, usage and budgets, rollback, replay, sandbox, offline bundles
+  'baselines', 'anomaly.feedback', 'canaries', 'canaries.deploy', 'canaries.retire',
+  'usage', 'budgets', 'budget.save', 'budget.remove', 'session.pause', 'session.resume',
+  'snapshots', 'rollback.plan', 'rollback.run', 'replay', 'replay.content',
+  'sandbox.status', 'sandbox.run', 'sandbox.changes', 'sandbox.merge', 'sandbox.stop', 'pick.folder',
+  'offline.bundles', 'offline.import',
 ] as const;
 export type Channel = (typeof CHANNELS)[number];

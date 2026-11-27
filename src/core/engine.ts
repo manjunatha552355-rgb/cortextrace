@@ -4,7 +4,7 @@ import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } fr
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { ConfigStore, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
+import { ConfigStore, checkChange, configProblems, gateModeFor, internalHostAllowed, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
@@ -337,6 +337,7 @@ export class Engine extends EventEmitter {
     this.stopped = true;
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
     this.gate.shutdown();
+    this.adv.stopAll();
     await new Promise((r) => setImmediate(r));
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
@@ -1270,6 +1271,8 @@ export class Engine extends EventEmitter {
     const cfg = this.cfg();
     if (!cfg.features.egress) return { allowed: true, reason: 'egress control disabled' };
     if (this.gate.isKilled(sess.session_id)) return { allowed: false, reason: 'this session was killed' };
+    // item 46: in air-gapped mode nothing leaves for the internet, even if an egress rule would allow it
+    if (cfg.mode.air_gapped && !internalHostAllowed(host, cfg.mode.internal_hosts)) return { allowed: false, reason: 'air-gapped mode: only loopback and mode.internal_hosts are reachable' };
     const v = this.egress.check(sess.agent_type, host, port, cfg.egress.mode, cfg.egress.block_doh);
     if (v.doh && !this.dohFlagged.has(`${sess.agent_type}|${host}`)) {
       this.dohFlagged.add(`${sess.agent_type}|${host}`);

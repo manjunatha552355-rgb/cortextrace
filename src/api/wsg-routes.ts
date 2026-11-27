@@ -91,6 +91,12 @@ export const WSG_ROUTES: Route[] = [
     const b = parse(z.strictObject({ run_id: z.string().max(64), accept: z.array(z.string().max(4096)).max(100_000), reason }), body);
     return engine.adv.sandboxMerge(b.run_id, b.accept, actor(b.reason));
   } },
+  { method: 'POST', pattern: /^\/api\/v2\/control\/sandbox\/record$/, router: 'control', maxBody: 16 * 1024, handler: ({ engine, body }) => {
+    // `cortextrace sandbox run` runs in the user's terminal; it reports the run and the merge here so they are audited
+    const b = parse(z.strictObject({ profile: z.enum(['relaxed', 'standard', 'strict']), project: z.string().max(1024), mechanism: z.string().max(32), exit_code: z.number().int(), changed: z.number().int().min(0), applied: z.number().int().min(0) }), body);
+    engine.appendAudit({ actor: actor(null).actor, action: 'sandbox.cli_run', category: 'protection', target: b.project, reason: null, after: b });
+    return { recorded: true };
+  } },
   { method: 'GET', pattern: /^\/api\/v2\/control\/sandbox\/changes\/([^/]{1,64})$/, router: 'control', handler: ({ engine, params }) => engine.adv.sandboxChanges(params[0]!) },
 ];
 

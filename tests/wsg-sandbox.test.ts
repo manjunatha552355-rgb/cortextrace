@@ -155,6 +155,17 @@ test('offline: air-gapped mode refuses external hosts in config', async () => {
   });
 });
 
+test('offline: air-gapped egress allows only loopback and internal hosts', async () => {
+  await withEngine(async (e) => {
+    e.config.update({ mode: { air_gapped: true, internal_hosts: ['llm.corp.internal'] } } as any, admin);
+    const sess = { session_id: 'ag', agent_type: 'custom' } as any;
+    const decide = (host: string) => (e as any).egressDecide(sess, host, 443, null);
+    assert.equal((await decide('api.openai.com')).allowed, false);
+    assert.equal((await decide('llm.corp.internal')).allowed, true);
+    assert.equal((await decide('localhost')).allowed, true);
+  });
+});
+
 // ---------- item 37: anomaly ----------
 const DAY = 86400_000;
 function history(model: BehaviourModel, user: string, agent: string, startDay: number, days: number, rnd: () => number, sessionsPerDay = 3) {

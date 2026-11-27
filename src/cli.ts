@@ -24,6 +24,12 @@ const { values, positionals } = parseArgs({
     event: { type: 'string' },
     out: { type: 'string' },
     json: { type: 'boolean', default: false },
+    profile: { type: 'string' },
+    project: { type: 'string' },
+    scope: { type: 'string' },
+    point: { type: 'string' },
+    files: { type: 'string' },
+    'dry-run': { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
   },
 });
@@ -48,6 +54,16 @@ const HELP = `cortextrace (headless)
                                        acknowledge an alert through a running headless engine
                                        (user-only socket + per-run control token; not available
                                        while the desktop app owns the data directory)
+
+  cortextrace sandbox run [--profile relaxed|standard|strict] [--project DIR] [--agent TYPE] -- <command> [args]
+                                       run an agent in an OS sandbox (strict: on a copy, you choose the files to merge back)
+  cortextrace rollback <session-id> --reason TEXT [--scope session|point|files] [--point EPOCH_MS] [--files a,b] [--dry-run]
+                                       restore files a session changed (headless engine control socket)
+  cortextrace canaries deploy|retire --reason TEXT
+                                       place or remove canary tokens and decoy files
+  cortextrace offline import <bundle.ctbundle> --reason TEXT
+                                       import a signed offline bundle (rules, intel, OSV, price table)
+  cortextrace native-host              browser extension native messaging host (stdin and stdout frames)
 
   --data-dir <dir>    data directory (default ${defaultDataDir()})
   --no-collectors     engine: disable process/network/filesystem collectors (ingest-only)`;
@@ -188,6 +204,84 @@ if (cmd === 'engine') {
     try { msg = JSON.parse(res.text).error?.message ?? msg; } catch { /* raw */ }
     console.error(`failed (${res.status || 'no connection'}): ${msg}`);
     process.exitCode = 1;
+  }
+} else if (cmd === 'sandbox' && sub === 'run') {
+  if (!childArgv.length) { console.error('usage: cortextrace sandbox run [--profile P] [--project DIR] -- <command> [args]'); process.exit(1); }
+  const { runSandboxed, SandboxUnavailable } = await import('./sandbox/run.ts');
+  const { PROFILES, mergeBack } = await import('./sandbox/sandbox.ts');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir, homedir } = await import('node:os');
+  const { createInterface } = await import('node:readline/promises');
+  const cfg = new ConfigStore(dataDir).current;
+  const profile = (values.profile ?? cfg.sandbox.default_profile) as (typeof PROFILES)[number];
+  if (!PROFILES.includes(profile)) { console.error(`profile must be one of ${PROFILES.join(', ')}`); process.exit(1); }
+  const project = values.project ?? process.cwd();
+  const tokenFile = join(dataDir, 'tokens.json');
+  const tokens = existsSync(tokenFile) ? JSON.parse(readFileSync(tokenFile, 'utf8')) : null;
+  const api = `http://127.0.0.1:${cfg.api.port}`;
+  let sess = null as { session_id: string; token: string; proxy: string } | null;
+  if (tokens && !(process.platform === 'win32' && profile !== 'relaxed')) { // AppContainers cannot reach the loopback proxy
+    const open = await fetch(`${api}/api/v2/egress/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ agent_type: values.agent ?? 'custom' }) }).catch(() => null);
+    if (open?.ok) sess = (await open.json()) as { session_id: string; token: string; proxy: string };
+  }
+  let proxyUrl: string | null = null;
+  if (sess) { const u = new URL(sess.proxy); u.username = 'cortextrace'; u.password = sess.token; proxyUrl = u.toString().replace(/\/$/, ''); }
+  const runDir = mkdtempSync(join(tmpdir(), 'cortextrace-sandbox-'));
+  try {
+    const run = runSandboxed({ profile, command: childArgv, project, home: homedir(), runDir, proxyUrl, stdio: 'inherit' });
+    console.error(`cortextrace: sandbox ${run.spec.mechanism}, profile ${profile}, network ${run.spec.network}${proxyUrl ? '' : ' (no egress proxy session)'}`);
+    for (const n of run.spec.notes) console.error(`  note: ${n}`);
+    for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => run.child.kill(sig));
+    const { code, changes } = await run.done;
+    let applied = 0;
+    if (profile === 'strict' && changes.length) {
+      console.error(`\nThe agent changed ${changes.length} file(s) in its copy. Choose what to merge into ${project}:`);
+      const rl = createInterface({ input: process.stdin, output: process.stderr });
+      const accepted: string[] = [];
+      for (const c of changes) { const a = (await rl.question(`  ${c.change.padEnd(8)} ${c.path}  apply? [y/N] `)).trim().toLowerCase(); if (a === 'y' || a === 'yes') accepted.push(c.path); }
+      rl.close();
+      const r = mergeBack(project, run.spec.workDir, accepted);
+      applied = r.applied.length;
+      console.error(`merged ${r.applied.length} file(s), left ${changes.length - r.applied.length} out`);
+    }
+    const ctl = join(dataDir, 'control.token');
+    if (existsSync(ctl)) await controlCall('/api/v2/control/sandbox/record', { profile, project, mechanism: run.spec.mechanism, exit_code: code, changed: changes.length, applied }, readFileSync(ctl, 'utf8').trim());
+    process.exitCode = code;
+  } catch (e) {
+    console.error(e instanceof SandboxUnavailable ? (e as Error).message : `sandbox failed: ${(e as Error).message}`);
+    process.exitCode = 1; // fail closed: nothing was started
+  } finally {
+    if (sess && tokens) await fetch(`${api}/api/v2/egress/sessions/${encodeURIComponent(sess.session_id)}/close`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ token: sess.token }) }).catch(() => {});
+    rmSync(runDir, { recursive: true, force: true });
+  }
+} else if ((cmd === 'rollback' && sub) || (cmd === 'canaries' && (sub === 'deploy' || sub === 'retire')) || (cmd === 'offline' && sub === 'import' && arg)) {
+  if (!values.reason) { console.error('--reason is required'); process.exit(1); }
+  const tokenFile = join(dataDir, 'control.token');
+  if (!existsSync(tokenFile)) { console.error('No headless engine is running for this data directory (control.token missing). With the desktop app, use the app.'); process.exit(1); }
+  let path: string, payload: Record<string, unknown>;
+  if (cmd === 'rollback') {
+    path = `/api/v2/control/sessions/${encodeURIComponent(sub!)}/rollback`;
+    payload = { scope: values.scope ?? 'session', reason: values.reason, dry_run: values['dry-run'], ...(values.point ? { point: Number(values.point) } : {}), ...(values.files ? { files: values.files.split(',') } : {}) };
+  } else if (cmd === 'canaries') { path = `/api/v2/control/canaries/${sub}`; payload = { reason: values.reason }; }
+  else { path = '/api/v2/control/offline/import'; payload = { bundle: readFileSync(arg!, 'utf8'), reason: values.reason }; }
+  const r = await controlCall(path, payload, readFileSync(tokenFile, 'utf8').trim());
+  if (r.status === 200) console.log(r.text);
+  else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
+} else if (cmd === 'native-host') {
+  // Chrome, Edge and Firefox native messaging: 4-byte length frames on stdin and stdout. Only the reported fields are forwarded.
+  const { decodeNative, encodeNative } = await import('./detection/browser.ts');
+  const cfg = new ConfigStore(dataDir).current;
+  const tokens = JSON.parse(readFileSync(join(dataDir, 'tokens.json'), 'utf8'));
+  let rest: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+  for await (const chunk of process.stdin) {
+    const d = decodeNative(Buffer.concat([rest, chunk as Buffer]));
+    rest = d.rest;
+    for (const m of d.messages as Record<string, unknown>[]) {
+      const body = { url_host: m.url_host, action: m.action, field_types: m.field_types, browser: m.browser, automated: m.automated };
+      const res = await fetch(`http://127.0.0.1:${cfg.api.port}/api/v2/browser/actions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify(body) }).catch(() => null);
+      // fail closed on sensitive hosts is the extension's job when this host is unreachable; here report the outcome
+      process.stdout.write(encodeNative(res?.ok ? { id: m.id, ...(await res.json() as object) } : { id: m.id, allow: false, reason: 'cortextrace is not reachable' }));
+    }
   }
 } else {
   console.error(HELP);
