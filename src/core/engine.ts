@@ -38,6 +38,7 @@ import { Supervisor, type AgentHint, type Collector } from '../collectors/superv
 import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
+import { SensorManager } from '../sensor/manager.ts';
 
 export const VERSION = '0.1.0';
 const QUEUE_LIMIT = 50_000;
@@ -162,6 +163,10 @@ export class Engine extends EventEmitter {
   tracker: ProcessTracker | null = null;
   fs: FilesystemCollector | null = null;
   supervisor: Supervisor | null = null;
+  /** privileged endpoint sensor channel (items 62 to 75): inert unless sensor.enabled and started with trust material */
+  readonly sensor: SensorManager;
+  /** item 38: the canary matcher sets this to be told about every DNS lookup the sensor reports */
+  canaryDns: ((host: string, pid: number | null, at: number) => void) | null = null;
 
   private queue: Pending[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
@@ -218,6 +223,11 @@ export class Engine extends EventEmitter {
       onBlocked: (sess, host, port, reason) => this.egressBlocked(sess, host, port, reason),
       onResolved: (host, ips) => this.egress.noteResolved(host, ips),
       selfPorts: () => [this.cfg().api.port, this.cfg().monitoring.otlp.port, this.cfg().egress.port],
+    });
+    this.sensor = new SensorManager({
+      deviceId: this.deviceId, cfg: () => this.cfg(), enqueue: (e) => this.enqueue(e), audit: (a) => this.audit.append(a),
+      alert: (id, title, reason, sev) => this.raiseSystemAlert(id, title, reason, sev, null, 'device'), stopped: () => this.stopped, db: this.store.db,
+      dnsObserver: (h, pid, at) => this.canaryDns?.(h, pid, at),
     });
     this.alerts = new AlertManager(this.store, () => this.cfg(), this.log, join(opts.dataDir, 'alerts.jsonl'), (a, d) => {
       this.opts.notify?.(a, d);
@@ -331,6 +341,7 @@ export class Engine extends EventEmitter {
   async stop() {
     this.stopped = true;
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
+    this.sensor.stop();
     this.gate.shutdown();
     await new Promise((r) => setImmediate(r));
     for (const t of this.timers) clearInterval(t);
@@ -1103,7 +1114,9 @@ export class Engine extends EventEmitter {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,
       agent_type: agentType, session_id: sessionId, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
       severity, confidence: 1, reason, evidence: [reason],
-      recommended_action: ruleId.startsWith('audit.') || ruleId.startsWith('policy.')
+      recommended_action: ruleId.startsWith('sensor.') || ruleId.startsWith('ep.') || ruleId.startsWith('endpoint.')
+        ? 'Open the device in the console, review the process tree and what the sensor reported, and isolate the device if you cannot explain it.'
+        : ruleId.startsWith('audit.') || ruleId.startsWith('policy.')
         ? 'Run "cortextrace audit verify", compare with your backups and the remote anchors, and treat this device as possibly tampered with.'
         : 'Review the held actions for this session; deny and kill the session if they were not expected.',
       related_event_ids: [],

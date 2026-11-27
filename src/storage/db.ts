@@ -122,6 +122,38 @@ export const MIGRATIONS: string[] = [
      agent_type TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
      count INTEGER NOT NULL, PRIMARY KEY (agent_type, host, port)
    );`,
+  // ---- WS-H: privileged sensor tables (items 62 to 75). Integrator: renumber/merge with the other workstreams' migrations. ----
+  `CREATE TABLE sensor_quarantine (
+     quarantine_id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, original_path TEXT NOT NULL, device_id TEXT NOT NULL, reason TEXT NOT NULL,
+     quarantined_at INTEGER NOT NULL, restored_at INTEGER, restored_by TEXT
+   );
+   CREATE TABLE sensor_ransomware_events (
+     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, pid INTEGER NOT NULL, signal TEXT NOT NULL, files_affected INTEGER NOT NULL, cached_files INTEGER NOT NULL,
+     process_chain TEXT, status TEXT NOT NULL DEFAULT 'open'
+   );
+   CREATE TABLE sensor_file_cache_entries (
+     id TEXT PRIMARY KEY, incident_id INTEGER, original_path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, cached_at INTEGER NOT NULL, restored_at INTEGER
+   );
+   CREATE TABLE sensor_compliance_checks (
+     check_id TEXT NOT NULL, device_id TEXT NOT NULL, status TEXT NOT NULL, evidence TEXT NOT NULL, checked_at INTEGER NOT NULL, PRIMARY KEY (device_id, check_id)
+   );
+   CREATE TABLE sensor_vulnerabilities (
+     device_id TEXT NOT NULL, software TEXT NOT NULL, version TEXT, cve_id TEXT NOT NULL, cvss REAL NOT NULL, epss REAL NOT NULL, kev INTEGER NOT NULL,
+     confidence TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY (device_id, software, cve_id)
+   );
+   CREATE TABLE sensor_browser_extensions (
+     browser TEXT NOT NULL, ext_id TEXT NOT NULL, version TEXT NOT NULL, permissions TEXT NOT NULL, risk_score INTEGER NOT NULL, status TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (browser, ext_id)
+   );
+   CREATE TABLE sensor_dlp_events (
+     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, channel TEXT NOT NULL, rule_id TEXT, action TEXT NOT NULL, file_sha256 TEXT, classification TEXT, justification TEXT
+   );
+   CREATE TABLE sensor_mail_verdicts (
+     message_id_hash TEXT PRIMARY KEY, sender_domain TEXT NOT NULL, verdict TEXT NOT NULL, signals TEXT NOT NULL, action TEXT NOT NULL, ts INTEGER NOT NULL
+   );
+   CREATE TABLE sensor_commands (
+     command_id TEXT PRIMARY KEY, type TEXT NOT NULL, issued_by TEXT NOT NULL, approved_by TEXT, reason TEXT NOT NULL, received_at INTEGER NOT NULL,
+     status TEXT NOT NULL, detail TEXT NOT NULL, finished_at INTEGER
+   );`,
 ];
 
 export interface EventQuery {
