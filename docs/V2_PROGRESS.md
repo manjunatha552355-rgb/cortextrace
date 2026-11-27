@@ -1,6 +1,6 @@
 # CorteXtrace v2: progress
 
-Last updated: 2026-11-26. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
+Last updated: 2026-11-27. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
 
 Related documents:
 - [V2_DECISIONS.md](V2_DECISIONS.md): every decision and why.
@@ -16,28 +16,29 @@ Related documents:
 
 | | |
 |---|---|
-| Items done (built, tested, committed) | **18 of 81**: 1, 2, 3, 4 (local), 15, 28, 34, 80, plus the foundations (schema v2, config conventions) and the remote anchor receiver (owner addition). Item 4's fleet part is still to come (WS-C) |
-| Items in progress | 63, in ten parallel workstreams (WS-A … WS-J), see section 4 |
-| Tests (latest committed tree, `v2/contracts`) | **184 run, 183 pass, 0 fail, 1 skipped** (POSIX-only file-permission check, skipped on Windows) |
-| e2e | M2a: **20 consecutive green runs** (0 uncaught errors, 0 screenshot retries). Contracts: 4 green runs |
-| Typecheck | clean |
-| Branch for integration | `v2/integration` (this branch, checked out in `F:\Cortextrace\Cortextrace`) |
+| Spec items done (built, tested, committed, milestone quality bar met) | **9 of 81**: 1, 2, 3, 4, 15, 28, 33, 34, 80. Item 4 is done for the local kill switch; its fleet part comes with WS-C |
+| Also built (not spec items) | Foundations (event schema v2, config conventions), remote anchor receiver (owner addition), frozen contracts |
+| Reported and verified, not yet through the milestone gate | 5, 6, 7, 8 (WS-A, merged into `v2/integration`; M2b gate pending) |
+| Tests | `v2/m2a`: 168 run, 167 pass, 0 fail, 1 skipped. `v2/contracts`: 200 run, 199 pass, 0 fail, 1 skipped. Skipped = POSIX-only file-permission check |
+| e2e | `v2/m2a` after the security backport: 20-run streak in progress (see section 5a) |
+| Typecheck | clean on `v2/m2a`, `v2/contracts`, `v2/integration` |
+| Branch for integration | `v2/integration` (checked out in `F:\Cortextrace\Cortextrace`) |
 
 ## 2. Milestones
 
-| Milestone | Items | Status | Items done / total | Tests | Last e2e streak | Open issues |
+| Milestone | Items | Status | Spec items done / total | Tests | Last e2e streak | Open issues |
 |---|---|---|---|---|---|---|
-| M1 Foundations | schema v2, config, 34, 28, 80 | **done** (`v2/m1`) | 5 / 5 | 123 / 123 (1 skipped) | 5 runs (before the 20-run rule) | none |
-| M2a Enforcement core | 1, 2, 3, 4, 15 | **done** (`v2/m2a`) | 5 / 5 | 152 / 152 (1 skipped) | **20 / 20** | macOS/Linux kill test not yet run (manual) |
-| Contracts (step 1 of the parallel plan) | all interfaces | **done** (`v2/contracts`) | 8 / 8 contracts | 184 / 184 (1 skipped) | 4 runs | none |
-| M2b Secrets and outbound | 8, 5, 6, 7 | in progress (WS-A) | 0 / 4 | — | — | — |
-| M3 Agent supply chain and injection | 9, 10, 11, 12, 13, 14, 16, 40, 42, 45 | in progress (WS-B) | 0 / 10 | — | — | — |
-| M4 Fleet server and governance | 17, 18, 19, 20, 21, 76, 77, 78, 79, 81, 31, 32 | in progress (WS-C, WS-D) | 0 / 12 | — | — | — |
-| M5 Integrations | 23, 24, 25, 26, 27, 47, 48, 49, 50, 51, 22 | in progress (WS-E) | 0 / 11 | — | — | — |
-| M6 Experience (UI and UX) | 52–61 | in progress (WS-F) | 0 / 10 | — | — | — |
-| M7 Advanced detection | 37, 38, 39, 41, 43, 44, 46, 30 | in progress (WS-G) | 0 / 8 | — | — | — |
-| M8 Privileged sensor | 75, 62–74 | in progress (WS-H) | 0 / 14 | — | — | toolchains missing (see section 6) |
-| M9 Hardening and release | 33, 35, 36, 29 | in progress (WS-I, WS-J) | 0 / 4 | — | — | — |
+| M1 Foundations | 28, 34, 80 (+ schema v2, config) | **done** (`v2/m1`) | 3 / 3 | 123 / 123 (1 skipped) | 5 runs (before the 20-run rule) | red-team fixes to M1 code backported via `v2/m2a` |
+| M2a Enforcement core | 1, 2, 3, 4, 15 | **done**, security backport applied (`v2/m2a`) | 5 / 5 | 167 / 168 (1 skipped) | 20-run streak re-running after the backport | macOS/Linux kill: not yet run, manual check |
+| Contracts | all interfaces | **done** (`v2/contracts`), backport merged | (not spec items) | 199 / 200 (1 skipped) | 4 runs | none |
+| M2b Secrets and outbound | 5, 6, 7, 8 | WS-A reported and verified; merged into `v2/integration`; gate (20 e2e, benchmarks) next | 0 / 4 | 248 / 249 on `v2/ws-a-secrets` (1 skipped) | 3 runs (WS-A) | timing tests flaky under heavy CPU load (section 5a) |
+| M3 Agent supply chain and injection | 9, 10, 11, 12, 13, 14, 16, 40, 42, 45 | WS-B paused (usage limit), resuming | 0 / 10 | — | — | — |
+| M4 Fleet server and governance | 17, 18, 19, 20, 21, 31, 32, 76, 77, 78, 79, 81 | WS-C and WS-D paused (usage limit), resuming | 0 / 12 | — | — | — |
+| M5 Integrations | 22, 23, 24, 25, 26, 27, 47, 48, 49, 50, 51 | WS-E queued | 0 / 11 | — | — | checkpoint does not typecheck yet |
+| M6 Experience (UI and UX) | 52–61 | WS-F queued | 0 / 10 | — | — | — |
+| M7 Advanced detection | 30, 37, 38, 39, 41, 43, 44, 46 | WS-G queued | 0 / 8 | — | — | checkpoint does not typecheck yet |
+| M8 Privileged sensor | 62–75 | WS-H queued | 0 / 14 | — | — | toolchains missing (section 6) |
+| M9 Hardening and release | 29, 33, 35, 36 | 33 done (WS-J); WS-I queued | 1 / 4 | — | — | WS-I checkpoint does not typecheck yet |
 
 A milestone is **done** only when typecheck is clean, all tests are green, **20 consecutive e2e runs** are green, benchmarks are within the spec budgets, and every open question has a logged decision (owner's quality bar).
 
@@ -81,20 +82,20 @@ All frozen. Changing one requires a logged decision; CI fails otherwise (pinned 
 
 ## 4. Workstreams (step 2: building in parallel)
 
-Each workstream works in its own git worktree and branch, starting from `v2/contracts`, under the same rules. Status is updated here when each one reports back.
+Each workstream has its own git worktree and branch. **All branches were rebased onto the fixed `v2/contracts` on 2026-11-27** (security backport). Execution agents run on Sonnet, 3 at a time in milestone order; Opus orchestrates, reviews and integrates.
 
-| Workstream | Items | Branch | Worktree | Status | Items done / total | Tests | e2e |
+| Workstream | Items | Branch | Worktree | State | Spec items done / total | Tests | e2e |
 |---|---|---|---|---|---|---|---|
-| WS-A Secrets and outbound | 5, 6, 7, 8 | `v2/ws-a-secrets` | `F:\Cortextrace\wt\ws-a` | running (head start: PII detectors, outbound redactor, SigV4, six vault connectors, correlation scoring, all with passing tests) | 0 / 4 | — | — |
-| WS-B MCP and supply chain | 9–14, 16, 40, 42, 45 | `v2/ws-b-mcp-supply` | `wt\ws-b` | running | 0 / 10 | — | — |
-| WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | running | 0 / 7 | — | — |
-| WS-D Governance | 76–79, 81 | `v2/ws-d-governance` | `wt\ws-d` | running | 0 / 5 | — | — |
-| WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | running | 0 / 11 | — | — |
-| WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | running | 0 / 10 | — | — |
-| WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | running | 0 / 8 | — | — |
-| WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | running | 0 / 14 | — | — |
-| WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | running | 0 / 3 | — | — |
-| WS-J Red team and fuzzing | 33 | `v2/ws-j-redteam` | `wt\ws-j` | **reported, verified** (97 scenarios: 77 pass, 0 fail, 20 pending for later workstreams; 7 fuzz properties; 1 CRITICAL + 3 HIGH + 3 MEDIUM + 2 LOW findings fixed with regression scenarios). Awaiting review and integration | 1 / 1 | 268 pass, 0 fail (289 incl. 20 todo, 1 skipped) | 3 / 3 |
+| WS-A Secrets and outbound | 5, 6, 7, 8 | `v2/ws-a-secrets` | `F:\Cortextrace\wt\ws-a` | **done** (reported, verified, merged into `v2/integration`) | 4 / 4 reported (counted at the M2b gate) | 248 pass, 0 fail, 1 skipped | 3 / 3 |
+| WS-B MCP and supply chain | 9–14, 16, 40, 42, 45 | `v2/ws-b-mcp-supply` | `wt\ws-b` | **paused** (usage limit); resuming | 0 / 10 | — | — |
+| WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | **paused** (usage limit); resuming | 0 / 7 | — | — |
+| WS-D Governance | 76–79, 81 | `v2/ws-d-governance` | `wt\ws-d` | **paused** (usage limit); resuming | 0 / 5 | — | — |
+| WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | queued | 0 / 11 | — | — |
+| WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | queued | 0 / 10 | — | — |
+| WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | queued | 0 / 8 | — | — |
+| WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | queued | 0 / 14 | — | — |
+| WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | queued | 0 / 3 | — | — |
+| WS-J Red team and fuzzing | 33 | `v2/ws-j-redteam` | `wt\ws-j` | **done** (98 scenarios: 78 pass, 0 fail, 20 pending for later workstreams; 7 fuzz properties) | 1 / 1 | 285 pass, 0 fail, 1 skipped, 20 todo | 3 / 3 |
 
 **Next steps:**
 - **Step 3:** a reviewer checks every workstream against its spec items and the design principles. WS-J runs its attack scenarios against each workstream as it matures.
@@ -102,6 +103,27 @@ Each workstream works in its own git worktree and branch, starting from `v2/cont
 - **Step 5:** final gate.
 
 ## 5. Bugs found and fixed (all with regression tests written first)
+
+### 5a. Security backport (2026-11-27)
+
+The red-team findings in M1/M2a code were fixed on `v2/m2a` (commit `e6ba53b`), merged into `v2/contracts` (`bc24c27`) and `v2/integration`, and every workstream branch was rebased onto the fixed contracts.
+
+| Finding | Severity | Fix |
+|---|---|---|
+| A gated action with an over-long field (padded command, oversized session or tool id) failed validation and ran without a gate decision | CRITICAL | Truncation only for storage and display. Any gated action with a field over its limit is **denied** in ask/enforce and raises a **HIGH** `gate.oversized_field` alert in every mode; events that fail validation on a gated hook are denied (decision M2a-19). Red-team scenario RT-GATE-16: safe padding + `rm -rf ~` past the limit is denied |
+| `bash -c "rm -rf ~/"` not detected | HIGH | rm-root rule matches inside child shells |
+| Case / trailing-dot host spellings evaded egress deny rules and the DoH list; loopback spellings reached the engine through its own proxy | HIGH | Host canonicalisation; loopback check on the name and on the resolved address |
+| Agents could submit engine-only v2 event types (ingest, custom mappings) | HIGH | Only agent event types accepted |
+| New enforced allow outranking a deny, narrowing or de-prioritising a deny, new per-agent override below the default, demoting a v1 policy: no reason needed | MEDIUM | All count as weakenings (admin + reason, audited) |
+| `db_password`, `AWS_SECRET_ACCESS_KEY`, `sessionToken` stored in clear | MEDIUM | Substring key match |
+| One malformed OTLP field dropped the batch; unbounded kvlist nesting | LOW | Array guards, depth limit |
+| Any `file://` page trusted as the IPC sender | LOW | Only the packaged renderer page |
+
+Regression tests: `tests/redteam-backport.test.ts` on `v2/m2a` (16 tests; 15 failed before the fix). Results: `v2/m2a` 168 tests, 167 pass, 0 fail, 1 skipped; `v2/contracts` 200 tests, 199 pass, 0 fail, 1 skipped; red team 78 pass, 0 fail. 20-run e2e streak on `v2/m2a`: the first attempt passed 9 runs; run 10 stopped when the machine slept for six hours in the middle of the run (progress log gap 04:38 → 10:39 UTC), so the streak was restarted from zero.
+
+**Open:** two timing assertions failed once on `v2/ws-a-secrets` while a 20-run e2e loop loaded the machine, then passed on the next run. Per the quality bar this is a bug, not noise: to be root-caused and fixed before the M2b gate.
+
+### 5b. Earlier
 
 | Bug | Cause | Fix |
 |---|---|---|
@@ -118,7 +140,7 @@ Each workstream works in its own git worktree and branch, starting from `v2/cont
 |---|---|---|
 | Electronegativity scan, LocalStack receiver test, `terraform validate`, 100M-row audit benchmark | Need tools or services not available in the agent environment | V2_MANUAL_CHECKS.md (M1) |
 | Real-agent checks: Claude Code / Cursor / Codex fail-closed hooks, held actions, `cortextrace run` with a real agent | Other agents are not installed here | V2_MANUAL_CHECKS.md (M2a) |
-| Kill switch on macOS and Linux | No macOS/Linux machine here (CI matrix will run it once pushed) | V2_MANUAL_CHECKS.md (M2a) |
+| Kill switch on macOS and Linux | Not yet run: manual check (no macOS/Linux machine here) | V2_MANUAL_CHECKS.md (M2a) |
 | Sensor native code (Rust, Swift, C minifilter, eBPF): compile, sign, load; Atomic Red Team; 7-day soak | No Rust/clang/Swift toolchain, no VMs, no driver signing here | Will be listed by WS-H. Installing `rustup` would allow the Rust core to compile here (owner's choice) |
 | Real Postgres / ClickHouse / cloud / MDM / IdP / chat tenants | Not installed or no accounts; Docker daemon not running | Will be listed by WS-C and WS-E |
 | Consent and notice wording, legal basis per consent tier | Must be reviewed by a lawyer (spec release checklist) | Will be listed by WS-D |
@@ -132,7 +154,8 @@ Each workstream works in its own git worktree and branch, starting from `v2/cont
 | `v2/m2a` | — | M2a Enforcement core (on top of M1) |
 | `v2/contracts` | `F:\Cortextrace\wt\contracts` | Frozen contracts (on top of M2a) |
 | `v2/integration` | `F:\Cortextrace\Cortextrace` | Integration branch (starts at contracts); workstreams merge here in milestone order |
-| `v2/ws-a-secrets` … `v2/ws-j-redteam` | `F:\Cortextrace\wt\ws-a` … `ws-j` | One per workstream, from `v2/contracts` |
+| `v2/m2a` (backport) | `F:\Cortextrace\wt\m2a` | Worktree for the security backport and its e2e streak |
+| `v2/ws-a-secrets` … `v2/ws-j-redteam` | `F:\Cortextrace\wt\ws-a` … `ws-j` | One per workstream, rebased onto the fixed `v2/contracts` |
 
 ## 8. Performance budgets (spec)
 
