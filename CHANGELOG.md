@@ -2,6 +2,20 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 WS-A Secrets and outbound (M2b)
+
+See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md); decisions WSA-1 to WSA-15 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
+
+### Added
+- Secrets broker: references instead of values, short-lived leases, dynamic credentials minted and revoked at the vault, revocation at TTL, session end, kill and shutdown, `cortextrace run --secret NAME=ref:ID`, raw-key discovery. A request passes the gate as `secret_request` and the caller is verified by session credential, pid in the session's process tree and connection ownership.
+- Vault connectors: HashiCorp Vault, AWS Secrets Manager and STS (hand-written SigV4), Azure Key Vault, Google Secret Manager, 1Password, OS keychain; health checks, backoff, request coalescing, write-only connector credentials.
+- Outbound redaction in the egress proxy: secret and PII detectors (Aadhaar, PAN, card, IBAN, phone, email, IP, custom), typed HMAC placeholders, redact, block and log-only modes, reversible mode including streams, gzip/deflate/brotli bodies, per-chunk carry-over; opt-in per-run TLS interception with a per-device, name-constrained CA (`cortextrace run --intercept`).
+- Credential-exposure correlation: secret touched then egress scored per session, agent and process tree; synchronous block at the threshold after a 7-day learning period; vendor-default exceptions; Block destination, Mark as expected (30 days).
+- Secrets screen (references, live tokens, vaults, raw keys, redaction log and test box, exposure alerts), developer toast, IPC channels `broker.*`, `redaction.*`, `exposure.list`, `destination.block`, `detection.mark_expected`.
+- API: `POST /api/v2/broker/request`, `GET /api/v2/broker/tokens`, `POST /api/v2/control/broker/tokens/{id}/revoke` (control router), `GET /api/v2/redactions`, `POST /api/v2/redaction/test`.
+- Config: `broker.*`, `redaction.*`, `egress.correlation_window_s`, `egress.block_threshold`, `egress.correlation_learn_days`, `features.broker`, `features.redaction`; every weakening needs the admin role and a reason.
+- Dependency: `@peculiar/x509` (MIT) for the CA.
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).

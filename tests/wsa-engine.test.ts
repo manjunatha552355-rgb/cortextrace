@@ -263,3 +263,16 @@ test('item 5: raw keys in the environment and agent configs are found by name an
   assert.equal(found[0]!.name, 'MY_TOKEN');
   assert.ok(!JSON.stringify(found).includes('aaaaaaaa'));
 });
+
+test('WS-A config: every weakening of broker, redaction and correlation settings is listed (admin role and reason required)', async () => {
+  const { weakenings, configSchema } = await import('../src/core/config.ts');
+  const base = configSchema.parse({});
+  const w = (patch: Record<string, any>) => weakenings(base, configSchema.parse(Object.fromEntries(Object.entries({ ...patch }))));
+  assert.ok(w({ features: { broker: false } }).includes('turn off the secrets broker'));
+  assert.ok(w({ egress: { block_threshold: 95 } }).includes('raise the exfiltration block threshold'));
+  assert.ok(w({ egress: { correlation_window_s: 60 } }).includes('shorten the exfiltration correlation window'));
+  assert.ok(w({ broker: { max_ttl_s: 7200 } }).includes('let secrets live longer'));
+  assert.ok(w({ redaction: { detectors: { email: 'log_only' } } }).includes('relax the email redaction detector'));
+  assert.ok(w({ redaction: { hosts: ['api.openai.com'] } }).includes('stop redacting traffic to some hosts'));
+  assert.deepEqual(w({ broker: { default_ttl_s: 300 } }), [], 'tightening is not a weakening');
+});

@@ -287,3 +287,23 @@ export function RedactionToast() {
     </div>
   );
 }
+
+/** Request prompt for a secret (item 5): "This session only" or a shorter duration, sent before the developer allows. */
+export function SecretLifetime({ approvalId, asked }: { approvalId: string; asked: number }) {
+  const [v, setV] = useState('session');
+  const [err, setErr] = useState<string | null>(null);
+  const opts = [300, 900, 3600].filter((s) => s < asked);
+  const pick = (x: string) => {
+    setV(x);
+    void invoke('broker.choose_ttl', { approval_id: approvalId, ttl_s: x === 'session' ? asked : Number(x) }).then(() => setErr(null)).catch((e) => setErr(ipcMessage(e)));
+  };
+  return (
+    <label className="dim" style={{ display: 'block', margin: '6px 0' }}>{t('secrets.lifetime')}{' '}
+      <select className="input" value={v} onChange={(e) => pick(e.target.value)} aria-label={t('secrets.lifetime')}>
+        <option value="session">{t('secrets.lifetime.session', { s: asked })}</option>
+        {opts.map((s) => <option key={s} value={s}>{t('secrets.lifetime.minutes', { m: s / 60 })}</option>)}
+      </select>
+      {err && <span role="alert"> {err}</span>}
+    </label>
+  );
+}
