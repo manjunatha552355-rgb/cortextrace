@@ -17,18 +17,19 @@ Related documents:
 **Done**
 - M1 Foundations, M2a Enforcement core, frozen contracts.
 - Security backport of the red-team findings into `v2/m2a`, `v2/contracts` and `v2/integration`; every workstream branch rebased onto it. `v2/m2a`: 20 / 20 e2e after the backport.
-- Workstreams reported and verified here: **WS-A** (secrets, M2b), **WS-B** (MCP and supply chain, M3), **WS-C** (fleet server, M4, with gaps), **WS-D** (governance, M4), **WS-J** (red team, item 33).
+- Workstreams reported and verified here: **WS-A** (secrets, M2b), **WS-B** (MCP and supply chain, M3), **WS-C** (fleet server, M4, with gaps), **WS-D** (governance, M4), **WS-F** (UI, M6), **WS-G** (detection, M7), **WS-J** (red team, item 33).
 - WS-A merged into `v2/integration`. Flaky timing tests root-caused and fixed (INT-1).
 
 **In progress now**
 - **M2b gate on `v2/integration`**: typecheck clean, 248 / 249 tests (1 skipped), latency budgets pass (gate p99 0.9 ms / 15, redaction p95 1.1 ms / 5). 20-run e2e streak: first attempt reached 12 / 20, then the PC went to sleep during run 13 (Windows event log, 17:46:35); restarted with sleep blocked for the duration.
-- Agents (Sonnet, 3 at a time): **WS-E** integrations, **WS-F** UI screens, **WS-G** advanced detection. All three paused once at the usage limit and were resumed at 22:15; no work lost.
+- Agents (Sonnet, 3 at a time): **WS-E** integrations, **WS-H** privileged sensor, **WS-I** SDKs and compliance.
+- WS-F (UI) and WS-G (detection) reported and verified at 22:40.
 
 **Planned next, in order**
 1. M2b gate passes → mark items 5–8 done.
 2. Merge WS-B (M3) into `v2/integration` → M3 gate (tests, 20 e2e, MCP shim p95 < 3 ms).
 3. Merge WS-C + WS-D (M4); decide WS-C's three contract change requests (uninstall-token routes, bundle long-poll, role CRUD) and log them.
-4. As agent slots free: **WS-H** sensor, **WS-I** SDKs and compliance, then a **WS-C second pass** for what can be built here (offline disk buffer, duplicate-certificate and clock-skew checks, Docker Compose and Helm files), and WS-B follow-ups (registry TLS pinning).
+4. As agent slots free: a **WS-C second pass** for what can be built here (offline disk buffer, duplicate-certificate and clock-skew checks, Docker Compose and Helm files), and WS-B follow-ups (registry TLS pinning).
 5. M5 (WS-E), M6 (WS-F), M7 (WS-G), M8 (WS-H), M9 (WS-I + remaining red-team scenarios) gates in that order.
 6. Final gate (step 5): full suite, 20 e2e, red team ≥ 50 scenarios (98 written, 78 passing, 20 waiting for features), fuzzing, benchmarks, coverage table of all 81 items, release checklist.
 
@@ -59,10 +60,10 @@ Related documents:
 | M3 Agent supply chain and injection | 9, 10, 11, 12, 13, 14, 16, 40, 42, 45 | WS-B reported and verified; M3 gate next | 0 / 10 | 236 / 237 on `v2/ws-b-mcp-supply` (1 skipped) | WS-B: 2 runs green, third not confirmed | ONNX classifier not built; registry TLS pinning missing (spec asks) |
 | M4 Fleet server and governance | 17, 18, 19, 20, 21, 31, 32, 76, 77, 78, 79, 81 | WS-C and WS-D reported and verified; WS-C has gaps (see section 4) | 0 / 12 | WS-C 230 / 231, WS-D 214 / 215 (1 skipped each) | 3–4 runs each | WS-C: SAML, SCIM, gRPC, Compose/Helm, ClickHouse, offline buffer, watchdog not built |
 | M5 Integrations | 22, 23, 24, 25, 26, 27, 47, 48, 49, 50, 51 | WS-E running | 0 / 11 | — | — | — |
-| M6 Experience (UI and UX) | 52–61 | WS-F running | 0 / 10 | — | — | — |
-| M7 Advanced detection | 30, 37, 38, 39, 41, 43, 44, 46 | WS-G running | 0 / 8 | — | — | — |
-| M8 Privileged sensor | 62–75 | WS-H queued | 0 / 14 | — | — | toolchains missing (section 6) |
-| M9 Hardening and release | 29, 33, 35, 36 | 33 done (WS-J); WS-I queued | 1 / 4 | — | — | WS-I checkpoint does not typecheck yet |
+| M6 Experience (UI and UX) | 52–61 | WS-F reported and verified; M6 gate later | 0 / 10 | 231 / 232 on `v2/ws-f-ui` | 3 + 2 theme runs | item 61 partial |
+| M7 Advanced detection | 30, 37, 38, 39, 41, 43, 44, 46 | WS-G reported and verified; M7 gate later | 0 / 8 | 232 / 233 on `v2/ws-g-detection` | 2 runs | Linux/macOS sandbox manual |
+| M8 Privileged sensor | 62–75 | WS-H running | 0 / 14 | — | — | no Rust/clang/Swift toolchain here: native code unbuilt |
+| M9 Hardening and release | 29, 33, 35, 36 | 33 done (WS-J); WS-I running | 1 / 4 | — | — | — |
 
 A milestone is **done** only when typecheck is clean, all tests are green, **20 consecutive e2e runs** are green, benchmarks are within the spec budgets, and every open question has a logged decision (owner's quality bar).
 
@@ -115,10 +116,10 @@ Each workstream has its own git worktree and branch. **All branches were rebased
 | WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | **done, with gaps** (17, 18, 20 pass; 19 OIDC only, no SAML/SCIM/break-glass; 21 Postgres only, no ClickHouse; 31 server side only; 32 verify CLI + SBOM only; offline buffer, Compose/Helm not built). A second pass is queued for what can be built here | 3 full + 4 partial of 7 | 230 pass, 0 fail, 1 skipped | 3 / 3 |
 | WS-D Governance | 76–79, 81 | `v2/ws-d-governance` | `wt\ws-d` | **done** (reported, verified; server half of 81 and IdP manager lookup deferred to WS-C/WS-E; notice text needs lawyer review) | 5 / 5 reported (counted at the M4 gate) | 214 pass, 0 fail, 1 skipped | 4 runs (one 180 s timeout under load, to investigate) |
 | WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | **running** (9 commits so far) | 0 / 11 | — | — |
-| WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | **running** (6 commits so far; applies the universal-design-intelligence skill) | 0 / 10 | — | — |
-| WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | **running** (6 commits so far; Windows AppContainer sandbox works) | 0 / 8 | — | — |
-| WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | queued (1 commit: engine-side sensor channel, codec, simulator) | 0 / 14 | — | — |
-| WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | queued (2 commits: Python and TypeScript SDKs; checkpoint does not typecheck yet) | 0 / 3 | — | — |
+| WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | **done** (reported, verified; 61 partial: PPTX, schedules and branding deferred; fleet tiles deferred to WS-C; page copy partly not yet in strings.ts; bulk-approve bar removed, to review at the M6 gate) | 9 full + 1 partial of 10 | 231 pass, 0 fail, 1 skipped | 3 runs + dark + high contrast; in-house WCAG check, 0 serious violations |
+| WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | **done** (reported, verified; Linux/macOS sandbox and browser extension are manual checks; DNS canary trigger moved to WS-H) | 8 / 8 reported (counted at the M7 gate) | 232 pass, 0 fail, 1 skipped | 2 runs confirmed |
+| WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | **running** (engine side in TypeScript; native sources written but cannot be compiled here) | 0 / 14 | — | — |
+| WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | **running** (SDKs done; compliance mapping and signed rule packs in progress) | 0 / 3 | — | — |
 | WS-J Red team and fuzzing | 33 | `v2/ws-j-redteam` | `wt\ws-j` | **done** (98 scenarios: 78 pass, 0 fail, 20 pending for later workstreams; 7 fuzz properties) | 1 / 1 | 285 pass, 0 fail, 1 skipped, 20 todo | 3 / 3 |
 
 **Next steps:**
