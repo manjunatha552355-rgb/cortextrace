@@ -7,7 +7,8 @@ use serde_json::Value;
 pub const ALLOW_ONLY_MIN_AUDIT_MS: i64 = 7 * 86_400_000;
 
 /// Does a rule of the applied bundle call for this command kind? Section by kind, as in RULE_SECTION in authority.ts.
-pub fn bundle_authorises(bundle: &Value, kind: &str, rule_id: &str, now_ms: i64) -> bool {
+/// `app` is (match_type, value, action), `usb` is (device_class, mode) from the command's parameters.
+pub fn bundle_authorises(bundle: &Value, kind: &str, rule_id: &str, now_ms: i64, app: Option<(&str, &str, &str)>, usb: Option<(&str, &str)>) -> bool {
     let (section, responses): (&str, Option<&str>) = match kind {
         "COMMAND_KIND_BLOCK_APP" | "COMMAND_KIND_UNBLOCK_APP" => ("app_rules", None),
         "COMMAND_KIND_SET_USB_POLICY" => ("device_control_rules", None),
@@ -21,9 +22,13 @@ pub fn bundle_authorises(bundle: &Value, kind: &str, rule_id: &str, now_ms: i64)
     if rule.get("expires_at").and_then(Value::as_i64).map_or(false, |e| e <= now_ms) {
         return false;
     }
-    match responses {
-        Some(r) => rule.get("response").and_then(Value::as_array).map_or(false, |a| a.iter().any(|x| x.as_str() == Some(r))),
-        None => true, // the caller also compares the rule's match fields against the command parameters
+    let field = |k: &str| rule.get(k).and_then(Value::as_str);
+    match (kind, responses) {
+        (_, Some(r)) => rule.get("response").and_then(Value::as_array).map_or(false, |a| a.iter().any(|x| x.as_str() == Some(r))),
+        ("COMMAND_KIND_BLOCK_APP", _) => app.map_or(false, |(t, v, _)| field("action") == Some("block") && field("match_type") == Some(t) && field("value") == Some(v)),
+        ("COMMAND_KIND_UNBLOCK_APP", _) => app.map_or(false, |(t, v, _)| field("action") == Some("allow") && field("match_type") == Some(t) && field("value") == Some(v)),
+        ("COMMAND_KIND_SET_USB_POLICY", _) => usb.map_or(false, |(c, m)| field("device_class") == Some(c) && field("mode") == Some(m)),
+        _ => false,
     }
 }
 

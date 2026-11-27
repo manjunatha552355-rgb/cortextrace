@@ -129,10 +129,12 @@ impl<'a, S: Read + Write, B: Backend> Session<'a, S, B> {
     fn command(&mut self, c: proto::EnforcementCommand) -> std::io::Result<()> {
         let fleet_env = c.fleet_command.as_ref().map(authority::Envelope::from);
         let kind = proto::CommandKind::try_from(c.kind).map(|k| k.as_str_name()).unwrap_or("COMMAND_KIND_UNSPECIFIED");
-        let pid = c.process.as_ref().map(|p| p.pid);
+        let pid = c.process.as_ref().map(|p| p.pid as u32);
+        let app = c.app.as_ref().map(|a| (a.match_type.as_str(), a.value.as_str(), a.action.as_str()));
+        let usb = c.usb.as_ref().map(|u| (u.device_class.as_str(), u.mode.as_str()));
         let verdict = {
             let mut st = SensorAuthorityState { device_id: self.device_id, device_tags: self.device_tags, fleet: self.fleet, grant: self.grant.as_ref(), seen_commands: &mut self.seen };
-            authority::authorize_command(&Command { kind, fleet_command: fleet_env.as_ref(), bundle_sha256: &c.bundle_sha256, rule_id: &c.rule_id, pid }, &mut st, now_ms())
+            authority::authorize_command(&Command { kind, fleet_command: fleet_env.as_ref(), bundle_sha256: &c.bundle_sha256, rule_id: &c.rule_id, pid, app, usb }, &mut st, now_ms())
         };
         let (status, detail) = match verdict {
             Verdict::Applied => match self.backend.enforce(&c) {
@@ -156,3 +158,4 @@ fn rand_bytes() -> [u8; 32] {
     getrandom::getrandom(&mut b).expect("os rng");
     b
 }
+

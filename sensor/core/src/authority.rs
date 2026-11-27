@@ -178,6 +178,8 @@ pub struct Command<'a> {
     pub bundle_sha256: &'a str,
     pub rule_id: &'a str,
     pub pid: Option<u32>,
+    pub app: Option<(&'a str, &'a str, &'a str)>,
+    pub usb: Option<(&'a str, &'a str)>,
 }
 
 pub fn authorize_command(c: &Command, s: &mut SensorAuthorityState, now_ms: i64) -> Verdict {
@@ -229,7 +231,7 @@ pub fn authorize_command(c: &Command, s: &mut SensorAuthorityState, now_ms: i64)
         return RejectedUnauthorised("bundle is not the applied bundle".into());
     }
     // Bundle rules: the rule must exist in the applied bundle and call for exactly this action (see rules.rs).
-    if crate::rules::bundle_authorises(&grant.bundle, c.kind, c.rule_id, now_ms) {
+    if crate::rules::bundle_authorises(&grant.bundle, c.kind, c.rule_id, now_ms, c.app, c.usb) {
         Applied
     } else {
         RejectedUnauthorised("rule not in the applied bundle, expired, or does not call for this action".into())
