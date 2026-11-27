@@ -2,6 +2,15 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - WS-C Fleet server
+
+### Added
+- Self-hosted fleet server (`server/`): mutual TLS 1.3 only, internal root and issuing CA, 30-day device certificates renewed from day 20, hashed enrolment tokens, per-device revocation that bites within the 15 s auth cache.
+- Postgres schema with forced row-level security on every tenant table (tested on PGlite), per-tenant data and signing keys, crypto-shredding, MSP child tenants audited on both sides, reversible migrations.
+- Routes for devices, enrolment, policies, signed policy bundles (staged rollout, automatic rollback), fleet commands (kill, lock, wipe, isolate, release with second approver and typed confirmation), ingest (gzip and zstd, de-duplication, quotas), a query API with a cost guard, audit verify and export, the approvals inbox, API keys, role bindings and OIDC sign-in.
+- Endpoint client and agent (`src/fleet/`): `cortextrace engine --enrol`, signed bundle and command verification with rollback and replay protection, event shipping; `cortextrace verify <file>`; config keys `fleet.*`, `kill.fleet_requires_second_approver`, `self_protect.level`.
+- Uninstall tokens and silent-device detection (item 31).
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).

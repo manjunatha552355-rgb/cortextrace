@@ -25,3 +25,23 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 | Kill on macOS and Linux (**not yet run**) | On a macOS machine and a Linux machine: `git checkout v2/m2a && npm ci && node --test tests/kill-egress.test.ts`. Then a real agent: `node src/cli.ts engine` in one terminal, start an agent session (Claude Code) in another, find its session id on the Sessions page, `node src/cli.ts sessions kill <id> --reason test` | the process-tree test passes in under 6 s; the agent and all its child processes are gone (`ps -ef | grep claude`); a new session of the same agent is denied for 15 minutes, also after restarting Cortextrace |
 
 `npm test` and `npm run e2e` already run on Windows, macOS and Linux in CI (`.github/workflows/ci.yml`).
+
+
+## WS-C Fleet server
+
+| Check | Command / steps | Pass when |
+|---|---|---|
+| Server on real Postgres 16 | Create a database, then `CORTEXTRACE_SERVER_KEK=<base64 32 bytes> node server/main.ts config.yaml` with `storage.postgres_url`. Run the WS-C tests with the fixture's `pgliteDriver` swapped for `pgDriver` | migrations apply, every WS-C test passes, `\d+ devices` shows forced row-level security, `ct_app` is NOBYPASSRLS |
+| Ingest budget (items 17, 21) | 3 server nodes behind a load balancer on Postgres 16, `npm run bench:fleet -- 2000 1000` on each node in parallel | total >= 50,000 events/s. Local PGlite single node measured about 13,700 events/s |
+| 10,000 devices (item 17) | 10,000 simulated clients (`FleetClient.enrol` + `FleetAgent.tick`) against the cluster | all stream; a revoked device is refused within 60 s on every node; a bundle reaches 95 % of online devices within 60 s |
+| Compose install in 15 minutes | follow `docs/FLEET_SERVER.md` on a clean VM | first device enrolled in under 15 minutes (compose file and Helm chart are not written yet) |
+| Helm chart | not written | n/a |
+| 1 billion events on ClickHouse (item 21) | ClickHouse adapter (not built) on 3 nodes | 30-day filtered query p95 < 500 ms (PGlite, 30,000 rows: about 22 ms) |
+| OIDC against Keycloak and Okta/Entra | configure `oidc:` in config.yaml, open `/v2/auth/oidc/login` | session issued, groups mapped, unknown identity refused |
+| SAML, SCIM, break-glass WebAuthn | not implemented (WSC-6) | n/a |
+| gRPC `EventStream.Push` / `Watch` | not served (WSC-5) | n/a |
+| KMS / HSM signing key | replace `Tenancy.signingKey` with a KMS signer | bundles verify on endpoints unchanged |
+| TPM / Secure Enclave device keys | enrol on a TPM machine and a Mac | key not exportable, enrolment succeeds |
+| Windows service, macOS system extension, Linux eBPF signal denial (item 31) | privileged sensor (item 75) installed; kill and unload attempts | each is prevented or raises `protection_disabled`; uninstall without a token fails |
+| Platform signing, notarisation, cosign, SLSA L3 (item 32) | release workflow with real signing services; `cosign verify`, `slsa-verifier verify-artifact`, `spctl -a`, `Get-AuthenticodeSignature`; `npm run sbom` | all verify and the SBOMs are attached |
+| Clock skew and cloned VM (item 17 edge cases) | device clock 10 minutes ahead; clone a VM and run both | skew reported; duplicate concurrent connections flagged (not built) |
