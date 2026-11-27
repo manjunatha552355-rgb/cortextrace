@@ -1,6 +1,6 @@
 # CorteXtrace v2: progress
 
-Last updated: 2026-11-27, 23:00 IST. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
+Last updated: 2026-11-27, 22:45 IST. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
 
 Related documents:
 - [V2_DECISIONS.md](V2_DECISIONS.md): every decision and why.
@@ -12,7 +12,7 @@ Related documents:
 
 ---
 
-## 0. Status at a glance (2026-11-27, 23:00 IST)
+## 0. Status at a glance (2026-11-27, 22:45 IST)
 
 **Done**
 - **13 of 81 spec items**: 1, 2, 3, 4, 5, 6, 7, 8, 15, 28, 33, 34, 80.
