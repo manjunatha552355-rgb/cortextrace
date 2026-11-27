@@ -10,6 +10,8 @@ import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/ex
 import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
+import { CompliancePage } from './pages/compliance.tsx';
+import { MarketplacePage } from './pages/marketplace.tsx';
 
 export interface Route { page: string; params: Record<string, string> }
 export interface PageProps {
@@ -39,6 +41,7 @@ const NAV: { group: string; items: { id: string; label: string; icon: string }[]
   ] },
   { group: 'Manage', items: [
     { id: 'policies', label: 'Policies', icon: 'policies' }, { id: 'analytics', label: 'Analytics', icon: 'analytics' },
+    { id: 'compliance', label: 'Compliance', icon: 'compliance' }, { id: 'marketplace', label: 'Marketplace', icon: 'marketplace' },
     { id: 'health', label: 'System Health', icon: 'health' }, { id: 'audit', label: 'Audit Log', icon: 'audit' }, { id: 'settings', label: 'Settings', icon: 'settings' },
   ] },
 ];
@@ -111,9 +114,11 @@ export function App() {
     case 'decisions': page = <DecisionsPage {...props} />; break;
     case 'gate-policies': page = <GatePoliciesPage {...props} />; break;
     case 'network-control': page = <NetworkControlPage {...props} />; break;
+    case 'compliance': page = <CompliancePage {...props} />; break;
+    case 'marketplace': page = <MarketplacePage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <OverviewPage {...props} />;
   }
-  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'compliance', 'marketplace'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
 
   return (
     <div className="app">

@@ -23,6 +23,10 @@ const { values, positionals } = parseArgs({
     comment: { type: 'string' },
     event: { type: 'string' },
     out: { type: 'string' },
+    key: { type: 'string' },
+    mode: { type: 'string' },
+    days: { type: 'string' },
+    'pack-file': { type: 'string' },
     json: { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
   },
@@ -48,6 +52,15 @@ const HELP = `cortextrace (headless)
                                        acknowledge an alert through a running headless engine
                                        (user-only socket + per-run control token; not available
                                        while the desktop app owns the data directory)
+
+  cortextrace compliance verify <pack dir or bundle.json> [--key publisher.pub.json]
+                                       verify an evidence pack offline: signature, every file hash, no extra files
+  cortextrace compliance generate <framework> [--days N] [--mode summary|full] [--reason TEXT]
+                                       generate an evidence pack through a running headless engine
+  cortextrace pack refresh             fetch and verify the signed rule pack index (marketplace.source_url)
+  cortextrace pack install <pack-id> [--pack-file FILE] [--reason TEXT]
+                                       install a signed pack (to dry-run) through a running headless engine
+  cortextrace pack promote <item-id> | uninstall <pack-id> [--reason TEXT]
 
   --data-dir <dir>    data directory (default ${defaultDataDir()})
   --no-collectors     engine: disable process/network/filesystem collectors (ingest-only)`;
@@ -154,6 +167,34 @@ if (cmd === 'engine') {
     const out = evaluate(all, req);
     console.log(out.winner ? `${out.winner.decision} (policy ${out.winner.policy.metadata.id}; matched: ${out.matched.map((x) => x.metadata.id).join(', ')})` : 'no policy matches');
   }
+} else if (cmd === 'compliance' && sub === 'verify' && arg) {
+  // Offline: needs no engine. Compares against a key you obtained out of band when --key is given.
+  const { verifyPackFiles, readPackSource } = await import('./compliance/service.ts');
+  const { publicKeySchema } = await import('./core/signed-docs.ts');
+  const key = values.key ? publicKeySchema.parse(JSON.parse(readFileSync(values.key, 'utf8'))) : undefined;
+  const v = verifyPackFiles(readPackSource(arg), key);
+  if (values.json) console.log(JSON.stringify(v, null, 2));
+  else {
+    for (const p of v.problems) console.error(`problem: ${p}`);
+    console.log(v.ok ? `ok: ${v.files_checked} files verified; signing key ${v.key_id} (fingerprint ${v.key_fingerprint})${v.key_trusted ? ', matches the trusted key' : ', NOT compared with a trusted key (use --key)'}` : 'FAILED');
+  }
+  process.exitCode = v.ok ? 0 : 2;
+} else if ((cmd === 'compliance' && sub === 'generate' && arg) || (cmd === 'pack' && ['refresh', 'install', 'promote', 'uninstall'].includes(sub ?? ''))) {
+  const tokenFile = join(dataDir, 'control.token');
+  if (!existsSync(tokenFile)) { console.error('No headless engine is running for this data directory (control.token missing). With the desktop app, use the app.'); process.exit(1); }
+  const reason = values.reason ? { reason: values.reason } : {};
+  let path: string, payload: unknown;
+  if (cmd === 'compliance') {
+    const to = Date.now();
+    path = `/api/v2/control/compliance/${encodeURIComponent(arg ?? "")}/packs`;
+    payload = { from: to - Number(values.days ?? 30) * 86400_000, to, mode: values.mode ?? 'summary', ...reason };
+  } else if (sub === 'refresh') { path = '/api/v2/control/marketplace/refresh'; payload = {}; }
+  else if (!arg) { console.error('an id is required'); process.exit(1); }
+  else if (sub === 'install') { path = `/api/v2/control/marketplace/items/${encodeURIComponent(arg)}/install`; payload = { ...(values['pack-file'] ? { pack_file: readFileSync(values['pack-file'], 'utf8') } : {}), ...reason }; }
+  else { path = `/api/v2/control/marketplace/items/${encodeURIComponent(arg)}/${sub}`; payload = reason; }
+  const r = await controlCall(path, payload, readFileSync(tokenFile, 'utf8').trim());
+  if (r.status === 200) console.log(r.text);
+  else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
 } else if ((cmd === 'policy' && sub === 'apply' && arg) || (cmd === 'sessions' && sub === 'kill' && arg)) {
   const isApply = cmd === 'policy';
   if (isApply && !values.comment) { console.error('--comment is required'); process.exit(1); }

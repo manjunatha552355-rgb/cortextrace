@@ -208,3 +208,22 @@ test('a pack interrupted by shutdown is marked failed, not left generating', asy
     await e2.stop();
   } finally { cleanup(); }
 });
+
+test('CLI: "compliance verify" passes a genuine pack and exits 2 on a modified one', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const to = Date.now(), from = to - 3 * DAY;
+  await withEngine(async (e, dir) => {
+    const row = e.compliance.generate('dpdp', { from, to, mode: 'full' }, admin());
+    await e.compliance.idle();
+    const root = join(dir, 'compliance', 'packs', row.pack_id);
+    const cli = join(import.meta.dirname, '..', 'src', 'cli.ts');
+    const run = (...a: string[]) => { try { return { code: 0, out: execFileSync(process.execPath, [cli, ...a], { encoding: 'utf8', stdio: 'pipe' }) }; } catch (x) { const r = x as { status: number; stderr: string; stdout: string }; return { code: r.status, out: r.stderr + r.stdout }; } };
+    const ok = run('compliance', 'verify', root, '--data-dir', dir);
+    assert.equal(ok.code, 0, ok.out);
+    assert.match(ok.out, /ok: \d+ files verified/);
+    writeFileSync(join(root, 'controls.csv'), 'control_id,status\nS.5,met\n');
+    const bad = run('compliance', 'verify', root, '--data-dir', dir);
+    assert.equal(bad.code, 2);
+    assert.match(bad.out, /controls.csv was modified/);
+  });
+});
