@@ -168,7 +168,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     for (let attempt = 0; ; attempt++) {
       try {
         const img = await Promise.race([w.webContents.capturePage(), wait(15_000).then(() => { throw new Error('UnknownVizError: capturePage did not settle within 15 s'); })]);
-        writeFileSync(join(outDir, `${name}.png`), (img as Electron.NativeImage).toPNG());
+        writeFileSync(join(outDir, `${name.replace(/[^A-Za-z0-9_-]/g, '_')}.png`), (img as Electron.NativeImage).toPNG());
         return;
       } catch (e) {
         if (attempt >= 2 || !/UnknownVizError/.test(String((e as Error)?.message ?? e))) throw e;
@@ -178,7 +178,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       }
     }
   };
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,settings').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,consent,escalations,settings,settings?tab=privacy,settings?tab=backups').split(',');
   await wait(2500);
   await shot('00-onboarding');
   rt!.engine.config.update({ ui: { onboarded: true } });

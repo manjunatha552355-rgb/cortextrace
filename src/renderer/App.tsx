@@ -10,6 +10,7 @@ import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/ex
 import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
+import { ConsentScreen, ConsentBanner, ConsentAdminPage, EscalationsPage } from './pages/governance.tsx';
 
 export interface Route { page: string; params: Record<string, string> }
 export interface PageProps {
@@ -39,7 +40,7 @@ const NAV: { group: string; items: { id: string; label: string; icon: string }[]
   ] },
   { group: 'Manage', items: [
     { id: 'policies', label: 'Policies', icon: 'policies' }, { id: 'analytics', label: 'Analytics', icon: 'analytics' },
-    { id: 'health', label: 'System Health', icon: 'health' }, { id: 'audit', label: 'Audit Log', icon: 'audit' }, { id: 'settings', label: 'Settings', icon: 'settings' },
+    { id: 'health', label: 'System Health', icon: 'health' }, { id: 'consent', label: 'Consent', icon: 'approvals' }, { id: 'escalations', label: 'Escalations', icon: 'threats' }, { id: 'audit', label: 'Audit Log', icon: 'audit' }, { id: 'settings', label: 'Settings', icon: 'settings' },
   ] },
 ];
 const TITLES = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.label])));
@@ -54,6 +55,8 @@ export function App() {
   const [range, setRange] = useState<RangeId>(() => (localStorage.getItem('range') as RangeId) || '24h');
   const [now, setNow] = useState(Date.now());
   const { data: cfg, refetch: refetchCfg } = useQuery<any>('config.get', null, { interval: 10_000 });
+  const { data: consent, refetch: refetchConsent } = useQuery<any>('consent.status', null, { interval: 5_000 });
+  const [deferred, setDeferred] = useState(false);
   const { data: sys } = useQuery<any>('system', null, { interval: 15_000 });
   const { data: openAlerts } = useQuery<any[]>('alerts', { status: 'open', from: Date.now() - 86400_000 }, { interval: 10_000 });
 
@@ -85,8 +88,16 @@ export function App() {
   const from = to - RANGES.find((r) => r.id === range)!.ms;
 
   if (cfg && !cfg.config.ui.onboarded) {
-    return <><ReasonHost /><Onboarding cfg={cfg} done={async () => { await invoke('config.update', { patch: { ui: { onboarded: true } } }); await refetchCfg(); }} /></>;
+    return <><ReasonHost /><Onboarding cfg={cfg} done={async () => {
+      await invoke('config.update', { patch: { ui: { onboarded: true } } });
+      // Personal mode (v1): the notice is acknowledged once at onboarding for the record; it never gates collection.
+      if (consent?.needs_prompt && !consent.blocking) await invoke('consent.give', { choices: { [consent.notice.items[0].id]: true }, notice_version: consent.notice.version }).catch(() => undefined);
+      await refetchCfg(); await refetchConsent();
+    }} /></>;
   }
+
+  // Item 76: on managed devices nothing is collected and nothing else is shown until the notice is answered.
+  if (consent?.needs_prompt && consent.blocking && !deferred) return <><ReasonHost /><ConsentScreen status={consent} onAnswered={() => { setDeferred(true); void refetchConsent(); }} /></>;
 
   const paused = cfg?.config?.monitoring?.paused;
   const degraded = sys && (sys.collectors.some((c: any) => c.state === 'degraded') || !sys.database.ok || cfg?.startup_errors?.length);
@@ -106,6 +117,8 @@ export function App() {
     case 'analytics': page = <AnalyticsPage {...props} />; break;
     case 'health': page = <HealthPage {...props} />; break;
     case 'settings': page = <SettingsPage {...props} />; break;
+    case 'consent': page = <ConsentAdminPage {...props} />; break;
+    case 'escalations': page = <EscalationsPage {...props} />; break;
     case 'audit': page = <AuditPage {...props} />; break;
     case 'approvals': page = <ApprovalsPage {...props} />; break;
     case 'decisions': page = <DecisionsPage {...props} />; break;
@@ -113,7 +126,7 @@ export function App() {
     case 'network-control': page = <NetworkControlPage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <OverviewPage {...props} />;
   }
-  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = !['settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'consent', 'escalations'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
 
   return (
     <div className="app">
@@ -148,6 +161,7 @@ export function App() {
           <div className="spacer" />
           {showRange && <Segmented label="Time range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={changeRange} />}
         </header>
+        <ConsentBanner status={consent} nav={nav} />
         {paused && <div className="banner warn">Monitoring is paused. Collectors, hooks and OTLP ingestion are discarding events until you resume.</div>}
         {!paused && cfg?.startup_errors?.map((e: string) => <div key={e} className="banner warn">{e}</div>)}
         {sys && !sys.database.ok && <div className="banner warn">Database integrity problem detected ({sys.database.detail}). A fresh database is in use; the damaged file was preserved at {sys.database.recovered_from ?? 'its original location'}.</div>}
