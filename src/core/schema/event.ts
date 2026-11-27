@@ -148,6 +148,9 @@ export interface Detection {
   evidence: string[];
   recommended_action: string;
   related_event_ids: string[];
+  /** v2: typed detection (DETECTION_TYPES) and its details (DETECTION_DETAIL_SCHEMAS); absent means 'rule' */
+  detection_type?: string;
+  details?: Record<string, unknown>;
 }
 
 export interface AgentRecord {
