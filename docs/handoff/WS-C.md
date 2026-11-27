@@ -1,7 +1,7 @@
 # WS-C handoff
 
-Done and verified (typecheck + tests green at start of session 2): PKI + envelopes (src/fleet), Postgres schema with RLS (server/db.ts), config/event stores, app pipeline (server/app.ts), device routes (server/routes/devices.ts).
+Done: PKI + envelopes, Postgres schema with RLS (PGlite in tests), server pipeline (server/app.ts), routes (devices, identity+OIDC, policy+bundles+rollout, commands, ingest+query, audit, approvals), mTLS listener (server/server.ts), workers (rollout tick, expiry, silent devices), endpoint client/agent/link (src/fleet), enrol and verify CLI, uninstall-token service, artefact verification, docs/FLEET_SERVER.md, decisions WSC-1..16, manual checks, changelog.
 
-In progress: handlers for the remaining ops in server/routes/*.ts (identity, policy+bundles, commands, ingest+query, approvals, audit), server/server.ts (assembly), server/listen.ts (mTLS), endpoint client in src/fleet/client.ts, docs, decisions WSC-*, manual checks.
+Tests: tests/wsc-*.test.ts (fixture in tests/wsc-fixture.ts). Benchmark: npm run bench:fleet.
 
-Rules: PGlite for tests (tests/wsc-*.test.ts); ops with no handler answer 503 (consent, escalations, backups, legal holds, CI token, integrations, stream belong to other workstreams).
+Not built (see decisions WSC-5, 6, 14): gRPC, SAML, SCIM, break-glass, ClickHouse, Compose/Helm, KMS, uninstall-token routes (contract change request), console screens (item 17/18/19/20/21 UI belongs to the console workstream; the data routes exist), consent/escalation/backups/legal-hold/CI-token/integration/stream routes (other workstreams, answer 503).
