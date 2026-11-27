@@ -2,6 +2,22 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 WS-B: MCP and agent supply chain
+
+### Added
+- **MCP inventory and shim (items 9 to 11).** Discovery from the agent configs of Claude Desktop and Code, Cursor, VS Code, Windsurf, Cline, Roo, Gemini CLI, Antigravity and Codex (plus workspace `.mcp.json`), running MCP processes and egress; status per server (allowed, blocked, pending review, allowed on selected devices); `cortextrace mcp-proxy` shim with strict JSON-RPC validation, a 4 MB cap, manifest pinning (SHA-256 of the canonical manifest), tool-poisoning and shadowing scans, permission diff with auto-approval rules, config rewrite with backup and drift detection. New screen: MCP and Tools.
+- **Package checks (item 12).** Install commands and lockfile changes are checked for typosquats (with the intended package), nonexistent (slopsquatted) names, malicious OSV entries, age, downloads, maintainers and threat-intel matches; offline verdicts are marked stale. `POST /api/v2/packages/check`, Packages screen.
+- **Prompt-injection detection (item 14).** Content provenance, a rule pack with invisible-text, encoded-payload and hidden-HTML detectors (multilingual), taint-aware gating, chain view, research repos, false-positive tuning. `POST /api/v2/injection/scan`. Red-team corpus of 518 samples: recall 99.8 percent, false positives 0 of 200.
+- **Data classification (item 16)** by path, repo remote, file pattern and marker file; events carry the label; confidential or restricted reads before egress raise severity. `POST /api/v2/classify`, Classification screen.
+- **Git guardrails (item 40):** force-push to protected branches, unknown remotes, history rewrites, destructive resets outside the workspace and secrets in commits, decided on the command line; opt-in managed hooks.
+- **LLM allowlists and shadow AI (item 42):** provider catalogue, region and model allowlists, local-only for restricted data, AI Providers screen.
+- **Agent identity (item 13):** Authenticode, codesign and dpkg/rpm verification against an expected-publisher table, exceptions workflow, workload keys for custom agents.
+- **Threat intelligence (item 45):** signed JSON, STIX 2.1, TAXII 2.1 and URLhaus feeds, ingest matching, 30-day retro-hunt, suppression with reason, stale-feed handling. Threat Intel screen.
+- Config keys `mcp.*`, `packages.*`, `injection.*`, `classification.*`, `git.*`, `llm.*`, `identity.*`, `intel.*` with weakening rules; migration of 14 tables; decisions WSB-1 to WSB-30 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md); guide in [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md).
+
+### Fixed
+- `contentText` included structural keys such as `type` in the text it scanned.
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).

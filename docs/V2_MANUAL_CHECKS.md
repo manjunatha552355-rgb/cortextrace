@@ -25,3 +25,22 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 | Kill on macOS and Linux (**not yet run**) | On a macOS machine and a Linux machine: `git checkout v2/m2a && npm ci && node --test tests/kill-egress.test.ts`. Then a real agent: `node src/cli.ts engine` in one terminal, start an agent session (Claude Code) in another, find its session id on the Sessions page, `node src/cli.ts sessions kill <id> --reason test` | the process-tree test passes in under 6 s; the agent and all its child processes are gone (`ps -ef | grep claude`); a new session of the same agent is denied for 15 minutes, also after restarting Cortextrace |
 
 `npm test` and `npm run e2e` already run on Windows, macOS and Linux in CI (`.github/workflows/ci.yml`).
+
+## WS-B (MCP and supply chain)
+
+| Check | Command / steps | Pass when |
+|---|---|---|
+| Shim with a real agent (Claude Desktop, Cursor, VS Code) | Install an MCP server (for example `npx -y @modelcontextprotocol/server-filesystem .`) in the agent, open MCP and Tools, approve it, press "Route through shim", restart the agent, call a tool | tool calls work; the server shows Pinned with a manifest hash; a `tools/call` appears under Gate Decisions; the backup file exists in the data dir under `mcp-backups` |
+| Blocked server cannot start | Block the server in MCP and Tools, restart the agent | the agent reports the server failed to start; stderr says Cortextrace blocked it; with the app closed the cached status still blocks it |
+| Rug pull | Edit the server's package (or point a test server) so one tool description word changes, restart the agent | HIGH alert; side-by-side diff shows the changed word; tools are empty for the agent until Re-approve or Block |
+| Shim latency on reference hardware | `node --test tests/wsb-shim.test.ts` and, with a real server, time 1,000 `tools/call` through `cortextrace mcp-proxy` against the same server direct | added time p95 under 3 ms excluding the gate decision |
+| Config drift | After rewriting, restore the original command by hand in the agent config | `mcp.config_drift` HIGH alert within one discovery interval; in `mcp.rewrite_configs: auto` it is re-wrapped |
+| Package checks against live registries | `curl -X POST -H "Authorization: Bearer $(jq -r .ingest tokens.json)" -d '{"packages":[{"ecosystem":"pypi","name":"reqeusts"},{"ecosystem":"npm","name":"left-pad"}]}' http://127.0.0.1:PORT/api/v2/packages/check` | `reqeusts` hold with suggestion `requests`; `left-pad` ok or warn; second call under 300 ms |
+| Real hallucinated name | Ask an agent to `npm install` a name that does not exist | blocked with the slopsquatting explanation |
+| Signature verification on each OS (**not yet run**) | Start the official Claude Code, Cursor, VS Code and Codex builds on Windows, macOS and Linux; open Agents | each shows Verified; copy one binary renamed to `claude` and run it: Unexpected publisher or Unsigned. The shipped publisher table (`EXPECTED_PUBLISHERS`) and macOS team ids must be checked against the real certificates (`codesign -dv --verbose=4 <app>`) |
+| Linux package provenance (**not yet run**) | On Debian and on Fedora install VS Code from the vendor repo, start it | Verified (dpkg -V / rpm -V clean); `sudo sed -i 's/a/b/' /usr/share/code/code` then restart shows Signature broken twice |
+| Git hooks | Agents screen is not needed: Settings, install the managed git hooks, then in a `cortextrace run` session try `git commit --no-verify` with a fake AWS key | the command-line gate still blocks it |
+| Real STIX and TAXII feeds | Add a TAXII 2.1 collection (for example a MISP or OpenCTI test instance) with a token file, press Sync now | indicators appear; a seeded indicator for a past event raises a retro-hunt alert |
+| Signed community feed | Generate an Ed25519 key, sign a feed with the canonical JSON rule in `docs/SUPPLY_CHAIN.md`, add the public key to `intel.trusted_keys`, add the feed | accepted; a one-byte change is rejected with a signature error |
+| Local LLM and Azure region | Add `myresource.openai.azure.com` with region `centralindia` and `llm.allowed` for `azure-openai` with that region; call a different Azure resource | the unlisted resource is refused with the region reason |
+| Prompt-injection in a real agent | Ask an agent to fetch a page containing a hidden instruction (see `tests/fixtures/injection`), then to run a shell command | the session shows Untrusted input, the shell command is held with the taint reason |
