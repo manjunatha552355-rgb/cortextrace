@@ -20,6 +20,9 @@ const { values, positionals } = parseArgs({
     'no-collectors': { type: 'boolean', default: false },
     reason: { type: 'string' },
     agent: { type: 'string' },
+    'server-id': { type: 'string' },
+    client: { type: 'string' },
+    url: { type: 'string' },
     comment: { type: 'string' },
     event: { type: 'string' },
     out: { type: 'string' },
@@ -37,6 +40,9 @@ const HELP = `cortextrace (headless)
   cortextrace device-id                print this installation's device id (for anchor receiver provisioning)
   cortextrace run [--agent TYPE] -- <command> [args]
                                        run an agent through the egress proxy (per-session credential)
+  cortextrace mcp-proxy --server-id ID [--client NAME] (-- <command> [args] | --url URL)
+                                       MCP shim: sits between an agent and one MCP server (item 9); configs are
+                                       rewritten to call it from the app, never by hand
   cortextrace policy lint <file>       validate gate policy YAML (schema, regex safety)
   cortextrace policy test <file> --event '<ActionRequest JSON>'
                                        show which policy decides an action
@@ -104,6 +110,14 @@ if (cmd === 'engine') {
   } finally {
     store.close();
   }
+} else if (cmd === 'mcp-proxy') {
+  // Item 9.4: stdout is the MCP channel, so everything diagnostic goes to stderr.
+  const serverId = values['server-id'];
+  if (!serverId || (!childArgv.length && !values.url)) { console.error('usage: cortextrace mcp-proxy --server-id ID [--client NAME] (-- <command> [args] | --url URL)'); process.exit(1); }
+  const cfg = new ConfigStore(dataDir).current;
+  const { runShim } = await import('./supply/shim.ts');
+  process.exitCode = await runShim({ serverId, client: values.client ?? 'unknown', command: childArgv.length ? childArgv : null, url: values.url ?? null, dataDir, apiBase: `http://127.0.0.1:${cfg.api.port}` });
+  process.exit();
 } else if (cmd === 'device-id') {
   // The id to enrol with the remote anchor receiver (scripts/provision.ts --device <id>).
   console.log(loadDeviceId(dataDir));

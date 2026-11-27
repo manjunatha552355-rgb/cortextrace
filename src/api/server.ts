@@ -127,7 +127,7 @@ export const ROUTES: Route[] = [
     },
   },
   { method: 'GET', pattern: both('/events'), router: 'read', handler: ({ engine, query }) => engine.store.queryEvents(eventQuery(query)) },
-  { method: 'GET', pattern: both('/detections'), router: 'read', handler: ({ engine, query }) => engine.store.queryDetections({ from: intParam(query, 'from'), session_id: query.get('session_id') ?? undefined, agent_id: query.get('agent_id') ?? undefined, limit: intParam(query, 'limit') }) },
+  { method: 'GET', pattern: both('/detections'), router: 'read', handler: ({ engine, query }) => { const rows = engine.store.queryDetections({ from: intParam(query, 'from'), session_id: query.get('session_id') ?? undefined, agent_id: query.get('agent_id') ?? undefined, limit: intParam(query, 'limit') }); return query.get('type') === 'prompt_injection' ? rows.filter((d) => d.rule_id.startsWith('injection.')) : rows; } },
   { method: 'GET', pattern: both('/alerts'), router: 'read', handler: ({ engine, query }) => engine.store.listAlerts({ status: query.get('status') ?? undefined, from: intParam(query, 'from'), limit: intParam(query, 'limit') }) },
   { method: 'GET', pattern: both('/overview'), router: 'read', handler: ({ engine, query }) => { const to = intParam(query, 'to') ?? Date.now(); return engine.overview(intParam(query, 'from') ?? to - 3600_000, to); } },
   { method: 'GET', pattern: both('/system'), router: 'read', handler: ({ engine }) => engine.systemHealth() },
@@ -156,6 +156,112 @@ export const ROUTES: Route[] = [
     },
   },
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
+  // ---- WS-B: MCP, packages, injection, classification, LLM, intel. Reads and decisions here; control actions are IPC or the control socket ----
+  { method: 'GET', pattern: /^\/api\/v2\/mcp\/servers$/, router: 'read', handler: ({ engine }) => engine.supply.mcp.list() },
+  {
+    method: 'GET', pattern: /^\/api\/v2\/mcp\/servers\/([A-Za-z0-9_.:-]{1,120})$/, router: 'read',
+    handler: ({ engine, params }) => {
+      const s = engine.supply.mcp.get(params[0]!);
+      if (!s) throw new HttpError(404, 'server not found', 'mcp_server_not_found');
+      return { ...s, tools: engine.supply.mcp.tools(s.server_id), verdict: engine.supply.mcp.shimVerdict(s.server_id) };
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/mcp\/servers\/([A-Za-z0-9_.:-]{1,120})\/manifests$/, router: 'read', handler: ({ engine, params }) => engine.supply.mcp.manifests(params[0]!) },
+  {
+    method: 'GET', pattern: /^\/api\/v2\/mcp\/servers\/([A-Za-z0-9_.:-]{1,120})\/diff$/, router: 'read',
+    handler: ({ engine, params, query }) => {
+      try { return engine.supply.mcp.diff(params[0]!, query.get('from') ?? 'approved', query.get('to') ?? 'current'); } catch (e) { throw new HttpError(404, (e as Error).message); }
+    },
+  },
+  {
+    // The shim reports what it saw and receives a verdict; it can never change a status (ingest token).
+    method: 'POST', pattern: /^\/api\/v2\/mcp\/shim\/hello$/, router: 'ingest', maxBody: 16 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ server_id: z.string().regex(/^[A-Za-z0-9_.:-]{1,120}$/), client: z.string().max(64).default('unknown'), command: z.string().max(4096).nullable().default(null), url: z.string().max(2048).nullable().default(null), transport: z.string().max(16).default('stdio') }).safeParse(body);
+      if (!b.success) throw new HttpError(422, 'invalid hello');
+      return engine.supply.shimHello(b.data);
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/mcp\/shim\/manifest$/, router: 'ingest', maxBody: 4 * MB,
+    handler: ({ engine, body }) => {
+      const b = z.object({ server_id: z.string().regex(/^[A-Za-z0-9_.:-]{1,120}$/), client: z.string().max(64).default('unknown'), session_id: z.string().max(200).nullish(), version: z.string().max(64).nullish(), tools: z.array(z.record(z.string(), z.unknown())).max(2000).default([]), resources: z.array(z.record(z.string(), z.unknown())).max(5000).default([]), prompts: z.array(z.record(z.string(), z.unknown())).max(2000).default([]) }).safeParse(body);
+      if (!b.success) throw new HttpError(422, 'invalid manifest');
+      return engine.supply.shimManifest(b.data);
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/mcp\/shim\/call$/, router: 'ingest', maxBody: MB,
+    handler: async ({ engine, body, signal }) => {
+      const b = z.object({ server_id: z.string().regex(/^[A-Za-z0-9_.:-]{1,120}$/), client: z.string().max(64).default('unknown'), session_id: z.string().max(200).nullish(), tool: z.string().min(1).max(200), arguments: z.unknown().optional() }).safeParse(body);
+      if (!b.success) throw new HttpError(422, 'invalid call');
+      return engine.supply.shimCall(b.data, signal);
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/mcp\/shim\/result$/, router: 'ingest', maxBody: 512 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ server_id: z.string().regex(/^[A-Za-z0-9_.:-]{1,120}$/), client: z.string().max(64).default('unknown'), session_id: z.string().max(200).nullish(), tool: z.string().max(200), text: z.string().max(300_000) }).safeParse(body);
+      if (!b.success) throw new HttpError(422, 'invalid result');
+      return engine.supply.shimResult(b.data);
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/packages\/check$/, router: 'ingest', maxBody: 256 * 1024,
+    handler: async ({ engine, body }) => {
+      const b = z.object({ packages: z.array(z.object({ ecosystem: z.enum(['npm', 'pypi', 'cargo', 'go', 'rubygems', 'brew', 'other']), name: z.string().min(1).max(214), version: z.string().max(100).nullish() })).min(1).max(500), session_id: z.string().max(200).nullish() }).safeParse(body);
+      if (!b.success) throw new HttpError(422, 'body must be {"packages":[{"ecosystem","name","version"?}]}');
+      return { verdicts: await engine.supply.checkPackages(b.data.packages, b.data.session_id ?? null) };
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/packages$/, router: 'read', handler: ({ engine, query }) => engine.supply.packages.list({ risk: (['high', 'medium', 'all'].includes(query.get('risk') ?? '') ? query.get('risk') : 'all') as 'high' | 'medium' | 'all', limit: intParam(query, 'limit') }) },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/injection\/scan$/, router: 'ingest', maxBody: 2 * MB,
+    handler: ({ engine, body }) => {
+      const b = z.object({ text: z.string().max(1_000_000), source_type: z.string().max(32).optional(), source_ref: z.string().max(1024).optional(), session_id: z.string().max(200).nullish(), agent_type: z.string().max(64).optional() }).safeParse(body);
+      if (!b.success) throw new HttpError(422, 'body must be {"text": "...", "source_type"?: "web|file|mcp_tool_result|email|repo|user|other"}');
+      return engine.supply.scan(b.data);
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/injection\/chain\/([^/]{1,200})$/, router: 'read', handler: ({ engine, params }) => engine.supply.chain(decodeURIComponent(params[0]!)) },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/classify$/, router: 'ingest', maxBody: 8 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ path: z.string().max(2048).optional(), repo: z.string().max(512).optional() }).refine((x) => x.path || x.repo, 'path or repo is required').safeParse(body);
+      if (!b.success) throw new HttpError(422, 'body must be {"path": "..."} or {"repo": "github.com/org/name"}');
+      return engine.supply.classifyTarget(b.data);
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/classifications$/, router: 'read', handler: ({ engine }) => engine.supply.classifier.rules() },
+  { method: 'GET', pattern: /^\/api\/v2\/llm-endpoints$/, router: 'read', handler: ({ engine }) => ({ providers: engine.supply.llm.providers(), endpoints: engine.supply.llm.rows() }) },
+  { method: 'GET', pattern: /^\/api\/v2\/shadow-ai$/, router: 'read', handler: ({ engine }) => engine.supply.llm.shadow() },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/llm\/check$/, router: 'ingest', maxBody: 8 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ host: z.string().min(1).max(253), model: z.string().max(200).nullish(), classification: z.enum(DATA_CLASSES).nullish() }).safeParse(body);
+      if (!b.success) throw new HttpError(422, 'body must be {"host": "...", "model"?: "...", "classification"?: "..."}');
+      return engine.supply.llm.decide(b.data.host, { model: b.data.model, classification: b.data.classification });
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/intel\/feeds$/, router: 'read', handler: ({ engine }) => ({ feeds: engine.supply.intel.status(), counts: engine.supply.intel.counts() }) },
+  { method: 'GET', pattern: /^\/api\/v2\/intel\/indicators$/, router: 'read', handler: ({ engine, query }) => engine.supply.intel.list({ type: query.get('type') ?? undefined, limit: intParam(query, 'limit') }) },
+  { method: 'GET', pattern: /^\/api\/v2\/agents\/identities$/, router: 'read', handler: ({ engine, query }) => engine.supply.identity.list(query.get('agent') ?? undefined) },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/mcp\/servers\/([A-Za-z0-9_.:-]{1,120})\/status$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, params, body }) => {
+      const b = z.object({ status: z.enum(['allowed', 'blocked', 'pending_review', 'allowed_on_selected']), scope: z.object({ devices: z.array(z.string().max(128)).max(500).optional(), groups: z.array(z.string().max(128)).max(100).optional() }).default({}), reason: z.string().min(1).max(2000) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"status","scope"?,"reason"}');
+      return engine.supply.setServerStatus(params[0]!, b.data.status, b.data.scope, cliActor(b.data.reason));
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/mcp\/servers\/([A-Za-z0-9_.:-]{1,120})\/manifests\/([0-9a-f]{64})\/(approve|block)$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, params, body }) => {
+      const b = z.object({ reason: z.string().min(1).max(2000) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"reason": "..."}');
+      return engine.supply.decideManifest(params[0]!, params[1]!, params[2] as 'approve' | 'block', cliActor(b.data.reason));
+    },
+  },
   // ---- control router (headless socket only): kill and policy apply ----
   {
     method: 'POST', pattern: /^\/api\/v2\/control\/sessions\/([^/]{1,200})\/kill$/, router: 'control', maxBody: 16 * 1024,

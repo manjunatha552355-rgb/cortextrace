@@ -140,6 +140,7 @@ export class Gate {
     const findings = (await this.d.checks?.(req, ev)) ?? [];
     // An async check (registry lookup) may outlive engine shutdown: the store is closed, so nothing is recorded.
     if (this.closed) return this.shuttingDown();
+    const findingSet = new Set<unknown>(findings);
     const hits = [...this.rules(ev), ...findings];
     let sev = maxSeverity(hits.map((h) => h.severity));
     if (findings.some((f) => f.raise)) sev = SEVERITIES[Math.min(SEVERITIES.length - 1, SEVERITIES.indexOf(sev) + 1)]!;
@@ -158,7 +159,7 @@ export class Gate {
       would_decision: would, severity, risk_score: Math.max(SEV_SCORE[sev], enforce.winner ? SEV_SCORE[policySev] : 0),
       rule_ids: hits.map((h) => h.rule_id), policy_ids: [...new Set([...enforce.matched, ...dry.matched].map((p) => p.metadata.id))],
     };
-    const why = [enforce.winner ? `policy ${enforce.winner.policy.metadata.id}: ${enforce.winner.policy.spec.message ?? enforce.winner.decision}` : null, ...hits.map((h) => `${h.name} (${h.severity})`)].filter(Boolean).join('; ');
+    const why = [enforce.winner ? `policy ${enforce.winner.policy.metadata.id}: ${enforce.winner.policy.spec.message ?? enforce.winner.decision}` : null, ...hits.map((h) => (findingSet.has(h) ? `${h.name} (${h.severity}): ${h.reason}` : `${h.name} (${h.severity})`))].filter(Boolean).join('; ');
 
     // 3. "allow always" cache, only for decisions that would otherwise be held
     const cacheKey = `${req.agent_type}|${req.session_id ?? '-'}|${hash}`;

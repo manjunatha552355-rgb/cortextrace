@@ -38,6 +38,7 @@ import { Supervisor, type AgentHint, type Collector } from '../collectors/superv
 import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
+import { SupplyService } from '../supply/service.ts';
 
 export const VERSION = '0.1.0';
 const QUEUE_LIMIT = 50_000;
@@ -54,6 +55,10 @@ export interface EngineOptions {
   home?: string;
   /** headless engine (cli.ts): enables the CLI control path over the user-only socket. Never set by the desktop app. */
   headless?: boolean;
+  /** registry, OSV and threat-intel fetches (tests inject an offline or scripted fetcher) */
+  supplyFetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** signature tool runner for agent identity checks (tests) */
+  identityExec?: (file: string, args: string[]) => Promise<string>;
 }
 
 /** User-only local socket: Unix domain socket in a 0700 directory, or a named pipe on Windows. */
@@ -142,6 +147,8 @@ export class Engine extends EventEmitter {
   readonly policies: PolicyStore;
   readonly gate: Gate;
   readonly egress: EgressPolicy;
+  /** WS-B: MCP inventory and shim, package checks, injection taint, classification, git, LLM, identity, threat intel */
+  readonly supply: SupplyService;
   readonly proxy: EgressProxy;
   /** set by the desktop app: a human can answer held actions here; notified when an action is held or resolved */
   gateUi: { attached: boolean; held: (a: Approval) => void; resolved: (a: Approval) => void } = { attached: false, held: () => {}, resolved: () => {} };
@@ -223,6 +230,17 @@ export class Engine extends EventEmitter {
       this.opts.notify?.(a, d);
       this.emit('notify', a, d);
     });
+    this.supply = new SupplyService({
+      store: this.store, cfg: () => this.cfg(), home: this.home, dataDir: opts.dataDir, deviceId: this.deviceId,
+      audit: (a) => { this.audit.append(a); },
+      alert: (ruleId, title, reason, severity, sessionId, agentType) => this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType),
+      enqueue: (e) => this.enqueue(e as Pending),
+      decide: (input, o) => this.gate.decide(input, o),
+      warn: (c, m, meta) => this.log.warn(c, m, meta),
+      stopped: () => this.stopped,
+      learnedHosts: (t) => this.egress.learned(t).map((l) => l.host),
+      fetch: opts.supplyFetch, identityExec: opts.identityExec,
+    });
   }
 
   cfg(): Config {
@@ -240,6 +258,9 @@ export class Engine extends EventEmitter {
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
       killSession: (id, ctx) => this.killSession(id, ctx),
       onAccessGranted: (a, ctx) => this.grantAccess(a, ctx),
+      checks: (req, ev) => this.supply.gateChecks(req, ev),
+      classify: (req) => this.supply.classify(req),
+      decided: (req, r) => this.supply.decided(req, r),
     });
   }
 
@@ -322,6 +343,7 @@ export class Engine extends EventEmitter {
     every(24 * 3600_000, () => this.integrity());
     every(10_000, () => this.sample());
     every(30_000, () => this.recomputeAgentRisk());
+    this.supply.start(every);
     this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir });
   }
 
@@ -621,7 +643,9 @@ export class Engine extends EventEmitter {
       this.trackToolDuration(e);
       this.trackHookWorkspace(e);
 
+      const extra = this.supply.onEvent(e);
       const out = this.detector.analyze(e);
+      if (extra.length) out.detections.push(...extra);
       if (out.detections.length) {
         const top = out.detections.reduce((a, b) => (severityRank(b.severity) > severityRank(a.severity) ? b : a));
         e.severity = severityRank(top.severity) > severityRank(e.severity) ? top.severity : e.severity;
@@ -640,7 +664,7 @@ export class Engine extends EventEmitter {
           event_type: d.classification === 'policy_violation' ? 'policy_violation' : 'security_detection', source: 'engine',
           timestamp: e.timestamp, agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, workspace: e.workspace,
           process_id: e.process_id, severity: d.severity, correlation_id: e.event_id, risk_score: e.risk_score,
-          payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence },
+          payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence, ...(this.supply.detectionDetails.get(d.detection_id) ?? {}) },
           security_labels: [d.rule_id],
         });
         events.push({ ...detEvent, summary: d.rule_name });

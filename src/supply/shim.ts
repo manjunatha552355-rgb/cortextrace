@@ -212,6 +212,14 @@ export function httpBackend(dataDir: string, apiBase: string, serverId: string, 
   };
 }
 
+/** Last status written by the engine (`mcp-status.json`): the server's action, or the default for unknown servers. */
+export function readStatusCache(dataDir: string, serverId: string): 'run' | 'warn' | 'block' | null {
+  try {
+    const j = JSON.parse(readFileSync(join(dataDir, 'mcp-status.json'), 'utf8')) as { default_action: 'warn' | 'block'; servers: Record<string, 'run' | 'warn' | 'block'> };
+    return j.servers[serverId] ?? j.default_action;
+  } catch { return null; }
+}
+
 // ---------- transports ----------
 /** Newline-delimited reader with a hard cap per message; an oversized message is reported once and skipped. */
 export function lineReader(onLine: (l: string) => void, onOversize: () => void) {
@@ -240,7 +248,12 @@ export async function runShim(run: ShimRun): Promise<number> {
   // Unreachable engine: personal mode keeps working (warn), as v1 did; blocked and (in managed mode) pending servers do not start.
   if (v?.action === 'block') { process.stderr.write(`Cortextrace blocked the MCP server "${run.serverId}": ${v.reason}\n`); return 3; }
   if (v?.action === 'warn') process.stderr.write(`Cortextrace: ${v.reason}. It runs with a warning until an admin approves it.\n`);
-  if (!v) process.stderr.write('Cortextrace is not reachable; MCP server started without checks.\n');
+  if (!v) {
+    // engine unreachable: the last status the engine wrote decides, so a blocked server stays blocked
+    const c = readStatusCache(run.dataDir, run.serverId);
+    if (c === 'block') { process.stderr.write(`Cortextrace is not reachable and the MCP server "${run.serverId}" is blocked or unapproved in the last known status.\n`); return 3; }
+    process.stderr.write('Cortextrace is not reachable; MCP server started with the last known status only.\n');
+  }
 
   const write = (stream: NodeJS.WritableStream, lines: string[]) => { for (const l of lines) stream.write(l + '\n'); };
   let toServer: (l: string) => void;

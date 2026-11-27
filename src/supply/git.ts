@@ -87,7 +87,7 @@ export function gitFindings(cmd: string, cwd: string | null, workspace: string |
       const norm = p.url ? normalizeRemote(p.url) : null;
       if (c.allowed_remotes.length && (!norm || !c.allowed_remotes.some((pat) => globMatch(norm, pat) || globMatch(norm, `${pat.replace(/\/+$/, '')}/**`)))) {
         out.push({ rule_id: 'git.remote_not_allowed', name: 'Push to a remote that is not allowed', severity: 'HIGH', decision: 'deny', reason: `${norm ?? p.remote} is not on git.allowed_remotes` });
-      } else if (norm && !d.knownRemote(norm)) {
+      } else if (norm && !d.knownRemote(norm) && !c.allowed_remotes.length) {
         out.push({ rule_id: 'git.new_remote', name: 'Push to a new remote', severity: 'MEDIUM', decision: 'ask', reason: `first push to ${norm} from this device` });
       }
     } else if (g.sub === 'reset' && g.args.includes('--hard') || g.sub === 'clean' && g.args.some((a) => /^-[a-zA-Z]*[fx]/.test(a) && /x/i.test(a))) {

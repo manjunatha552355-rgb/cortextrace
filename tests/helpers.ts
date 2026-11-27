@@ -11,7 +11,8 @@ export function tempDir(prefix = 'ct-test-') {
 export async function withEngine<T>(fn: (e: Engine, dir: string) => Promise<T> | T, opts: Partial<EngineOptions> = {}): Promise<T> {
   const { dir, cleanup } = tempDir();
   const home = mkdtempSync(join(tmpdir(), 'ct-home-'));
-  const engine = new Engine({ dataDir: dir, collectors: false, home, ...opts });
+  // tests never reach real registries or feeds: lookups fail as if offline unless a test injects a scripted fetcher
+  const engine = new Engine({ dataDir: dir, collectors: false, home, supplyFetch: async () => { throw new Error('offline (tests)'); }, ...opts });
   try {
     return await fn(engine, dir);
   } finally {
