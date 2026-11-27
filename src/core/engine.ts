@@ -14,6 +14,9 @@ import { evaluate, policyMatches, parsePolicies, type GatePolicy } from '../gate
 import type { Approval } from '../gate/approvals.ts';
 import { EgressPolicy, EGRESS_TEMPLATES } from '../egress/egress.ts';
 import { EgressProxy, type ProxySession } from '../egress/proxy.ts';
+import { SecretsHub, type DetectionInput } from '../broker/hub.ts';
+import type { Sealer } from '../egress/ca.ts';
+import type { VaultConnector } from '../contracts/connectors.ts';
 import { configAuditEntry } from './governance.ts';
 import { AuditLog } from '../storage/audit.ts';
 import { shipAnchors, verifyAudit, type RemoteAnchorConfig, type SendOutcome } from './remote-anchor.ts';
@@ -54,6 +57,11 @@ export interface EngineOptions {
   home?: string;
   /** headless engine (cli.ts): enables the CLI control path over the user-only socket. Never set by the desktop app. */
   headless?: boolean;
+  /** WS-A: seals connector credentials and the CA key (Electron safeStorage); null = ACL'd 0600 files */
+  sealer?: Sealer | null;
+  sealWarning?: string | null;
+  /** tests: replaces the vault connector factory */
+  connectorFactory?: (vaultId: string, c: any) => VaultConnector;
 }
 
 /** User-only local socket: Unix domain socket in a 0700 directory, or a named pipe on Windows. */
@@ -143,6 +151,8 @@ export class Engine extends EventEmitter {
   readonly gate: Gate;
   readonly egress: EgressPolicy;
   readonly proxy: EgressProxy;
+  /** WS-A: secrets broker, vault credentials, redaction, local CA, correlation (items 5 to 8) */
+  readonly hub: SecretsHub;
   /** set by the desktop app: a human can answer held actions here; notified when an action is held or resolved */
   gateUi: { attached: boolean; held: (a: Approval) => void; resolved: (a: Approval) => void } = { attached: false, held: () => {}, resolved: () => {} };
   private blocked: { id: string; ts: number; session_id: string; agent_type: string; host: string; port: number; reason: string; requested: string | null }[] = [];
@@ -218,6 +228,20 @@ export class Engine extends EventEmitter {
       onBlocked: (sess, host, port, reason) => this.egressBlocked(sess, host, port, reason),
       onResolved: (host, ips) => this.egress.noteResolved(host, ips),
       selfPorts: () => [this.cfg().api.port, this.cfg().monitoring.otlp.port, this.cfg().egress.port],
+      outbound: (sess, host) => this.hub.outbound(sess, host),
+      onRedaction: (sess, host, hits, dir) => this.hub.onRedaction(sess, host, hits, dir),
+      inspect: (sess, host, port, method, bytes) => this.hub.egress({ session_id: sess.session_id, agent_type: sess.agent_type, pid: sess.root_pid, host, port, bytes, method, via: 'proxy' }, true),
+      intercept: (sess, host) => this.hub.intercept(sess, host),
+    });
+    this.hub = new SecretsHub({
+      store: this.store, cfg: () => this.cfg(), gate: this.gate, deviceId: this.deviceId, dataDir: opts.dataDir, home: this.home,
+      audit: (a) => { this.audit.append(a); }, enqueue: (e) => this.enqueue({ ...e, adapter_id: e.adapter_id ?? e.agent_type }),
+      alert: (ruleId, title, reason, severity, sessionId, agentType) => this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType),
+      detect: (d) => this.raiseDetection(d),
+      probe: () => this.opts.probe ?? null, treeOf: (pid) => (pid != null ? this.tracker?.owner.get(pid) ?? null : null),
+      sealer: opts.sealer ?? null, sealWarning: opts.sealWarning ?? null, writeSecret: (f, c) => writeSecretFile(f, c),
+      isStopped: () => this.stopped, isKilled: (id) => this.gate.isKilled(id), connectorFactory: opts.connectorFactory,
+      onRedaction: (r) => this.emit('redaction', r),
     });
     this.alerts = new AlertManager(this.store, () => this.cfg(), this.log, join(opts.dataDir, 'alerts.jsonl'), (a, d) => {
       this.opts.notify?.(a, d);
@@ -299,6 +323,7 @@ export class Engine extends EventEmitter {
   start() {
     if (this.opts.collectors !== false) {
       const probe = this.opts.probe ?? createOsProbe();
+      this.opts.probe = probe; // the broker's caller check reads it too
       const cfg = () => this.cfg().monitoring;
       this.tracker = new ProcessTracker(probe, this.registry, () => cfg().process);
       const net = new NetworkCollector(probe, this.tracker, () => cfg().network, () => [this.cfg().api.port, this.cfg().monitoring.otlp.port]);
@@ -314,6 +339,10 @@ export class Engine extends EventEmitter {
     };
     this.discoverInstalled();
     this.refreshHooks();
+    void this.hub.broker.sweep().catch((e) => this.log.warn('broker', 'startup lease sweep failed', { error: (e as Error).message }));
+    try { this.hub.scanRawKeys(); } catch (e) { this.log.warn('broker', 'raw-key scan failed', { error: (e as Error).message }); }
+    every(this.cfg().broker.health_interval_s * 1000, () => void this.hub.broker.healthCheck().catch(() => {}));
+    every(6 * 3600_000, () => this.hub.scanRawKeys());
     every(this.cfg().audit.anchor_interval_s * 1000, () => this.anchorAudit());
     every(60_000, () => void this.shipAnchors());
     every(24 * 3600_000, () => void this.verifyAudit());
@@ -333,6 +362,8 @@ export class Engine extends EventEmitter {
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
     this.gate.shutdown();
     await new Promise((r) => setImmediate(r));
+    // Leases end with the engine: dynamic credentials are revoked at the vault (bounded: a slow vault cannot hold shutdown).
+    await Promise.race([this.hub.shutdown().catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]);
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.supervisor?.stop();
@@ -590,6 +621,7 @@ export class Engine extends EventEmitter {
       this.trackHookWorkspace(e);
 
       const out = this.detector.analyze(e);
+      this.exposure(e, out.detections);
       if (out.detections.length) {
         const top = out.detections.reduce((a, b) => (severityRank(b.severity) > severityRank(a.severity) ? b : a));
         e.severity = severityRank(top.severity) > severityRank(e.severity) ? top.severity : e.severity;
@@ -608,7 +640,7 @@ export class Engine extends EventEmitter {
           event_type: d.classification === 'policy_violation' ? 'policy_violation' : 'security_detection', source: 'engine',
           timestamp: e.timestamp, agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, workspace: e.workspace,
           process_id: e.process_id, severity: d.severity, correlation_id: e.event_id, risk_score: e.risk_score,
-          payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence },
+          payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence, ...(d.detection_type ? { detection_type: d.detection_type, details: d.details } : {}) },
           security_labels: [d.rule_id],
         });
         events.push({ ...detEvent, summary: d.rule_name });
@@ -640,6 +672,8 @@ export class Engine extends EventEmitter {
         if (e.event_type !== 'session_completed' || !e.session_id) continue;
         this.store.endSession(e.session_id, e.timestamp);
         this.gate.sessionEnded(e.session_id);
+        const sid = e.session_id;
+        queueMicrotask(() => { if (!this.stopped) void this.hub.closeSession(sid, 'session_end').catch(() => {}); });
       }
       for (const d of detections) {
         this.store.insertDetection(d);
@@ -1080,6 +1114,69 @@ export class Engine extends EventEmitter {
     this.alerts.process(d);
   }
 
+  // ---------- secrets, redaction, correlation (WS-A, items 5 to 8) ----------
+  /** Detection raised by the engine (WS-A): stored, alerted and recorded as a `security_detection` event with typed details. */
+  private raiseDetection(x: DetectionInput) {
+    const d: Detection = {
+      detection_id: randomUUID(), timestamp: Date.now(), rule_id: x.rule_id, rule_name: x.rule_name, agent_id: `${x.agent_type}@${HOST_ID}`,
+      agent_type: x.agent_type, session_id: x.session_id, event_id: x.event_id ?? '', classification: x.classification ?? 'suspicious_indicator',
+      dimension: x.rule_id.startsWith('exfil') ? 'data_access' : 'credential', severity: x.severity, confidence: 0.9, reason: x.reason, evidence: x.evidence,
+      recommended_action: x.recommended_action, related_event_ids: x.related_event_ids ?? [], detection_type: x.detection_type, details: x.details,
+    };
+    this.store.insertDetection(d);
+    this.alerts.process(d);
+    this.enqueue({
+      event_type: 'security_detection', source: 'engine', agent_type: x.agent_type, adapter_id: x.agent_type, session_id: x.session_id ?? undefined, severity: x.severity,
+      payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence,
+        ...(x.detection_type ? { detection_type: x.detection_type, details: x.details } : {}) },
+      security_labels: [d.rule_id],
+    });
+  }
+
+  private static KEY_TYPES: [RegExp, string][] = [
+    [/\.aws[\\/]/i, 'aws_access_key'], [/\.npmrc$/i, 'npm_token'], [/\.(?:netrc|git-credentials)$|gh[\\/]hosts\.yml$/i, 'github_token'], [/\.config[\\/]gcloud/i, 'google_api_key'],
+  ];
+
+  /** Item 7: "secret touched" and non-proxy "egress" facts from events (the proxy scores its own requests synchronously). */
+  private exposure(e: AgentEvent, found: Detection[]) {
+    if (!e.session_id || this.stopped || !this.cfg().features.egress) return;
+    const p = e.payload as Record<string, any>;
+    const cred = found.find((d) => d.dimension === 'credential' && d.classification !== 'observation');
+    if (cred) {
+      const what = cred.evidence[0] ?? cred.rule_name;
+      const keyTypes = Engine.KEY_TYPES.filter(([re]) => re.test(what)).map(([, t]) => t);
+      this.hub.touch(e.session_id, e.agent_type, e.process_id, { source: 'secret_path', what: what.slice(0, 200), event_id: e.event_id, key_types: keyTypes, ts: e.timestamp });
+    }
+    const cmd = typeof p.command === 'string' ? p.command : typeof p.tool_input?.command === 'string' ? p.tool_input.command : '';
+    if (cmd && this.hub.isEnvDump(cmd)) this.hub.touch(e.session_id, e.agent_type, e.process_id, { source: 'env_dump', what: cmd.trim().slice(0, 80), event_id: e.event_id, key_types: [], ts: e.timestamp });
+    const base = { session_id: e.session_id, agent_type: e.agent_type, pid: e.process_id, bytes: null, method: null, event_id: e.event_id, port: 443 };
+    if (cmd && this.hub.isPublish(cmd)) {
+      const host = /\btwine\b/.test(cmd) ? 'upload.pypi.org' : /\bcargo\b/.test(cmd) ? 'crates.io' : /\bgem\b/.test(cmd) ? 'rubygems.org' : /\b(?:npm|pnpm|yarn)\b/.test(cmd) ? 'registry.npmjs.org' : 'package-registry';
+      this.hub.egress({ ...base, host, via: 'package_publish' }, false);
+    } else if (/\bgit\s+push\b/.test(cmd)) this.hub.egress({ ...base, host: 'git-remote', via: 'git_push' }, false);
+    if (e.event_type === 'network_connection_metadata' && p.via !== 'egress_proxy' && !p.loopback && (p.host || p.remote_ip)) {
+      this.hub.egress({ ...base, host: String(p.host ?? p.remote_ip), port: Number(p.remote_port) || 443, via: 'network' }, false);
+    }
+  }
+
+  /**
+   * Broker request from an agent process: needs the ingest token (route), the per-session proxy credential, and a caller pid
+   * inside the session's process tree that owns the TCP connection (`peerPort`). Values appear only in the response.
+   */
+  async brokerRequest(b: { session_token: string; caller_pid: number; ref_id: string; purpose: string; ttl_s?: number | null; delivery?: 'env' | 'mcp' | 'sdk' }, peerPort: number | undefined, signal?: AbortSignal) {
+    if (!this.cfg().features.broker) throw new HttpError(403, 'the secrets broker is turned off (features.broker=false)', 'broker_off');
+    const sess = await this.hub.verifyCaller(this.proxy.sessionFor(b.session_token), b.caller_pid, peerPort);
+    const user = (() => { try { return userInfo().username; } catch { return null; } })();
+    return this.hub.broker.request({ session_id: sess.session_id, agent_type: sess.agent_type, user, ref_id: b.ref_id, purpose: b.purpose, ttl_s: b.ttl_s, delivery: b.delivery ?? 'env', signal });
+  }
+
+  /** "Block destination": a deny rule for every agent, audited by addEgressRule. */
+  blockDestination(host: string, ctx: ChangeContext) {
+    if (!/^[a-z0-9.-]{1,253}$/i.test(host)) throw new HttpError(422, 'invalid host');
+    if (ctx.actor.type === 'user' && !ctx.reason?.trim()) throw new HttpError(422, 'a reason is required');
+    return this.addEgressRule({ scope: '*', host_pattern: host.toLowerCase(), cidr: null, port: null, action: 'deny', expires_at: null, source: 'manual' }, ctx);
+  }
+
   // ---------- kill switch (item 4) ----------
   /**
    * Stops a session: audited first, then the session is marked killed (the gate denies everything it asks from now on),
@@ -1099,6 +1196,7 @@ export class Engine extends EventEmitter {
     this.store.db.prepare(`UPDATE sessions SET status = 'killed', ended_at = COALESCE(ended_at, ?) WHERE session_id = ?`).run(Date.now(), sessionId);
     this.gate.markKilled(sessionId, s.agent_type, cfg.kill.respawn_block_min);
     this.proxy.closeSession(sessionId);
+    await this.hub.closeSession(sessionId, 'kill').catch((err) => this.log.warn('broker', 'revoking leases of a killed session failed', { error: (err as Error).message }));
     const { survivors } = await killTree(pids, cfg.kill.grace_s * 1000);
     if (survivors.length) this.log.warn('kill', 'processes survived the kill', { sessionId, survivors });
     this.enqueue({ event_type: 'agent_stopped', source: 'engine', agent_type: s.agent_type, adapter_id: s.agent_type, session_id: sessionId, severity: 'MEDIUM', payload: { killed: true, by: ctx.actor.id, reason: ctx.reason, pids, survivors } });
@@ -1197,10 +1295,11 @@ export class Engine extends EventEmitter {
   }
 
   // ---------- egress (item 15) ----------
-  openProxySession(agentType: string) {
+  openProxySession(agentType: string, opts: { intercept?: boolean; root_pid?: number | null } = {}) {
     if (!/^[a-zA-Z0-9._-]{1,64}$/.test(agentType)) throw new HttpError(422, 'invalid agent type');
     const sessionId = `run:${agentType}:${randomUUID().slice(0, 8)}`;
-    const s = this.proxy.openSession(sessionId, agentType);
+    const s = this.proxy.openSession(sessionId, agentType, !!opts.intercept, opts.root_pid ?? null);
+    this.hub.openSession(s);
     // The learning period (egress.learn_days) starts with the first proxied session.
     if (this.cfg().egress.mode === 'learn' && this.cfg().egress.learn_started_at == null) this.config.update({ egress: { learn_started_at: Date.now() } });
     this.enqueue({ event_type: 'session_started', source: 'api', agent_type: agentType, adapter_id: agentType, session_id: sessionId, payload: { via: 'cortextrace run' } });
@@ -1213,6 +1312,7 @@ export class Engine extends EventEmitter {
     // only the holder of the session credential may close it
     if (!this.proxySessionToken(sessionId, token)) throw new HttpError(403, 'not your session');
     this.proxy.closeSession(sessionId);
+    void this.hub.closeSession(sessionId, 'session_end').catch(() => {});
     this.gate.sessionEnded(sessionId);
     this.enqueue({ event_type: 'session_completed', source: 'api', agent_type: own.agent_type, adapter_id: own.agent_type, session_id: sessionId, payload: { via: 'cortextrace run' } });
     return { ok: true };
@@ -1236,7 +1336,9 @@ export class Engine extends EventEmitter {
     // with "Request access".
     const r = await this.gate.decide({ kind: 'network', target: `${host}:${port}`, arguments: url ? { url } : {}, agent_type: sess.agent_type, session_id: sess.session_id, device_id: this.deviceId }, { hold: false });
     if (r.decision !== 'allow') return { allowed: false, reason: r.reason };
-    this.enqueue({ event_type: 'network_connection_metadata', source: 'network', agent_type: sess.agent_type, adapter_id: sess.agent_type, session_id: sess.session_id, payload: { host, remote_port: port, url: url ?? undefined, direction: 'outbound', via: 'egress_proxy', egress_mode: v.mode } });
+    const eventId = randomUUID();
+    this.hub.noteEgressEvent(sess.session_id, host, eventId);
+    this.enqueue({ event_id: eventId, event_type: 'network_connection_metadata', source: 'network', agent_type: sess.agent_type, adapter_id: sess.agent_type, session_id: sess.session_id, payload: { host, remote_port: port, url: url ?? undefined, direction: 'outbound', via: 'egress_proxy', egress_mode: v.mode } });
     return { allowed: true, reason: v.reason };
   }
 

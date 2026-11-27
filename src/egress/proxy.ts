@@ -9,7 +9,7 @@ import { gunzipSync, inflateSync, brotliDecompressSync } from 'node:zlib';
 import { splitTarget } from './egress.ts';
 import type { OutboundHit, SessionRedactor } from './outbound.ts';
 
-export interface ProxySession { session_id: string; agent_type: string; token: string; created_at: number; intercept: boolean }
+export interface ProxySession { session_id: string; agent_type: string; token: string; created_at: number; intercept: boolean; /** pid of the `cortextrace run` wrapper: the root of the session's process tree (broker caller check) */ root_pid: number | null }
 export interface ProxyVerdict { allowed: boolean; reason: string }
 
 export interface ProxyDeps {
@@ -71,8 +71,8 @@ export class EgressProxy {
     this.mitm.on('clientError', (_e, socket) => socket.destroy());
   }
 
-  openSession(sessionId: string, agentType: string, intercept = false): ProxySession {
-    const s: ProxySession = { session_id: sessionId, agent_type: agentType, token: randomBytes(32).toString('hex'), created_at: Date.now(), intercept };
+  openSession(sessionId: string, agentType: string, intercept = false, rootPid: number | null = null): ProxySession {
+    const s: ProxySession = { session_id: sessionId, agent_type: agentType, token: randomBytes(32).toString('hex'), created_at: Date.now(), intercept, root_pid: rootPid };
     this.sessions.set(s.token, s);
     return s;
   }
