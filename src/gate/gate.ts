@@ -44,6 +44,8 @@ export interface GateDeps {
   onResolved: (a: Approval) => void;
   killSession: (sessionId: string, ctx: ChangeContext) => Promise<unknown>;
   onAccessGranted?: (a: Approval, ctx: ChangeContext) => void;
+  /** extra rule hits from engine components (identity risk, account type, labels, mail correlation: WS-E); must be fast and never throw */
+  extraHits?: (e: AgentEvent) => { rule_id: string; name: string; severity: Severity; reason: string }[];
 }
 
 const SEV_SCORE: Record<Severity, number> = { INFO: 0, LOW: 20, MEDIUM: 45, HIGH: 70, CRITICAL: 95 };
@@ -123,7 +125,7 @@ export class Gate {
 
     // 2. evaluation
     const ev = opts.event ?? eventFromAction(req);
-    const hits = this.rules(ev);
+    const hits = [...this.rules(ev), ...(() => { try { return this.d.extraHits?.(ev) ?? []; } catch { return []; } })()];
     const sev = maxSeverity(hits.map((h) => h.severity));
     const pol = this.d.policies.policies();
     const enforce = evaluate(pol, req, ['enforce']);

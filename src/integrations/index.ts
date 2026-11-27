@@ -7,6 +7,10 @@ import { envCredentials, type CredentialResolver, type Fetch } from './net.ts';
 import { ExportPipeline } from './siem.ts';
 import { RuleManager } from './rules.ts';
 import { ConnectorStore } from './connectors.ts';
+import { IdentityService } from './identity.ts';
+import { AccountService } from './accounts.ts';
+import { setScopeResolver } from '../gate/policy.ts';
+import type { AgentEvent } from '../core/schema.ts';
 import { checkChange, type ChangeContext } from '../core/config.ts';
 import type { AuditInput } from '../core/schema/audit.ts';
 
@@ -19,6 +23,8 @@ export class Integrations {
   readonly exports: ExportPipeline;
   readonly rules: RuleManager;
   readonly store: ConnectorStore;
+  readonly identity: IdentityService;
+  readonly accounts: AccountService;
   private timers: NodeJS.Timeout[] = [];
   private inflight = new Set<Promise<unknown>>();
 
@@ -41,7 +47,14 @@ export class Integrations {
     this.rules = new RuleManager({ db, disabledBuiltins: () => engine.cfg().detection.disabled_rules, now: () => Date.now() });
     engine.detector.extensions.push(this.rules.extension);
     this.store = new ConnectorStore({ db, audit: (a) => engine.audit.append(a), now: () => Date.now() });
+    this.identity = new IdentityService({ db, store: this.store, deps: () => this.deps, audit: (a) => engine.audit.append(a), now: () => Date.now(), windowS: () => engine.cfg().identity.signal_window_s, stopped: () => engine.stopped });
+    this.accounts = new AccountService({ db, cfg: () => engine.cfg(), identity: this.identity, home: engine.home, now: () => Date.now() });
+    engine.detector.extensions.push(this.identity.extension, this.accounts.extension);
+    setScopeResolver(this.accounts.scopeResolver);
   }
+
+  /** Extra gate rule hits from integrations (account type, ...). Called on the gate's fast path: no I/O. */
+  gateHits(e: AgentEvent) { return [...this.accounts.gateHits(e)]; }
 
   /** Audited, governed change: weakening items need the admin role and a reason (checkChange), then the audit entry is written first. */
   govern(ctx: ChangeContext, weak: string[], entry: Omit<AuditInput, 'actor' | 'reason'>) {
@@ -78,6 +91,9 @@ export class Integrations {
 
   start() {
     this.every(5_000, 'export', () => this.exports.pump());
+    this.every(5 * 60_000, 'identity.signals', () => this.identity.syncAll('signals'));
+    this.every(Math.max(60_000, this.engine.cfg().identity.sync_interval_h * 3600_000), 'identity.sync', () => this.identity.syncAll('full'));
+    this.track('identity.sync', () => this.identity.syncAll('full'));
   }
 
   async stop() {

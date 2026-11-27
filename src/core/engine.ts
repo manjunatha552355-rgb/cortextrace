@@ -244,6 +244,7 @@ export class Engine extends EventEmitter {
       onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); },
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
       killSession: (id, ctx) => this.killSession(id, ctx),
+      extraHits: (e) => this.connectors.gateHits(e),
       onAccessGranted: (a, ctx) => this.grantAccess(a, ctx),
     });
   }
@@ -424,7 +425,7 @@ export class Engine extends EventEmitter {
       this.raiseSystemAlert('gate.oversized_field', 'Gated action with an over-long field', 'An action submitted to /gate/decide had a field longer than its limit and was refused.', 'HIGH');
     }
     if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
-    return this.gate.decide({ ...parsed.data, user_id: null, device_id: this.deviceId, classification: null }, { signal });
+    return this.gate.decide({ ...parsed.data, user_id: this.connectors.accounts.binding(parsed.data.session_id)?.user_id ?? null, device_id: this.deviceId, classification: null }, { signal });
   }
 
   ingestApiEvents(items: Record<string, any>[]) {
@@ -520,6 +521,7 @@ export class Engine extends EventEmitter {
       this.log.warn('pipeline', 'invalid event dropped', { issue: parsed.error.issues[0]?.message, type: p.event_type });
       return null;
     }
+    this.connectors.accounts.annotate(parsed.data); // item 51: user_id is engine-assigned
     return { event: parsed.data, agent };
   }
 

@@ -31,7 +31,7 @@ export async function fakeVendor(route: Route) {
     headers.set('x-original-host', u.host);
     return globalThis.fetch(`http://127.0.0.1:${port}${u.pathname}${u.search}`, { ...init, headers });
   };
-  return { seen, fetch, port, close: () => new Promise<void>((r) => server.close(() => r())) };
+  return { seen, fetch, port, close: () => new Promise<void>((r) => { server.close(() => r()); server.closeAllConnections(); }) };
 }
 
 export const TLS_KEY = readFileSync(join(import.meta.dirname, 'fixtures', 'tls', 'test-only-localhost.key'), 'utf8');
