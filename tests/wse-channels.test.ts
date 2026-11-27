@@ -326,7 +326,7 @@ test('item 26: digest mode sends one summary for low and medium alerts; quiet ho
     const h = new Date().getHours();
     e.config.update({ notify: { quiet_hours: { start: h, end: (h + 1) % 24 } } });
     e.connectors.notify.saveRoute({ name: 'Plain', match: { min_severity: 'LOW' }, channel_ids: [ch.id] }, admin);
-    await raiseAlert(e, 'chmod u+s /bin/bash');
+    await raiseAlert(e, 'sudo apt install curl');
     await e.connectors.notify.pump();
     assert.equal(posted.length, 2);
     // redaction: a secret in a title or reason never reaches a channel
