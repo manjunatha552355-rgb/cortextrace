@@ -309,3 +309,16 @@ test('incident: markdown report lists every timeline event and action, one line 
   assert.ok(!/^## injected/m.test(md), 'newlines in event text cannot start a heading');
   assert.match(md, /None\./);
 });
+
+// ---- item 55 acceptance: template policies validate against the real policy parser, and builder output does too
+import { parsePolicies } from '../src/gate/policy.ts';
+import { docsToYaml } from '../src/renderer/ui/policy-model.ts';
+test('policy-model: every template validates with the gate policy parser, also after a builder edit', () => {
+  for (const tpl of TEMPLATES) {
+    const r = parsePolicies(docsToYaml([tpl.doc]));
+    assert.deepEqual(r.errors, [], tpl.id);
+    const m = toModel(tpl.doc); m.priority += 1; m.message = 'edited';
+    assert.deepEqual(parsePolicies(docsToYaml([fromModel(m)])).errors, [], `${tpl.id} edited`);
+  }
+  assert.deepEqual(parsePolicies(docsToYaml([fromModel(emptyModel())])).errors, []);
+});

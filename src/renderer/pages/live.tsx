@@ -64,7 +64,8 @@ export function LivePage({ nav, route }: PageProps) {
   const agents = useMemo(() => [...new Set(base.map((e) => e.agent_type))], [base]);
   const filtered = useMemo(() => {
     const q = search.toLowerCase();
-    return base.filter((e) => sevRank(e.severity) >= sevRank(minSev) && (agent === 'all' || e.agent_type === agent)
+    const seen = new Set<string>(); // the stream can repeat events already in the first page: one row per event id
+    return base.filter((e) => !seen.has(e.event_id) && (seen.add(e.event_id), true)).filter((e) => sevRank(e.severity) >= sevRank(minSev) && (agent === 'all' || e.agent_type === agent)
       && (!q || (e.summary ?? '').toLowerCase().includes(q) || e.event_type.includes(q) || (e.session_id ?? '').includes(q) || (e.user_id ?? '').toLowerCase().includes(q)));
   }, [base, search, minSev, agent]);
   const rows: Row[] = useMemo(() => {
