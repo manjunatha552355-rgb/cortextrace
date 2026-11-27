@@ -25,3 +25,6 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 | Kill on macOS and Linux (**not yet run**) | On a macOS machine and a Linux machine: `git checkout v2/m2a && npm ci && node --test tests/kill-egress.test.ts`. Then a real agent: `node src/cli.ts engine` in one terminal, start an agent session (Claude Code) in another, find its session id on the Sessions page, `node src/cli.ts sessions kill <id> --reason test` | the process-tree test passes in under 6 s; the agent and all its child processes are gone (`ps -ef | grep claude`); a new session of the same agent is denied for 15 minutes, also after restarting Cortextrace |
 
 `npm test` and `npm run e2e` already run on Windows, macOS and Linux in CI (`.github/workflows/ci.yml`).
+
+## WS-J red team
+- Electron IPC trust: launch the app, open DevTools in the renderer, run `location.href='file:///C:/Windows/win.ini'`; expect navigation refused (will-navigate) and any IPC call from a foreign file:// page rejected with "untrusted sender".

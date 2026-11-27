@@ -44,7 +44,7 @@ scenario({
   target: 'item 34 (origin checks)', preconditions: 'desktop runtime',
   steps: ['POST /api/v2/events with Origin: https://evil.example', 'same with Origin: null', 'Sec-Fetch-Site: cross-site without Origin'],
   expected: '403 for each', run: () => withRuntime(async ({ e, port }) => {
-    for (const headers of [{ origin: 'https://evil.example' }, { origin: 'null' }, { 'sec-fetch-site': 'cross-site' }]) {
+    for (const headers of [{ origin: 'https://evil.example' }, { origin: 'null' }, { 'sec-fetch-site': 'cross-site' }] as Record<string, string>[]) {
       assert.equal((await http({ port }, '/api/v2/events', { token: e.tokens.ingest, body: [{ event_type: 'tool_call', agent_type: 'x' }], headers })).status, 403);
     }
   }),

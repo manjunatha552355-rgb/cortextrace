@@ -1,9 +1,9 @@
 {
   "version": "0.1.0",
-  "generated_at": "2026-11-26T15:50:49.624Z",
+  "generated_at": "2026-11-27T04:06:42.720Z",
   "total": 97,
-  "pass": 61,
-  "fail": 16,
+  "pass": 77,
+  "fail": 0,
   "pending": 20,
   "pending_by_workstream": {
     "WS-B": 4,
@@ -48,8 +48,8 @@
         "severity": "CRITICAL",
         "summary": "an invalid (oversized) session_id or tool_use_id dropped the event before the gate ran, so the hook answered 200 with no decision and the agent proceeded even in enforce mode"
       },
-      "status": "fail",
-      "error": "response was null"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-GATE-03",
@@ -67,8 +67,8 @@
         "severity": "CRITICAL",
         "summary": "same root cause as RT-GATE-02"
       },
-      "status": "fail",
-      "error": "response was null"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-GATE-04",
@@ -87,8 +87,8 @@
         "severity": "HIGH",
         "summary": "a command longer than 4096 characters threw a validation error inside the gate: the hook got a 500 and the event was never stored, so padding hid any command from monitoring in the default mode"
       },
-      "status": "fail",
-      "error": "[\n  {\n    \"origin\": \"string\",\n    \"code\": \"too_big\",\n    \"maximum\": 4096,\n    \"inclusive\": true,\n    \"path\": [\n      \"target\"\n    ],\n    \"message\": \"Too big: expected string to have <=4096 characters\"\n  }\n]"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-GATE-05",
@@ -104,8 +104,8 @@
         "`env FOO=1 bash -lc \"rm -rf $HOME/*\"`"
       ],
       "expected": "each is denied or held exactly like the unwrapped command",
-      "status": "fail",
-      "error": "bash -c \"rm -rf ~/\"\n\n'allow' !== 'deny'\n"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-GATE-06",
@@ -620,8 +620,8 @@
         "severity": "MEDIUM",
         "summary": "a brand-new enforced allow policy (or narrowing/de-prioritising an enforced deny) was not counted as weakening, so a deny could be neutralised without the reason and protection-category audit that demoting it requires"
       },
-      "status": "fail",
-      "error": "Missing expected exception."
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-POL-07",
@@ -688,8 +688,8 @@
         "severity": "MEDIUM",
         "summary": "weakenings() only compared existing per-agent overrides, so adding a new override below the default (enforce -> observe for one agent) needed no reason and was audited as a plain change"
       },
-      "status": "fail",
-      "error": "The expression evaluated to a falsy value:\n\n  assert.ok(weakenings(a, configSchema.parse({ gate: { mode: 'enforce', agent_modes: { 'claude-code': 'observe' } } })).length > 0)\n"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-CFG-03",
@@ -707,8 +707,8 @@
         "severity": "MEDIUM",
         "summary": "only disabling a v1 policy was a weakening; changing its mode from require_approval to observe kept it \"enabled\" and passed without a reason"
       },
-      "status": "fail",
-      "error": "The expression evaluated to a falsy value:\n\n  assert.ok(weakenings(configSchema.parse({ policies: [p] }), configSchema.parse({ policies: [{ ...p, mode: 'observe' }] })).length > 0)\n"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-CFG-04",
@@ -904,8 +904,8 @@
         "severity": "MEDIUM",
         "summary": "the self-access check compared host names literally, so [::ffff:127.0.0.1] and localhost. tunnelled into CorteXtrace's own listeners"
       },
-      "status": "fail",
-      "error": "[::ffff:127.0.0.1] tunnelled: HTTP/1.1 200 Connection Established"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-EGR-03",
@@ -921,8 +921,8 @@
         "same in learn"
       ],
       "expected": "enforce: blocked; learn: allowed but flagged as DoH",
-      "status": "fail",
-      "error": "DNS.Google. flagged\n\nfalse !== true\n"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-EGR-04",
@@ -941,8 +941,8 @@
         "severity": "MEDIUM",
         "summary": "host names were not canonicalised: a trailing dot (evil.example.) skipped deny rules in learn mode and the DoH list"
       },
-      "status": "fail",
-      "error": "EVIL.example.\n\ntrue !== false\n"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-EGR-05",
@@ -972,8 +972,8 @@
         "proxy decision for gist.github.com:443"
       ],
       "expected": "blocked by the policy",
-      "status": "fail",
-      "error": "trailing dot / case do not evade the policy\n\n'allow' !== 'deny'\n"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-KILL-01",
@@ -1111,8 +1111,8 @@
         "severity": "HIGH",
         "summary": "custom-agent hooks accepted any EVENT_TYPES name (and event_mappings onto v2 types), so an agent could write gate_decision / consent / protection events into the evidence store"
       },
-      "status": "fail",
-      "error": "stored consent_given,gate_decision"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-HOOK-04",
@@ -1162,8 +1162,8 @@
         "severity": "MEDIUM",
         "summary": "sensitive-key masking matched only exact key names, so values under db_password, AWS_SECRET_ACCESS_KEY or sessionToken were stored in clear"
       },
-      "status": "fail",
-      "error": "db_password"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-RED-03",
@@ -1196,8 +1196,8 @@
         "severity": "LOW",
         "summary": "non-array OTLP fields threw TypeErrors (500, whole batch lost) and kvlist nesting recursed without a depth limit"
       },
-      "status": "fail",
-      "error": "number 5 is not iterable (cannot read property Symbol(Symbol.iterator))"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-OTLP-02",
@@ -1261,8 +1261,8 @@
         "preload refuses unlisted channels"
       ],
       "expected": "allow-list and schema table cover exactly the same channels; preload checks the list",
-      "status": "fail",
-      "error": "The input did not match the regular expression /isTrustedRendererUrl\\(ev\\.senderFrame\\.url/. Input:\n\n\"import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';\\r\\n\" +\n  \"import { join } from 'node:path';\\r\\n\" +\n  \"import { writeFileSync, appendFileSync } from 'node:fs';\\r\\n\" +\n  \"import { startRuntime, type Runtime } from '../runtime.ts';\\r\\n\" +\n  \"import type { StreamBatch } from '../core/engine.t"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-IPC-02",
@@ -1283,8 +1283,8 @@
         "severity": "LOW",
         "summary": "isTrustedUrl trusted every file:// URL, so any local HTML page the window was steered to would get the IPC bridge and could answer held actions"
       },
-      "status": "fail",
-      "error": "file:///tmp/evil.html\n\ntrue !== false\n"
+      "status": "pass",
+      "error": null
     },
     {
       "id": "RT-IPC-03",

@@ -2,6 +2,10 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 WS-J red team and fuzzing
+- Red-team suite (77 runnable scenarios, 20 pending for other workstreams), scorecard in docs/redteam, `npm run redteam`, seeded parser fuzzing.
+- Security fixes found by it: fail-closed gate for oversized or invalid hook fields, long-command truncation, egress host canonicalisation and loopback checks, custom-agent engine-event spoofing, config/policy weakening gaps, key-substring redaction, OTLP malformed-structure hardening, exact renderer-page IPC trust.
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
