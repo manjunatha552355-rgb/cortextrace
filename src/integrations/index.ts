@@ -5,6 +5,10 @@ import type { Engine } from '../core/engine.ts';
 import { rowToEvent } from '../storage/db.ts';
 import { envCredentials, type CredentialResolver, type Fetch } from './net.ts';
 import { ExportPipeline } from './siem.ts';
+import { RuleManager } from './rules.ts';
+import { ConnectorStore } from './connectors.ts';
+import { checkChange, type ChangeContext } from '../core/config.ts';
+import type { AuditInput } from '../core/schema/audit.ts';
 
 export interface IntegrationDeps { fetch: Fetch; credentials: CredentialResolver }
 
@@ -13,6 +17,8 @@ export class Integrations {
   /** injectable for tests and for the secrets broker (keychain/kms credential refs) */
   readonly deps: IntegrationDeps = { fetch: (u, i) => globalThis.fetch(u, i), credentials: envCredentials };
   readonly exports: ExportPipeline;
+  readonly rules: RuleManager;
+  readonly store: ConnectorStore;
   private timers: NodeJS.Timeout[] = [];
   private inflight = new Set<Promise<unknown>>();
 
@@ -32,6 +38,29 @@ export class Integrations {
       alert: (name, lag) => engine.systemAlert('export.lag', 'SIEM export is lagging', `Destination ${name} is ${lag} s behind (limit ${engine.cfg().export.max_lag_alert_s} s). Events are kept and delivered when it recovers.`, 'MEDIUM'),
       stopped: () => engine.stopped,
     }, deps);
+    this.rules = new RuleManager({ db, disabledBuiltins: () => engine.cfg().detection.disabled_rules, now: () => Date.now() });
+    engine.detector.extensions.push(this.rules.extension);
+    this.store = new ConnectorStore({ db, audit: (a) => engine.audit.append(a), now: () => Date.now() });
+  }
+
+  /** Audited, governed change: weakening items need the admin role and a reason (checkChange), then the audit entry is written first. */
+  govern(ctx: ChangeContext, weak: string[], entry: Omit<AuditInput, 'actor' | 'reason'>) {
+    checkChange(ctx, weak);
+    this.engine.audit.append({ ...entry, actor: ctx.actor, reason: ctx.reason ?? null });
+  }
+
+  importSigma(yaml: string, fieldMap: Record<string, string>, ctx: ChangeContext) {
+    const r = this.rules.import(yaml, ctx.actor.id, fieldMap);
+    if (r.ok) this.govern(ctx, [], { action: 'rule.imported', category: 'policy', target: r.rule_id!, after: { status: r.status, source: 'sigma' } });
+    return r;
+  }
+  setRuleEnabled(id: string, enabled: boolean, ctx: ChangeContext) {
+    this.govern(ctx, enabled ? [] : [`disable detection rule ${id}`], { action: enabled ? 'rule.enabled' : 'rule.disabled', category: 'policy', target: id });
+    return this.rules.setEnabled(id, enabled);
+  }
+  removeRule(id: string, ctx: ChangeContext) {
+    this.govern(ctx, [`remove detection rule ${id}`], { action: 'rule.removed', category: 'policy', target: id });
+    return this.rules.remove(id);
   }
 
   /** Runs fn in the background, tracked so stop() can wait for it; errors are logged, never thrown into timers. */

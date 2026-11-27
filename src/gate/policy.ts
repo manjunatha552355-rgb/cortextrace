@@ -46,11 +46,11 @@ export type GatePolicy = z.infer<typeof gatePolicySchema>;
  * Accepts only patterns that a backtracking engine runs in linear time on our capped inputs: no backreferences, no
  * lookaround, and no quantified group that itself contains a quantifier (the (a+)+ family). Inputs are capped at 4 KB.
  */
-export function regexProblem(src: string): string | null {
+export function regexProblem(src: string, flags = ''): string | null {
   if (src.length > 500) return 'regex longer than 500 characters';
   if (/\\[1-9]|\\k</.test(src)) return 'backreferences are not allowed (RE2 subset)';
   if (/\(\?<?[=!]/.test(src)) return 'lookahead and lookbehind are not allowed (RE2 subset)';
-  try { new RegExp(src); } catch (e) { return `invalid regex: ${(e as Error).message}`; }
+  try { new RegExp(src, flags); } catch (e) { return `invalid regex: ${(e as Error).message}`; }
   // Track, per open group, whether it contains a quantifier; a quantifier right after such a group is nested.
   const stack: boolean[] = [];
   let lastGroupHadQuant = false;

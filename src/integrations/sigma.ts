@@ -120,10 +120,12 @@ function compileField(key: string, raw: unknown, fieldMap: Record<string, string
     const str = String(v);
     let src: string; let flags = mods.includes('cased') ? '' : 'i';
     if (mods.includes('re')) {
-      const p = regexProblem(str);
+      flags = (mods.includes('i') ? 'i' : '') + (mods.includes('m') ? 'm' : '') + (mods.includes('s') ? 's' : '');
+      let p = regexProblem(str, flags);
+      // exported built-ins may need the unicode flag (\u{...} escapes); Sigma has no modifier for it, so retry with it
+      if (p && /^invalid regex/.test(p) && !regexProblem(str, flags + 'u')) { flags += 'u'; p = null; }
       if (p) { problems.push(`${name}: regex "${str.slice(0, 60)}": ${p}`); return () => false; }
       src = str;
-      flags = (mods.includes('i') ? 'i' : '') + (mods.includes('m') ? 'm' : '') + (mods.includes('s') ? 's' : '');
     } else {
       const w = wildcardSource(str);
       src = mods.includes('contains') ? w : mods.includes('startswith') ? `^${w}` : mods.includes('endswith') ? `${w}$` : `^${w}$`;
