@@ -121,6 +121,36 @@ export const MIGRATIONS: string[] = [
    CREATE TABLE egress_learned (
      agent_type TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
      count INTEGER NOT NULL, PRIMARY KEY (agent_type, host, port)
+   );`,  // ---- WS-A (items 5 to 8): secrets broker, vault connectors, correlation exceptions, raw-key findings ----
+  // No secret values in any of these tables: references, fingerprints (first 8 hex of SHA-256) and settings only.
+  `CREATE TABLE vaults (
+     vault_id TEXT PRIMARY KEY, type TEXT NOT NULL, display_name TEXT NOT NULL, auth_method TEXT NOT NULL, config_json TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'unknown', last_ok_at INTEGER, last_error TEXT, wider_than_needed INTEGER NOT NULL DEFAULT 0,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE secret_refs (
+     ref_id TEXT PRIMARY KEY, vault_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, scope_agents TEXT NOT NULL, scope_users TEXT NOT NULL,
+     purpose TEXT NOT NULL, max_ttl_s INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'ok', last_used_at INTEGER, use_count INTEGER NOT NULL DEFAULT 0,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE issued_tokens (
+     token_id TEXT PRIMARY KEY, ref_id TEXT NOT NULL, vault_id TEXT NOT NULL, session_id TEXT NOT NULL, agent_type TEXT NOT NULL,
+     issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER, revoke_cause TEXT, fingerprint TEXT NOT NULL,
+     lease_id TEXT, revocable INTEGER NOT NULL, dynamic INTEGER NOT NULL, delivery TEXT NOT NULL,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE INDEX ix_issued_active ON issued_tokens(revoked_at, expires_at);
+   CREATE INDEX ix_issued_session ON issued_tokens(session_id);
+   CREATE INDEX ix_issued_ref ON issued_tokens(ref_id, issued_at);
+   CREATE TABLE correlation_exceptions (
+     exception_id TEXT PRIMARY KEY, secret TEXT NOT NULL, host TEXT NOT NULL, agent_type TEXT, detection_id TEXT, expires_at INTEGER NOT NULL,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE raw_key_findings (
+     finding_id TEXT PRIMARY KEY, location TEXT NOT NULL, name TEXT NOT NULL, key_type TEXT NOT NULL, fingerprint TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'open', ref_id TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL,
+     UNIQUE (location, name, fingerprint)
    );`,
 ];
 

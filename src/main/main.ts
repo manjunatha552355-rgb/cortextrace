@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
+import { app, safeStorage, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
 import { writeFileSync, appendFileSync } from 'node:fs';
 import { startRuntime, type Runtime } from '../runtime.ts';
@@ -44,10 +44,24 @@ if (!app.requestSingleInstanceLock()) {
   });
 }
 
+/** Seals connector credentials and the CA key with the OS keychain; Linux `basic_text` is not a keychain, so the ACL'd 0600 file is used with a visible warning. */
+function makeSealer() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return { sealer: null, warning: 'The OS keychain is unavailable: secrets are kept in a user-only file.' };
+    const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'os';
+    if (backend === 'basic_text' || backend === 'unknown') return { sealer: null, warning: 'No desktop keyring was found (basic_text backend): secrets are kept in a user-only file instead of the keychain.' };
+    return {
+      sealer: { backend, seal: (b: Buffer) => safeStorage.encryptString(b.toString('base64')), unseal: (b: Buffer) => Buffer.from(safeStorage.decryptString(b), 'base64') },
+      warning: null,
+    };
+  } catch { return { sealer: null, warning: 'The OS keychain could not be used: secrets are kept in a user-only file.' }; }
+}
+
 async function boot() {
   const dataDir = process.env.CORTEXTRACE_HOME ?? app.getPath('userData');
+  const { sealer, warning: sealWarning } = makeSealer();
   rt = await startRuntime({
-    dataDir,
+    dataDir, sealer, sealWarning,
     // Tests and e2e point agent config discovery and hook installs at a throwaway home, never the real one.
     ...(process.env.CORTEXTRACE_AGENT_HOME ? { home: process.env.CORTEXTRACE_AGENT_HOME } : {}),
     notify: (a, d) => {
@@ -175,7 +189,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       }
     }
   };
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,settings').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,secrets,settings').split(',');
   await wait(2500);
   await shot('00-onboarding');
   rt!.engine.config.update({ ui: { onboarded: true } });
@@ -233,6 +247,8 @@ async function runE2E(w: BrowserWindow, outDir: string) {
  */
 function attachGateUi() {
   const engine = rt!.engine;
+  // item 8: developer toast when values were removed from a request (counts only, never values)
+  engine.on('redaction', (r: { count: number; direction: string }) => { if (r.direction === 'request') win?.webContents.send('toast', { kind: 'redaction', count: r.count }); });
   engine.gateUi = {
     attached: true,
     held: (a: Approval) => {
@@ -305,7 +321,30 @@ const eventQueryArgs = z.object({
 const none = z.object({});
 const range = z.object({ from: n, to: n });
 
+const refId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+const detectorMode = z.enum(['redact', 'block', 'log_only']);
 const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
+  'broker.status': none,
+  'broker.vault_save': z.object({ vault_id: refId, config: z.record(z.string(), z.unknown()), reason }),
+  'broker.vault_remove': z.object({ vault_id: refId, reason }),
+  'broker.vault_test': z.object({ vault_id: refId }),
+  'broker.credential_set': z.object({ name: z.string().regex(/^[A-Za-z0-9._/-]{1,190}$/), value: z.string().min(1).max(16384), reason }),
+  'broker.credential_remove': z.object({ name: z.string().regex(/^[A-Za-z0-9._/-]{1,190}$/), reason }),
+  'broker.ref_save': z.object({ ref_id: refId, vault_id: refId, path: z.string().min(1).max(500), kind: z.enum(['static', 'dynamic']), scope_agents: z.array(z.string().min(1).max(64)).max(50), scope_users: z.array(z.string().min(1).max(200)).max(200), purpose: z.string().min(1).max(500), max_ttl_s: z.number().int().positive().max(86400), reason }),
+  'broker.ref_remove': z.object({ ref_id: refId, reason }),
+  'broker.revoke': z.object({ token_id: s, reason: z.string().min(1).max(2000) }),
+  'broker.usage': z.object({ ref_id: refId }),
+  'broker.choose_ttl': z.object({ approval_id: s, ttl_s: z.number().int().positive().max(86400) }),
+  'broker.scan': none,
+  'broker.rawkey_migrate': z.object({ finding_id: s, ref_id: refId.nullable(), reason }),
+  'redaction.test': z.object({ text: z.string().max(64 * 1024) }),
+  'redaction.log': z.object({ limit: z.number().int().min(1).max(500).optional() }),
+  'redaction.settings': none,
+  'redaction.ca': none,
+  'redaction.ca_remove': z.object({ reason }),
+  'exposure.list': none,
+  'destination.block': z.object({ host: z.string().min(1).max(253), reason: z.string().min(1).max(2000) }),
+  'detection.mark_expected': z.object({ secret: z.string().min(1).max(200), host: z.string().min(1).max(253), agent_type: z.string().max(64).nullable().optional(), detection_id: z.string().max(64).nullable().optional(), reason: z.string().min(1).max(2000) }),
   overview: range, analytics: range,
   events: eventQueryArgs, 'events.count': eventQueryArgs,
   event: z.object({ id: s }),
@@ -438,6 +477,28 @@ function registerIpc() {
     // ---- kill switch (item 4): reason and explicit confirmation required ----
     'session.kill': ({ session_id, reason: r }) => e().killSession(session_id, asUser(r)),
     // ---- egress (item 15) ----
+    // ---- secrets broker, vaults, redaction, exposure (WS-A, items 5 to 8) ----
+    'broker.status': () => e().hub.status(),
+    'broker.vault_save': ({ vault_id, config, reason: r }) => e().hub.broker.saveVault(vault_id, config, asUser(r)),
+    'broker.vault_remove': ({ vault_id, reason: r }) => { e().hub.broker.removeVault(vault_id, asUser(r)); return true; },
+    'broker.vault_test': ({ vault_id }) => e().hub.broker.testVault(vault_id),
+    'broker.credential_set': ({ name, value, reason: r }) => { e().hub.setCredential(name, value, asUser(r)); return true; },
+    'broker.credential_remove': ({ name, reason: r }) => { e().hub.removeCredential(name, asUser(r)); return true; },
+    'broker.ref_save': ({ reason: r, ...ref }) => e().hub.broker.saveRef(ref, asUser(r)),
+    'broker.ref_remove': ({ ref_id, reason: r }) => { e().hub.broker.removeRef(ref_id, asUser(r)); return true; },
+    'broker.revoke': ({ token_id, reason: r }) => e().hub.broker.revoke(token_id, 'manual', asUser(r)),
+    'broker.usage': ({ ref_id }) => e().hub.broker.usage(ref_id),
+    'broker.choose_ttl': ({ approval_id, ttl_s }) => { e().hub.broker.chooseTtl(approval_id, ttl_s); return true; },
+    'broker.scan': () => e().hub.scanRawKeys(),
+    'broker.rawkey_migrate': ({ finding_id, ref_id, reason: r }) => { e().hub.resolveRawKey(finding_id, ref_id, asUser(r)); return true; },
+    'redaction.test': ({ text }) => e().hub.test(text),
+    'redaction.log': ({ limit }) => e().store.queryEvents({ types: ['redaction_applied'], limit: limit ?? 200, order: 'desc' }),
+    'redaction.settings': () => ({ ...e().hub.detectors(), hosts: e().cfg().redaction.hosts, reversible: e().cfg().redaction.reversible, enabled: e().cfg().redaction.enabled }),
+    'redaction.ca': () => e().hub.caInfo(),
+    'redaction.ca_remove': ({ reason: r }) => { e().hub.removeCa(asUser(r)); return true; },
+    'exposure.list': () => e().hub.exposures(),
+    'destination.block': ({ host, reason: r }) => e().blockDestination(host, asUser(r)),
+    'detection.mark_expected': ({ reason: r, ...q }) => e().hub.markExpected(q, asUser(r)),
     'egress.status': () => ({ mode: e().cfg().egress.mode, port: e().cfg().egress.port, listening: e().proxy.server.listening, sessions: e().proxy.activeSessions(), learn_days: e().cfg().egress.learn_days, learn_started_at: e().cfg().egress.learn_started_at }),
     'egress.rules': ({ scope }) => e().egress.rules(scope),
     'egress.rule_add': ({ reason: r, ...rule }) => e().addEgressRule({ ...rule, expires_at: null, source: 'manual' }, asUser(r)),

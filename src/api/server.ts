@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { HttpError, VERSION, type Engine } from '../core/engine.ts';
 import { SEVERITIES, EVENT_TYPES, AGENT_EVENT_TYPES, DATA_CLASSES, DECISIONS, type EventType } from '../core/schema.ts';
 import { OPENAPI } from './openapi.ts';
+import { BrokerError } from '../broker/broker.ts';
 
 /**
  * Routers by trust (item 34):
@@ -26,7 +27,7 @@ interface Route {
   /** accepts gzip / deflate bodies (OTLP exporters compress) */
   otlp?: boolean;
   /** may return a promise (held gate decisions); `signal` aborts when the client disconnects */
-  handler: (ctx: { engine: Engine; params: string[]; query: URLSearchParams; body: unknown; signal: AbortSignal }) => unknown;
+  handler: (ctx: { engine: Engine; params: string[]; query: URLSearchParams; body: unknown; signal: AbortSignal; /** TCP port of the caller (null on the socket listener) */ peerPort: number | undefined }) => unknown;
 }
 
 const MB = 1024 * 1024;
@@ -81,6 +82,8 @@ export const apiEventSchema = z.object({
   decision: z.enum(DECISIONS).optional(),
   attack: z.array(z.string().max(32)).max(32).optional(),
 });
+
+function brokerHttp(e: unknown): Error { return e instanceof BrokerError ? new HttpError(e.status, e.message, e.code) : (e as Error); }
 
 const controlBody = z.object({ reason: z.string().max(2000).optional() }).strict();
 function cliActor(reason: string | null) {
@@ -141,10 +144,13 @@ export const ROUTES: Route[] = [
   // ---- egress (item 15): `cortextrace run` opens a proxy session for the child it launches ----
   {
     method: 'POST', pattern: /^\/api\/v2\/egress\/sessions$/, router: 'ingest', maxBody: 4096,
-    handler: ({ engine, body }) => {
-      const b = z.object({ agent_type: z.string().min(1).max(64) }).strict().safeParse(body ?? {});
-      if (!b.success) throw new HttpError(422, 'body must be {"agent_type": "..."}');
-      return engine.openProxySession(b.data.agent_type);
+    handler: async ({ engine, body }) => {
+      const b = z.object({ agent_type: z.string().min(1).max(64), intercept: z.boolean().optional(), root_pid: z.number().int().positive().optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"agent_type": "...", "intercept"?: boolean, "root_pid"?: number}');
+      // item 8: TLS interception is opt-in per run (cortextrace run --intercept); the CA is trusted by that child only
+      const ic = b.data.intercept ? await engine.hub.prepareIntercept().catch((e) => { throw new HttpError(409, (e as Error).message); }) : null;
+      const s = engine.openProxySession(b.data.agent_type, { intercept: !!ic, root_pid: b.data.root_pid ?? null });
+      return ic ? { ...s, ca_env: ic.env, ca: { sha256: ic.info.sha256, hosts: ic.info.hosts } } : s;
     },
   },
   {
@@ -153,6 +159,37 @@ export const ROUTES: Route[] = [
       const b = z.object({ token: z.string().min(32).max(128) }).strict().safeParse(body ?? {});
       if (!b.success) throw new HttpError(422, 'body must be {"token": "..."}');
       return engine.closeProxySession(decodeURIComponent(params[0]!), b.data.token);
+    },
+  },
+  // ---- secrets broker (item 5) and redaction (item 8) ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/broker\/request$/, router: 'ingest', maxBody: 8 * 1024,
+    handler: async ({ engine, body, signal, peerPort }) => {
+      const b = z.object({
+        session_token: z.string().min(32).max(128), caller_pid: z.number().int().positive(), ref_id: z.string().min(1).max(64), purpose: z.string().min(1).max(500),
+        ttl_s: z.number().int().positive().max(86400).nullish(), delivery: z.enum(['env', 'mcp', 'sdk']).optional(),
+      }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"session_token", "caller_pid", "ref_id", "purpose", "ttl_s"?, "delivery"?}');
+      try { return await engine.brokerRequest(b.data, peerPort, signal); } catch (e) { throw brokerHttp(e); }
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/broker\/tokens$/, router: 'read', handler: ({ engine, query }) => engine.hub.broker.tokens({ active: query.get('active') === 'true', ref_id: query.get('ref_id') ?? undefined, session_id: query.get('session_id') ?? undefined, limit: intParam(query, 'limit') }) },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/broker\/tokens\/([0-9a-f-]{36})\/revoke$/, router: 'control', maxBody: 16 * 1024,
+    handler: async ({ engine, params, body }) => {
+      const b = z.object({ reason: z.string().min(1).max(2000) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"reason": "..."} (a reason is required)');
+      try { return (await engine.hub.broker.revoke(params[0]!, 'manual', cliActor(b.data.reason))) ?? (() => { throw new HttpError(404, 'token not found'); })(); } catch (e) { throw brokerHttp(e); }
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/redactions$/, router: 'read', handler: ({ engine, query }) => engine.store.queryEvents({ types: ['redaction_applied'], session_id: query.get('session_id') ?? undefined, from: intParam(query, 'from'), limit: intParam(query, 'limit') ?? 200, order: 'desc' }) },
+  {
+    // pure function of the posted text and the current settings; nothing is stored or logged
+    method: 'POST', pattern: /^\/api\/v2\/redaction\/test$/, router: 'read', maxBody: 64 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ text: z.string().max(64 * 1024) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"text": "..."}');
+      return engine.hub.test(b.data.text);
     },
   },
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
@@ -349,7 +386,7 @@ export function createApiServer(engine: Engine, opts: ListenOptions): Server {
       // A client that disconnects while its gate decision is held (agent killed, hook timed out) aborts the hold.
       const ac = new AbortController();
       res.once('close', () => { if (!res.writableFinished) ac.abort(); });
-      const result = await route.handler({ engine, params, query: url.searchParams, body, signal: ac.signal });
+      const result = await route.handler({ engine, params, query: url.searchParams, body, signal: ac.signal, peerPort: via === 'tcp' ? req.socket.remotePort : undefined });
       engine.metrics.inc('api.requests');
       send(res, 200, result);
     } catch (e) {
