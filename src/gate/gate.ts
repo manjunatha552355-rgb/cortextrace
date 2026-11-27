@@ -124,6 +124,11 @@ export class Gate {
     // 2. evaluation
     const ev = opts.event ?? eventFromAction(req);
     const hits = this.rules(ev);
+    // item 5 (M2b-1): a secret is the most sensitive thing an agent can ask for. HIGH by default: held in ask_on_risky
+    // and enforce, recorded (would_decision ask) in observe. Disabling it goes through detection.disabled_rules (audited).
+    if (req.kind === 'secret_request' && !cfg.detection.disabled_rules.includes('secret.request')) {
+      hits.push({ rule_id: 'secret.request', name: 'Secret requested', severity: 'HIGH', reason: `${req.agent_type} asked the broker for ${req.target}` });
+    }
     const sev = maxSeverity(hits.map((h) => h.severity));
     const pol = this.d.policies.policies();
     const enforce = evaluate(pol, req, ['enforce']);

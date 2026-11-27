@@ -125,6 +125,8 @@ export const configSchema = z.object({
   features: z.object({
     gate: z.boolean().default(true),
     egress: z.boolean().default(true),
+    broker: z.boolean().default(true),
+    redaction: z.boolean().default(true),
   }).prefault({}),
   gate: z.object({
     /**
@@ -162,6 +164,36 @@ export const configSchema = z.object({
     learn_days: z.number().int().min(1).max(90).default(7),
     learn_started_at: z.number().int().nullable().default(null),
     block_doh: z.boolean().default(true),
+    // item 7: credential exposure -> egress correlation
+    correlation_window_s: z.number().int().min(10).max(3600).default(300),
+    /** score at which a proxied request is blocked synchronously (CRITICAL); lower correlations raise HIGH */
+    block_threshold: z.number().int().min(1).max(100).default(80),
+    /** learning period before correlation blocks (alerts only meanwhile); starts with the first correlation check */
+    correlation_learn_days: z.number().int().min(0).max(90).default(7),
+  }).prefault({}),
+  // ---- WS-A: secrets broker (item 5) and outbound redaction (item 8) ----
+  broker: z.object({
+    default_ttl_s: z.number().int().min(1).max(86400).default(900),
+    max_ttl_s: z.number().int().min(1).max(86400).default(3600),
+    /** managed tenants may set false: only dynamic, revocable credentials are delivered */
+    allow_static_secrets: z.boolean().default(true),
+    scan_raw_keys: z.boolean().default(true),
+    health_interval_s: z.number().int().min(30).max(3600).default(300),
+  }).prefault({}),
+  redaction: z.object({
+    enabled: z.boolean().default(true),
+    /** per detector: redact (default), block (refuse the request) or log_only */
+    detectors: z.record(z.string().regex(/^[a-z0-9_]{1,64}$/), z.enum(['redact', 'block', 'log_only'])).default({}),
+    custom: z.array(z.object({ name: z.string().regex(/^[a-z0-9_]{1,48}$/, 'lowercase letters, digits and _'), regex: z.string().min(1).max(500), mode: z.enum(['redact', 'block', 'log_only']).default('redact') })).max(100).default([]),
+    /** placeholders in responses are restored before the agent sees them (values kept in session memory only) */
+    reversible: z.boolean().default(true),
+    mask_style: z.enum(['typed_hash']).default('typed_hash'),
+    /** LLM and remote-tool hosts whose traffic is decrypted for `cortextrace run --intercept`; also the CA's Name Constraints */
+    hosts: z.array(z.string().regex(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/)).max(200).default([
+      'api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com', 'api.mistral.ai', 'api.cohere.com', 'api.groq.com', 'api.deepseek.com', 'openrouter.ai', 'api.together.xyz',
+    ]),
+    /** bodies over 10 MB decoded: auto = block when the target is classified restricted, else pass */
+    oversize: z.enum(['auto', 'block', 'pass']).default('auto'),
   }).prefault({}),
   ui: z.object({
     theme: z.enum(['system', 'light', 'dark']).default('system'),
@@ -231,6 +263,22 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
+  // WS-A: broker, redaction, correlation
+  if (a.features.broker && !b.features.broker) w.push('turn off the secrets broker');
+  if (a.features.redaction && !b.features.redaction) w.push('turn off outbound redaction');
+  if (b.egress.correlation_window_s < a.egress.correlation_window_s) w.push('shorten the exfiltration correlation window');
+  if (b.egress.block_threshold > a.egress.block_threshold) w.push('raise the exfiltration block threshold');
+  if (b.egress.correlation_learn_days > a.egress.correlation_learn_days) w.push('lengthen the correlation learning period');
+  if (b.broker.max_ttl_s > a.broker.max_ttl_s || b.broker.default_ttl_s > a.broker.default_ttl_s) w.push('let secrets live longer');
+  if (!a.broker.allow_static_secrets && b.broker.allow_static_secrets) w.push('allow static (non-revocable) secrets');
+  if (a.broker.scan_raw_keys && !b.broker.scan_raw_keys) w.push('stop scanning for raw keys');
+  if (a.redaction.enabled && !b.redaction.enabled) w.push('turn off outbound redaction');
+  const RANK = { log_only: 0, redact: 1, block: 2 } as const;
+  const modeOf = (c: Config, k: string) => c.redaction.detectors[k] ?? 'redact';
+  for (const k of new Set([...Object.keys(a.redaction.detectors), ...Object.keys(b.redaction.detectors)])) if (RANK[modeOf(b, k)] < RANK[modeOf(a, k)]) w.push(`relax the ${k} redaction detector`);
+  for (const c of a.redaction.custom) { const n = b.redaction.custom.find((x) => x.name === c.name); if (!n || RANK[n.mode] < RANK[c.mode] || n.regex !== c.regex) w.push(`remove or relax the custom detector ${c.name}`); }
+  if (a.redaction.hosts.some((h) => !b.redaction.hosts.includes(h))) w.push('stop redacting traffic to some hosts');
+  if (a.redaction.oversize === 'block' && b.redaction.oversize !== 'block') w.push('let oversize bodies pass unredacted');
   return w;
 }
 
