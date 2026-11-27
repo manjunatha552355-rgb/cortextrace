@@ -83,7 +83,7 @@ export class SupplyService {
 
   // ============ gate checks ============
   /** Findings the gate adds to its rule hits (items 9, 12, 13, 14, 16, 40, 42, 45). */
-  async gateChecks(req: ActionRequest, _ev: AgentEvent): Promise<GateFinding[]> {
+  gateChecks(req: ActionRequest, _ev: AgentEvent): GateFinding[] | Promise<GateFinding[]> {
     const out: GateFinding[] = [];
     const cfg = this.d.cfg();
     const sid = req.session_id;
@@ -100,7 +100,6 @@ export class SupplyService {
       const cwd = typeof req.arguments.cwd === 'string' ? req.arguments.cwd : null;
       const gitFs = gitFindings(req.target, cwd, req.workspace, { cfg: () => cfg, knownRemote: (n) => this.knownRemotes.has(n) });
       out.push(...gitFs);
-      out.push(...(await this.packageFindings(req)));
     }
     if (req.kind === 'mcp_call') out.push(...this.mcpFindings(req));
     if (req.kind === 'network') out.push(...this.networkFindings(req));
@@ -125,6 +124,7 @@ export class SupplyService {
         out.push({ rule_id: 'identity.unverified_agent', name: 'Agent identity not verified', severity: 'HIGH', decision: 'deny', reason: `${req.agent_type} is ${id.signature_status.replace('_', ' ')} (${id.detail}) and identity.block_unsigned is on` });
       }
     }
+    if ((req.kind === 'command' || req.kind === 'git_push' || req.kind === 'package_install') && parseInstall(req.target).length) return this.packageFindings(req).then((p) => [...out, ...p]);
     return out;
   }
 

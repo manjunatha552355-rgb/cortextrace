@@ -137,7 +137,9 @@ export class Gate {
 
     // 2. evaluation
     const ev = opts.event ?? eventFromAction(req);
-    const findings = (await this.d.checks?.(req, ev)) ?? [];
+    // Only async checks (registry lookups) yield; synchronous ones keep the decision path free of extra ticks.
+    const checked = this.d.checks?.(req, ev);
+    const findings = checked && typeof (checked as Promise<GateFinding[]>).then === 'function' ? await (checked as Promise<GateFinding[]>) : ((checked as GateFinding[] | undefined) ?? []);
     // An async check (registry lookup) may outlive engine shutdown: the store is closed, so nothing is recorded.
     if (this.closed) return this.shuttingDown();
     const findingSet = new Set<unknown>(findings);
