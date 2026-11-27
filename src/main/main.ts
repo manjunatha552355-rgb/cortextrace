@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, safeStorage, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
 import { writeFileSync, appendFileSync } from 'node:fs';
 import { startRuntime, type Runtime } from '../runtime.ts';
@@ -50,6 +50,8 @@ async function boot() {
   rt = await startRuntime({
     dataDir,
     // Tests and e2e point agent config discovery and hook installs at a throwaway home, never the real one.
+    // OS keystore (DPAPI, Keychain, libsecret) protects the governance signing and backup keys when available
+    governance: { keyProtector: safeStorage.isEncryptionAvailable() ? { name: 'electron_safeStorage', encrypt: (b) => safeStorage.encryptString(b.toString('base64')), decrypt: (b) => Buffer.from(safeStorage.decryptString(b), 'base64') } : null },
     ...(process.env.CORTEXTRACE_AGENT_HOME ? { home: process.env.CORTEXTRACE_AGENT_HOME } : {}),
     notify: (a, d) => {
       showNotification({ title: `${a.severity}: ${a.title}`, body: `${d.agent_type} — ${d.reason}`.slice(0, 240), urgency: a.severity === 'CRITICAL' ? 'critical' : 'normal' },
@@ -351,6 +353,18 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'egress.enforce': z.object({ accept: z.array(z.object({ scope: z.string().min(1).max(64), host: z.string().min(1).max(253), port: z.number().int().min(1).max(65535), source: z.enum(['learned', 'template']) })).max(2000), reason }),
   'egress.blocked': none,
   'egress.request_access': z.object({ blocked_id: s }),
+  'consent.status': z.object({ language: z.string().max(16).optional() }).optional().default({}),
+  'consent.give': z.object({ choices: z.record(z.string().max(64), z.boolean()), language: z.string().max(16).optional(), notice_version: z.string().max(80).optional() }),
+  'consent.defer': none,
+  'consent.withdraw': z.object({ items: z.array(z.string().max(64)).min(1).max(20), comment: z.string().max(2000).optional(), share_comment: z.boolean().optional() }),
+  'consent.list': z.object({ user: s.optional(), device: s.optional(), status: z.string().max(20).optional() }),
+  'consent.export': none, 'notice.versions': none,
+  'escalation.list': z.object({ status: z.enum(['open', 'acknowledged', 'resolved']).optional() }),
+  'escalation.ack': z.object({ id: s, note: z.string().max(2000).optional() }),
+  'escalation.resolve': z.object({ id: s, resolution: z.enum(['re_consented', 'exception_granted', 'device_retired', 'other']), note: z.string().min(1).max(2000), exception_expires_at: n.optional() }),
+  'backup.status': none, 'backup.run': none, 'backup.verify': none,
+  'hold.create': z.object({ users: z.array(s).max(50).optional(), devices: z.array(s).max(50).optional(), incidents: z.array(s).max(50).optional(), reason: z.string().min(1).max(2000) }),
+  'hold.release': z.object({ id: s, reason: z.string().min(1).max(2000) }),
 };
 
 type Handler = (args: any) => unknown | Promise<unknown>;
@@ -447,6 +461,27 @@ function registerIpc() {
     'egress.enforce': ({ accept, reason: r }) => e().enforceEgress(accept, asUser(r)),
     'egress.blocked': () => e().blockedConnections(),
     'egress.request_access': ({ blocked_id }) => e().requestEgressAccess(blocked_id),
+    // WS-D: these come from a person in the app window (item 78: nothing else can withdraw consent)
+    'consent.status': ({ language }) => e().gov.consent.status(language),
+    'consent.give': ({ choices, language, notice_version }) => e().gov.consent.give(choices, asUser(), { language, notice_version }),
+    'consent.defer': () => { e().gov.consent.defer(asUser()); return true; },
+    'consent.withdraw': ({ items, comment, share_comment }) => e().gov.consent.withdraw(items, asUser(), { comment, share_comment }),
+    'consent.list': (q) => ({ items: e().gov.consent.list(q) }),
+    'consent.export': async () => {
+      const r = await dialog.showSaveDialog(win!, { defaultPath: `cortextrace-consent-history-${new Date().toISOString().slice(0, 10)}.jsonl`, filters: [{ name: 'JSONL', extensions: ['jsonl'] }] });
+      if (r.canceled || !r.filePath) return null;
+      e().auditExport('consent', r.filePath, null, asUser());
+      return { file: r.filePath, ...(await e().gov.consent.export(r.filePath)) };
+    },
+    'notice.versions': () => e().gov.noticeVersions(),
+    'escalation.list': ({ status }) => ({ items: e().gov.escalations.list(status) }),
+    'escalation.ack': ({ id, note }) => e().gov.escalations.acknowledge(id, asUser(), note),
+    'escalation.resolve': ({ id, resolution, note, exception_expires_at }) => e().gov.escalations.resolve(id, { resolution, note, exception_expires_at }, asUser(note)),
+    'backup.status': () => e().gov.backupStatus(),
+    'backup.run': () => e().gov.backups.run(asUser()),
+    'backup.verify': () => e().gov.backups.drill(asUser()),
+    'hold.create': ({ reason: r, ...scope }) => e().gov.backups.createHold(scope, r, asUser(r)),
+    'hold.release': ({ id, reason: r }) => { e().gov.backups.releaseHold(id, r, asUser(r)); return true; },
   };
 
   for (const channel of CHANNELS) {

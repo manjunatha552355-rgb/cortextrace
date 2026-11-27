@@ -11,6 +11,7 @@ import { ConsentService } from './consent.ts';
 import { Escalations, type CausedBy } from './escalation.ts';
 import { KeyVault, verifySignature, type KeyProtector } from './keys.ts';
 import { Outbox, type FleetTransport } from './outbox.ts';
+import { noticeDiff } from './notice.ts';
 
 /** Event types that may be recorded before consent: the consent events themselves and protection changes (item 76 acceptance). */
 export const PRE_CONSENT_TYPES: ReadonlySet<string> = new Set(['consent_given', 'consent_withdrawn', 'protection_disabled']);
@@ -116,6 +117,33 @@ export class Governance {
     if (before.consent.device_mode === 'personal') return;
     this.escalations.raise({ trigger: 'protection_disabled', user_id: this.userId, device_id: this.d.deviceId, caused_by: by, actor: ctx.actor.id, detail: [...new Set(hits)].join(', ') });
     void after;
+  }
+
+  /** Admin preview (item 76 UI): every published notice version per language, with the line diff to the previous version. */
+  noticeVersions() {
+    const v = this.consent.noticeVersions();
+    return v.map((x, i) => ({ ...x, diff: Object.fromEntries(Object.entries(x.texts).map(([lang, text]) => [lang, noticeDiff(v[i + 1]?.texts[lang] ?? '', text)])) }));
+  }
+
+  /** Settings, Backups and retention (item 81): last run per type, replica health, the retention table and the holds. */
+  backupStatus() {
+    const c = this.d.cfg();
+    const runs = this.backups.runs(50);
+    const last = (type: string) => runs.find((r: any) => r.type === type) ?? null;
+    const lastOk = (type: string) => runs.find((r: any) => r.type === type && r.status === 'ok') ?? null;
+    const rep = this.backups.replica();
+    let replica: { configured: boolean; healthy: boolean; location: string | null } = { configured: false, healthy: false, location: null };
+    if (rep) { let healthy = false; try { rep.list('', null, 1); healthy = true; } catch { /* unreachable */ } replica = { configured: true, healthy, location: c.backup.replica_location ?? 'fleet object store' }; }
+    return {
+      schedule: c.backup.schedule, drill: c.backup.restore_drill, due: this.backups.due(), encryption: { cipher: 'AES-256-GCM', key_protection: this.keys.protection, key_fingerprint: this.keys.fingerprint(), recovery_key: !!c.backup.recovery_public_key },
+      last_backup: last('endpoint_logs'), last_ok_backup: lastOk('endpoint_logs'), last_drill: last('restore_drill'), last_verified_restore: lastOk('restore_drill'), replica,
+      retention: [
+        { type: 'events, detections and alerts', value: `${c.retention.days} days` }, { type: 'audit log', value: `${c.audit.retention_years} years (signed cut)` },
+        { type: 'consent records', value: `${c.consent.record_retention_years} years` }, { type: 'local backups', value: `${c.backup.keep_local} newest copies` },
+        { type: 'replica backups', value: `${c.backup.keep_days} days (WORM lock cannot be shortened)` },
+      ],
+      holds: this.backups.holds(true), runs, held: this.backups.held(),
+    };
   }
 
   /** Every minute: SLA, wipe grace, outbox delivery, scheduled backups and drills. */

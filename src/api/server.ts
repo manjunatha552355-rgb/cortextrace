@@ -157,6 +157,12 @@ export const ROUTES: Route[] = [
   },
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
   // ---- consent (items 76 to 78, WS-D): reading is open to the read router; giving and withdrawing are not HTTP actions ----
+  // ---- governance reads (items 77, 79, 80, 81): control actions (acknowledge, resolve, holds, backup now) are IPC only ----
+  { method: 'GET', pattern: /^\/api\/v2\/consents$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.gov.consent.list({ user: query.get('user') ?? undefined, device: query.get('device') ?? undefined, status: query.get('status') ?? undefined }) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/escalations$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.gov.escalations.list(query.get('status') ?? undefined) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/backups$/, router: 'read', handler: ({ engine }) => engine.gov.backupStatus() },
+  { method: 'GET', pattern: /^\/api\/v2\/legal-holds$/, router: 'read', handler: ({ engine }) => ({ items: engine.gov.backups.holds(true) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/audit$/, router: 'read', handler: ({ engine, query }) => engine.audit.list({ category: (query.get('category') as any) ?? undefined, subject: query.get('subject') ?? undefined, action: query.get('action') ?? undefined, limit: intParam(query, 'limit') ?? 100, cursor: intParam(query, 'cursor') }) },
   { method: 'GET', pattern: /^\/api\/v2\/consent\/notice$/, router: 'read', handler: ({ engine, query }) => engine.gov.consent.notice(query.get('language')?.slice(0, 16) ?? 'en') },
   { method: 'GET', pattern: /^\/api\/v2\/consent\/history$/, router: 'read', handler: ({ engine }) => ({ items: engine.gov.consent.history() }) },
   {

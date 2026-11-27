@@ -212,3 +212,17 @@ test('control token: new each run, user-only, deleted on exit', async () => {
 test('a second engine on a data directory that is already served refuses to start', async () => {
   await assert.rejects(() => startRuntime({ dataDir: desk.dir, collectors: false, home, headless: true }), /already running/);
 });
+
+test('WS-D: governance read routes work with the API token; consent cannot be withdrawn or given over HTTP', async () => {
+  const e = desktop.engine;
+  const tok = e.tokens.api;
+  for (const p of ['/api/v2/consent/notice', '/api/v2/consent/history', '/api/v2/consents', '/api/v2/escalations', '/api/v2/backups', '/api/v2/legal-holds', '/api/v2/audit?category=consent']) {
+    const r = await call({ port: dPort }, p, { token: tok });
+    assert.equal(r.status, 200, p);
+    assert.equal((await call({ port: dPort }, p)).status, 401, `${p} needs a token`);
+  }
+  assert.ok(Array.isArray((await call({ port: dPort }, '/api/v2/backups', { token: tok })).body.retention));
+  // withdrawal and acknowledgement are not HTTP actions: no route on the TCP listener, refused on the socket
+  for (const p of ['/api/v2/consent/withdraw', '/api/v2/consent']) assert.ok([403, 404].includes((await call({ port: dPort }, p, { method: 'POST', token: tok, body: {} })).status), p);
+  assert.ok([403, 404].includes((await call({ port: dPort }, '/api/v2/escalations/x/acknowledge', { method: 'POST', token: tok, body: {} })).status));
+});

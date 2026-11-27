@@ -1089,7 +1089,7 @@ export class Engine extends EventEmitter {
     this.store.setAlertStatus(alertId, status);
   }
 
-  auditExport(kind: 'events' | 'diagnostics' | 'audit', file: string, count: number | null, ctx: ChangeContext) {
+  auditExport(kind: 'events' | 'diagnostics' | 'audit' | 'consent', file: string, count: number | null, ctx: ChangeContext) {
     this.audit.append({ actor: ctx.actor, action: `export.${kind}`, category: 'system', target: file, after: { count } });
   }
 

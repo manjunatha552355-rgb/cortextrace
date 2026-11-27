@@ -270,6 +270,20 @@ export class ConsentService {
       .map((r) => ({ ...JSON.parse(r.record) as ConsentRecord, device_id: r.device_id as string, audit_seq: r.audit_seq as number, received_at: r.created_at as number, tier: r.tier as Tier }));
   }
 
+  /** Admin view (item 77, GET /v2/consents): this device's records, filterable; current = latest per user and device. */
+  list(q: { user?: string; device?: string; status?: string } = {}, limit = 500) {
+    const rows = this.d.store.db.prepare('SELECT record, device_id, audit_seq, created_at, tier FROM ws_d_consents ORDER BY rec_id DESC LIMIT 5000').all() as Row[];
+    const seen = new Set<string>();
+    const out = rows.map((r) => {
+      const rec = JSON.parse(r.record) as ConsentRecord;
+      const k = `${rec.user_id}|${r.device_id}`;
+      const current = !seen.has(k);
+      seen.add(k);
+      return { ...rec, device_id: r.device_id as string, audit_seq: r.audit_seq as number, tier: r.tier as Tier, current };
+    });
+    return out.filter((r) => (!q.user || r.user_id === q.user) && (!q.device || r.device_id === q.device) && (!q.status || r.status === q.status)).slice(0, Math.min(limit, 500));
+  }
+
   /** JSONL download: one signed record per line, then a trailer with the device public key that verifies them. */
   export(file: string): Promise<{ count: number }> {
     const rows = this.history(500).reverse();
