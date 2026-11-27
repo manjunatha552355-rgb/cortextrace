@@ -8,6 +8,7 @@ import { actionHash, actionRequestSchema, eventFromAction, isRisky, type ActionI
 import { evaluate, mostRestrictive, type Decision } from './policy.ts';
 import { ApprovalStore, maxSeverity, severityAtLeast, verdictProblem, type Approval, type Verdict } from './approvals.ts';
 import type { PolicyStore } from './policy-store.ts';
+import { canonicalTarget } from '../egress/egress.ts';
 
 export type DecidedBy = 'policy' | 'rule' | 'mode' | 'user' | 'timeout' | 'cache' | 'kill' | 'fatigue' | 'no_approver' | 'abandoned' | 'v1_policy';
 
@@ -96,7 +97,9 @@ export class Gate {
     const t0 = performance.now();
     if (this.closed) return { decision_id: randomUUID(), decision: 'deny', would_decision: 'deny', decided_by: 'abandoned', mode: 'enforce', severity: 'INFO', risk_score: 0, rule_ids: [], policy_ids: [], reason: 'Cortextrace is shutting down', approval_id: null, latency_ms: 0 };
     const cfg = this.d.cfg();
-    const req = actionRequestSchema.parse(input);
+    const parsed = actionRequestSchema.parse(input);
+    // Network targets are decided on one spelling of the host (no trailing dot or case evasion of policies).
+    const req = parsed.kind === 'network' ? { ...parsed, target: canonicalTarget(parsed.target) } : parsed;
     const hash = actionHash(req);
     const mode = gateModeFor(cfg, req.agent_type);
     const risky = isRisky(req.kind);

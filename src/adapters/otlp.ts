@@ -4,21 +4,24 @@ import { classifyTool } from './builtin.ts';
 type AnyValue = { stringValue?: string; intValue?: string | number; doubleValue?: number; boolValue?: boolean; arrayValue?: { values?: AnyValue[] }; kvlistValue?: { values?: KeyValue[] }; bytesValue?: string };
 type KeyValue = { key: string; value?: AnyValue };
 
-export function anyValue(v: AnyValue | undefined): unknown {
+const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+
+export function anyValue(v: AnyValue | undefined, depth = 0): unknown {
+  if (depth > 8) return null; // a hostile kvlist nesting must not overflow the stack
   if (!v) return null;
   if (v.stringValue !== undefined) return v.stringValue;
   if (v.intValue !== undefined) return Number(v.intValue);
   if (v.doubleValue !== undefined) return v.doubleValue;
   if (v.boolValue !== undefined) return v.boolValue;
-  if (v.arrayValue) return (v.arrayValue.values ?? []).map(anyValue);
-  if (v.kvlistValue) return attrs(v.kvlistValue.values);
+  if (v.arrayValue) return arr(v.arrayValue.values).map((x: AnyValue) => anyValue(x, depth + 1));
+  if (v.kvlistValue) return attrs(v.kvlistValue.values, depth + 1);
   if (v.bytesValue !== undefined) return `[bytes ${v.bytesValue.length}]`;
   return null;
 }
 
-export function attrs(list: KeyValue[] | undefined): Record<string, unknown> {
+export function attrs(list: KeyValue[] | undefined, depth = 0): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const kv of list ?? []) if (kv && typeof kv.key === 'string') out[kv.key] = anyValue(kv.value);
+  for (const kv of arr(list)) if (kv && typeof kv.key === 'string') out[kv.key] = anyValue(kv.value, depth);
   return out;
 }
 
@@ -47,8 +50,8 @@ export function normalizeOtlpLogs(body: any): OtlpNormalized[] {
     const res = attrs(rl?.resource?.attributes);
     const service = String(res['service.name'] ?? 'unknown');
     const events: EventInput[] = [];
-    for (const sl of rl?.scopeLogs ?? []) {
-      for (const lr of sl?.logRecords ?? []) {
+    for (const sl of arr(rl?.scopeLogs)) {
+      for (const lr of arr(sl?.logRecords)) {
         const a = { ...attrs(lr?.attributes) };
         const name = String(a['event.name'] ?? (typeof lr?.body?.stringValue === 'string' ? lr.body.stringValue : '') ?? '');
         const e = mapLogEvent(name, a);
@@ -131,8 +134,8 @@ export function normalizeOtlpTraces(body: any): OtlpNormalized[] {
     const res = attrs(rs?.resource?.attributes);
     const service = String(res['service.name'] ?? 'unknown');
     const events: EventInput[] = [];
-    for (const ss of rs?.scopeSpans ?? []) {
-      for (const sp of ss?.spans ?? []) {
+    for (const ss of arr(rs?.scopeSpans)) {
+      for (const sp of arr(ss?.spans)) {
         const a = attrs(sp?.attributes);
         const start = nanoToMs(sp?.startTimeUnixNano) ?? Date.now();
         const end = nanoToMs(sp?.endTimeUnixNano);
@@ -171,13 +174,13 @@ export function normalizeOtlpMetrics(body: any): MetricPoint[] {
   const out: MetricPoint[] = [];
   for (const rm of Array.isArray(body?.resourceMetrics) ? body.resourceMetrics : []) {
     const service = String(attrs(rm?.resource?.attributes)['service.name'] ?? 'unknown');
-    for (const sm of rm?.scopeMetrics ?? []) {
-      for (const m of sm?.metrics ?? []) {
-        const dps = m?.sum?.dataPoints ?? m?.gauge?.dataPoints ?? [];
+    for (const sm of arr(rm?.scopeMetrics)) {
+      for (const m of arr(sm?.metrics)) {
+        const dps = arr(m?.sum?.dataPoints ?? m?.gauge?.dataPoints);
         for (const dp of dps) {
           const value = dp?.asDouble ?? (dp?.asInt !== undefined ? Number(dp.asInt) : undefined);
           if (value === undefined || !Number.isFinite(Number(value))) continue;
-          out.push({ service, name: String(m.name), value: Number(value), attributes: attrs(dp?.attributes) });
+          out.push({ service, name: String(m?.name), value: Number(value), attributes: attrs(dp?.attributes) });
         }
       }
     }

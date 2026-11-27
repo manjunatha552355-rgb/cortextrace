@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { EVENT_TYPES, type EventInput, type EventType } from '../core/schema.ts';
+import { isAgentEventType, type EventInput, type EventType } from '../core/schema.ts';
 import type { CustomAgentDef } from '../core/config.ts';
 import { redactText } from '../core/redact.ts';
 import { BUILTIN_ADAPTERS, classifyTool } from './builtin.ts';
@@ -34,7 +34,9 @@ export function customAdapter(def: CustomAgentDef): AgentAdapter {
     },
     installPaths: () => def.config_paths,
     normalizeHook(eventName, payload) {
-      const mapped = def.event_mappings[eventName] ?? ((EVENT_TYPES as readonly string[]).includes(eventName) ? (eventName as EventType) : null);
+      // Only agent event types: v2 types are engine-assigned, even through a custom agent's own mapping.
+      const want = def.event_mappings[eventName] ?? eventName;
+      const mapped = isAgentEventType(want) ? (want as EventType) : null;
       return [genericEvent(mapped, eventName, payload)];
     },
   };

@@ -24,6 +24,10 @@ export const EVENT_TYPES = [
   'consent_given', 'consent_withdrawn', 'protection_disabled', 'device_action', 'sensor_event',
 ] as const;
 
+// Every v2 type is produced by the engine only; agents (hooks, ingest, custom mappings) may submit only the v1 types.
+export const AGENT_EVENT_TYPES = EVENT_TYPES.slice(0, EVENT_TYPES.indexOf('gate_decision')) as readonly EventType[];
+export const isAgentEventType = (t: string) => (AGENT_EVENT_TYPES as readonly string[]).includes(t);
+
 export const DATA_CLASSES = ['public', 'internal', 'confidential', 'restricted'] as const;
 export type DataClass = (typeof DATA_CLASSES)[number];
 export const DECISIONS = ['allow', 'deny', 'ask', 'none'] as const;

@@ -91,8 +91,19 @@ export class PolicyStore {
   /** What makes a change weaken protection: disabling or demoting an enforce policy, or a less restrictive decision. */
   weakenings(next: GatePolicy): string[] {
     const prev = this.current(next.metadata.id);
-    if (!prev) return [];
     const w: string[] = [];
+    // A new enforced allow that could outrank an enforced deny/approval neutralises it (red-team RT-POL-06).
+    if (!prev) {
+      if (next.spec.mode === 'enforce' && next.spec.decision === 'allow'
+        && this.active.some((p) => p.spec.mode === 'enforce' && p.spec.decision !== 'allow' && p.spec.priority <= next.spec.priority)) w.push(`add enforced allow policy ${next.metadata.id} that outranks a protective policy`);
+      return w;
+    }
+    // Narrowing or de-prioritising an enforced protective policy is as weakening as demoting it.
+    if (prev.spec.mode === 'enforce' && next.spec.mode === 'enforce' && prev.spec.decision !== 'allow') {
+      const shape = (p: GatePolicy) => JSON.stringify([p.spec.scope, p.spec.match, p.spec.conditions]);
+      if (next.spec.priority < prev.spec.priority) w.push(`lower the priority of policy ${next.metadata.id}`);
+      if (shape(next) !== shape(prev)) w.push(`change what policy ${next.metadata.id} matches`);
+    }
     if (prev.spec.mode === 'enforce' && next.spec.mode !== 'enforce') w.push(`take policy ${next.metadata.id} out of enforce mode`);
     if (prev.spec.mode === 'enforce' && restrictiveness(next.spec.decision) < restrictiveness(prev.spec.decision)) w.push(`relax policy ${next.metadata.id} from ${prev.spec.decision} to ${next.spec.decision}`);
     return w;
