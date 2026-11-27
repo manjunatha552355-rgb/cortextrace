@@ -1,0 +1,152 @@
+// Assembly of the fleet server: CA, tenancy, handlers, workers, and the mTLS listener (items 17 to 21).
+import { createServer, type Server } from 'node:https';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { TLSSocket } from 'node:tls';
+import { createIssuingCa, createRootCa, caFromPem, exportPrivatePem, issueServerCert, certFingerprint, type Ca } from '../src/fleet/pki.ts';
+import { INGEST_LIMITS } from '../src/contracts/fleet.ts';
+import { FleetApp, type Req } from './app.ts';
+import type { ServerConfig } from './config.ts';
+import { argon2idHash, randomId, seal, unseal } from './crypto.ts';
+import { Db } from './db.ts';
+import { Tenancy } from './tenancy.ts';
+import { deviceHandlers, type Pki } from './routes/devices.ts';
+import { identityHandlers } from './routes/identity.ts';
+import { policyHandlers } from './routes/policy.ts';
+import { commandHandlers } from './routes/commands.ts';
+import { ingest } from './routes/ingest.ts';
+import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
+import { tickAll } from './rollout.ts';
+import { randomBytes } from 'node:crypto';
+
+/** Root + issuing CA, keys sealed with the KEK on disk (ponytail: KMS/HSM-held keys replace the sealed files where available). */
+export async function loadOrCreatePki(dir: string | null, kek: Buffer): Promise<{ root: Ca; issuing: Ca }> {
+  const f = (n: string) => (dir ? join(dir, n) : '');
+  if (dir && existsSync(f('issuing.crt'))) {
+    return {
+      root: await caFromPem(readFileSync(f('root.crt'), 'utf8'), unseal(kek, readFileSync(f('root.key.sealed'), 'utf8'), 'ca:root').toString()),
+      issuing: await caFromPem(readFileSync(f('issuing.crt'), 'utf8'), unseal(kek, readFileSync(f('issuing.key.sealed'), 'utf8'), 'ca:issuing').toString()),
+    };
+  }
+  const root = await createRootCa('CorteXtrace Fleet');
+  const issuing = await createIssuingCa(root, 'CorteXtrace Fleet');
+  if (dir) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    writeFileSync(f('root.crt'), root.pem);
+    writeFileSync(f('issuing.crt'), issuing.pem);
+    writeFileSync(f('root.key.sealed'), seal(kek, await exportPrivatePem(root.keys.privateKey), 'ca:root'), { mode: 0o600 });
+    writeFileSync(f('issuing.key.sealed'), seal(kek, await exportPrivatePem(issuing.keys.privateKey), 'ca:issuing'), { mode: 0o600 });
+  }
+  return { root, issuing };
+}
+
+export interface FleetServer {
+  app: FleetApp; db: Db; tenancy: Tenancy; pki: { root: Ca; issuing: Ca };
+  /** the bootstrap tenant and a 24-hour admin API key, printed once */
+  bootstrap(): Promise<{ tenant_id: string; api_key: string | null }>;
+  listen(): Promise<{ server: Server; port: number; close(): Promise<void> }>;
+  tick(now?: number): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: Buffer; now?: () => number; log?: ConstructorParameters<typeof FleetApp>[0]['log']; pki?: { root: Ca; issuing: Ca } }): Promise<FleetServer> {
+  const pki = o.pki ?? await loadOrCreatePki(o.config.tls.cert_file ? null : join(o.config.data_dir, 'ca'), o.kek);
+  const tenancy = new Tenancy(o.kek);
+  const app = new FleetApp({ db: o.db, config: o.config, now: o.now, log: o.log });
+  app.services.tenancy = tenancy;
+  const pkiInfo: Pki = { ca: pki.issuing, chain_pem: `${pki.issuing.pem}${pki.root.pem}` };
+  app.register({
+    ...deviceHandlers({ tenancy, pki: () => pkiInfo }),
+    ...identityHandlers({ tenancy, ready: async () => { try { await o.db.tx('', (q) => q('SELECT 1')); return { database: true }; } catch { return { database: false }; } } }),
+    ...policyHandlers({ tenancy }),
+    ...commandHandlers(),
+    ...ingest,
+    ...auditHandlers({ tenancy }),
+    ...approvalHandlers({ tenancy }),
+  });
+
+  const maintain = async (now: number) => {
+    await tickAll(o.db, tenancy, now, (t) => app.services.notifyBundles?.(t));
+    const tenants = (await o.db.tx('', (q) => q<{ ct_active_tenants: string }>('SELECT ct_active_tenants()'))).map((r) => r.ct_active_tenants);
+    for (const t of tenants) {
+      await o.db.tx(t, async (q) => {
+        const store = (await import('./storage/pg-config-store.ts')).pgConfigStore(q, t);
+        const sys = { type: 'system' as const, id: 'maintenance', role: null, via: 'fleet' };
+        for (const a of await q(`UPDATE approvals SET status = 'expired', decided_at = $1 WHERE status = 'pending' AND expires_at <= $1 RETURNING approval_id, device_id`, [now])) {
+          await store.appendAudit({ actor: sys, action: 'approval.expired', category: 'protection', target: a.approval_id, subject: a.device_id, tenant_id: t });
+        }
+        for (const c of await q(`UPDATE commands SET status = 'expired' WHERE status IN ('queued','delivering','pending_approval') AND expires_at <= $1 RETURNING command_id, type`, [now])) {
+          await store.appendAudit({ actor: sys, action: 'command.expired', category: 'protection', target: c.command_id, subject: c.type, tenant_id: t });
+        }
+        // half-way through its life an unanswered approval escalates one level (shown in the inbox, pushed on the stream)
+        await q(`UPDATE approvals SET escalation_level = 1 WHERE status = 'pending' AND escalation_level = 0 AND $1 >= created_at + (expires_at - created_at) / 2`, [now]);
+        await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
+        await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
+        await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);
+      });
+    }
+    await o.db.tx('', (q) => q('DELETE FROM auth_states WHERE created_at < $1', [now - 600_000]));
+  };
+  let timer: NodeJS.Timeout | null = null;
+  let busy = false;
+  const startTimer = () => {
+    timer = setInterval(() => { if (busy) return; busy = true; maintain(app.now()).catch((e) => app.log('error', 'maintenance failed', { error: String(e.message).slice(0, 200) })).finally(() => { busy = false; }); }, 5000);
+    timer.unref();
+  };
+
+  const self: FleetServer = {
+    app, db: o.db, tenancy, pki,
+    async bootstrap() {
+      const existing = await o.db.tx('', (q) => q('SELECT ct_active_tenants()'));
+      if (existing.length) return { tenant_id: existing[0]!.ct_active_tenants as string, api_key: null };
+      const b = o.config.bootstrap;
+      const id = await tenancy.create(o.db, { name: b.tenant_name, region: b.region, parent_tenant_id: null, quotas: {} }, 'bootstrap');
+      const now = app.now();
+      const secretId = randomBytes(6).toString('hex').slice(0, 8);
+      const secret = `ctk_${secretId}_${randomBytes(32).toString('base64url')}`;
+      await o.db.tx(id, async (q) => {
+        if (b.owner_email) {
+          await q('INSERT INTO users (user_id, email, created_at, updated_at, created_by) VALUES ($1,$2,$3,$3,$4)', ['u_owner', b.owner_email, now, 'bootstrap']);
+          await q(`INSERT INTO role_bindings (binding_id, subject, role, scope_type, created_by, created_at) VALUES ($1,'user:u_owner','owner','tenant','bootstrap',$2)`, [randomId('rb_'), now]);
+        }
+        await q('INSERT INTO api_keys (key_id, name, prefix, secret_hash, scopes, created_by, created_at, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+          [randomId('ak_'), 'bootstrap (24 h)', `ctk_${secretId}`, await argon2idHash(secret), JSON.stringify(['admin']), 'bootstrap', now, now + 86_400_000]);
+      });
+      return { tenant_id: id, api_key: secret };
+    },
+    async listen() {
+      const srv = o.config.tls.cert_file && o.config.tls.key_file
+        ? { cert: readFileSync(o.config.tls.cert_file), key: readFileSync(o.config.tls.key_file) }
+        : await issueServerCert(pki.issuing, o.config.hostnames).then((s) => ({ cert: s.cert + pki.issuing.pem, key: s.key }));
+      // TLS 1.3 only, no plaintext listener. Client certificates are requested, not required: enrolment and sign-in have no certificate yet;
+      // every other route refuses an unauthenticated caller in FleetApp.authenticate.
+      const server = createServer({ ...srv, ca: pkiInfo.chain_pem, requestCert: true, rejectUnauthorized: false, minVersion: 'TLSv1.3' }, (req, res) => {
+        const chunks: Buffer[] = [];
+        let size = 0;
+        let dead = false;
+        req.on('data', (c: Buffer) => {
+          size += c.length;
+          if (size > INGEST_LIMITS.max_wire_bytes + 1024 && !dead) { dead = true; res.writeHead(413, { 'content-type': 'application/json' }).end('{"error":{"code":"payload_too_large","message":"body too large","request_id":"-"}}'); req.destroy(); return; }
+          chunks.push(c);
+        });
+        req.on('end', async () => {
+          if (dead) return;
+          const sock = req.socket as TLSSocket;
+          const peer = sock.getPeerCertificate();
+          const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : v]));
+          const r: Req = { method: req.method ?? 'GET', url: req.url ?? '/', headers, body: Buffer.concat(chunks), client_cert_fingerprint: peer?.raw ? certFingerprint(peer.raw) : null, client_cert_authorized: sock.authorized, remote: req.socket.remoteAddress ?? '' };
+          const out = await app.handle(r);
+          res.writeHead(out.status, { 'strict-transport-security': 'max-age=63072000; includeSubDomains', 'x-content-type-options': 'nosniff', ...out.headers }).end(out.body);
+        });
+      });
+      server.requestTimeout = 30_000;
+      await new Promise<void>((r) => server.listen(o.config.listen.port, o.config.listen.host, r));
+      startTimer();
+      return { server, port: (server.address() as { port: number }).port, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+    },
+    tick: (now) => maintain(now ?? app.now()),
+    async stop() { if (timer) clearInterval(timer); await o.db.close(); },
+  };
+  return self;
+}
+

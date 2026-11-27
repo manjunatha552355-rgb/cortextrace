@@ -39,19 +39,30 @@ export async function pgDriver(url: string, max = 20): Promise<Driver> {
   };
 }
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 export class Db {
+  /** the connection of the transaction we are inside (async context): a nested tx() reuses it, so a single-connection driver cannot deadlock */
+  private active = new AsyncLocalStorage<{ q: Q; c: Conn }>();
   readonly driver: Driver;
   constructor(driver: Driver) { this.driver = driver; }
 
   /** Runs fn in one transaction as ct_app with app.tenant_id = tenantId ('' for pre-auth system work). */
   async tx<T>(tenantId: string, fn: (q: Q) => Promise<T>): Promise<T> {
+    const outer = this.active.getStore();
+    if (outer) {
+      // nested: same connection and transaction, tenant switched for the inner scope and restored after
+      const prev = (await outer.c.query(`SELECT current_setting('app.tenant_id', true) AS t`)).rows[0]?.t ?? '';
+      await outer.c.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+      try { return await fn(outer.q); } finally { await outer.c.query(`SELECT set_config('app.tenant_id', $1, true)`, [prev]).catch(() => {}); }
+    }
     const c = await this.driver.acquire();
     try {
       await c.exec('BEGIN');
       await c.exec('SET LOCAL ROLE ct_app');
       await c.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
       const q = (async (text: string, params?: unknown[]) => (await c.query(text, params)).rows) as Q;
-      const out = await fn(q);
+      const out = await this.active.run({ q, c }, () => fn(q));
       await c.exec('COMMIT');
       return out;
     } catch (e) {
@@ -194,6 +205,13 @@ CREATE FUNCTION ct_child_tenants() RETURNS SETOF tenants
 REVOKE ALL ON FUNCTION ct_auth_device, ct_auth_session, ct_auth_api_key, ct_enrolment_tenant, ct_user_tenants, ct_tenant_exists, ct_create_tenant, ct_child_tenants FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ct_auth_device, ct_auth_session, ct_auth_api_key, ct_enrolment_tenant, ct_user_tenants, ct_tenant_exists, ct_create_tenant, ct_child_tenants TO ct_app;
 `,
+  // ---- 2: WS-C background workers need the list of live tenants (rollouts, command and approval expiry, retention) ----
+  `
+CREATE FUNCTION ct_active_tenants() RETURNS SETOF text
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $f$ SELECT tenant_id FROM tenants WHERE deleted_at IS NULL $f$;
+REVOKE ALL ON FUNCTION ct_active_tenants FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ct_active_tenants TO ct_app;
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -201,4 +219,6 @@ export const DOWN_MIGRATIONS: string[] = [
   `DROP FUNCTION IF EXISTS ct_auth_device, ct_auth_session, ct_auth_api_key, ct_enrolment_tenant, ct_user_tenants, ct_tenant_exists, ct_create_tenant, ct_child_tenants;
 DROP TABLE IF EXISTS ${['auth_states', 'saml_replay', ...TENANT_TABLES].join(', ')};
 DELETE FROM ct_migrations WHERE id = 1;`,
+  `DROP FUNCTION IF EXISTS ct_active_tenants;
+DELETE FROM ct_migrations WHERE id = 2;`,
 ];

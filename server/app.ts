@@ -316,4 +316,4 @@ export function deviceVisibility(p: Principal, params: unknown[], a = 'd'): stri
 
 export const isAdminRole = (p: Principal) => p.kind === 'user' && p.roles.some((r) => r === 'owner' || r === 'admin');
 /** ChangeContext for checkChange(): owners and admins act as the 'admin' role it expects. */
-export const changeCtx = (p: Principal, reason?: string | null) => ({ actor: { ...actorOf(p), role: isAdminRole(p) ? 'admin' : actorOf(p).role }, reason: reason ?? null });
+export const changeCtx = (p: Principal, reason?: string | null) => ({ actor: { ...actorOf(p), via: 'fleet', role: isAdminRole(p) ? 'admin' : (actorOf(p).role ?? null) }, reason: reason ?? null });

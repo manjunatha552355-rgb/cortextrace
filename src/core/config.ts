@@ -150,6 +150,17 @@ export const configSchema = z.object({
   kill: z.object({
     grace_s: z.number().int().min(0).max(60).default(5),
     respawn_block_min: z.number().int().min(0).max(1440).default(15),
+    /** item 4: a fleet-wide kill of more than 10 devices needs a second approver */
+    fleet_requires_second_approver: z.boolean().default(true),
+  }).prefault({}),
+  /** items 17 and 18: managed devices. server_url is set by enrolment; the enrolment token is read from a file that is deleted after use */
+  fleet: z.object({
+    server_url: z.string().url().refine((u) => u.startsWith('https://'), 'must be https').nullable().default(null),
+    enrolment_token_file: z.string().max(1024).nullable().default(null),
+    rollout: z.object({
+      canary_percent: z.number().int().min(1).max(100).default(5),
+      auto_rollback_multiplier: z.number().min(1).max(100).default(3),
+    }).prefault({}),
   }).prefault({}),
   policy: z.object({
     /** where policy files are authored and linted; they are never loaded live from here (D5) */
@@ -228,6 +239,9 @@ export function weakenings(a: Config, b: Config): string[] {
   if (SELF[b.approvals.self_approval] > SELF[a.approvals.self_approval]) w.push('widen self-approval');
   if (a.approvals.require_reason && !b.approvals.require_reason) w.push('stop requiring reasons for approvals');
   if (b.kill.respawn_block_min < a.kill.respawn_block_min) w.push('shorten the block after a kill');
+  if (a.kill.fleet_requires_second_approver && !b.kill.fleet_requires_second_approver) w.push('drop the second approver for fleet-wide kills');
+  if (a.fleet.server_url && a.fleet.server_url !== b.fleet.server_url) w.push('change or remove the fleet server');
+  if (b.fleet.rollout.auto_rollback_multiplier > a.fleet.rollout.auto_rollback_multiplier) w.push('make automatic rollout rollback less sensitive');
   if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');

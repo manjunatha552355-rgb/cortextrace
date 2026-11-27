@@ -46,7 +46,7 @@ test('storage: migrations are reversible', async () => {
   try {
     assert.equal(DOWN_MIGRATIONS.length, MIGRATIONS.length);
     const c = await db.driver.acquire();
-    try { await c.exec(DOWN_MIGRATIONS[0]!); } finally { c.release(); }
+    try { for (const d of [...DOWN_MIGRATIONS].reverse()) await c.exec(d); } finally { c.release(); }
     await db.migrate();
     const c2 = await db.driver.acquire();
     try { assert.equal((await c2.query('SELECT count(*)::int AS n FROM ct_migrations')).rows[0].n, MIGRATIONS.length); } finally { c2.release(); }
