@@ -149,7 +149,7 @@ export function actorOf(e: AgentEvent, indexers: string[]): CanaryActor {
   const p = e.payload as Record<string, any>;
   const proc = String(p.process_name ?? p.executable ?? '').split(/[\\/]/).pop()?.toLowerCase().replace(/\.exe$/, '') ?? '';
   if (proc && indexers.map((i) => i.toLowerCase()).includes(proc)) return 'indexer';
-  if ((e.source === 'process' || e.source === 'filesystem' || e.source === 'sensor') && (e.agent_type === 'unknown' || e.agent_type === 'human')) return 'human';
+  if ((e.source === 'process' || e.source === 'filesystem') && (e.agent_type === 'unknown' || e.agent_type === 'human')) return 'human';
   return 'agent';
 }
 

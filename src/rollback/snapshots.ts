@@ -152,7 +152,7 @@ export class SnapshotStore {
 
   /** What a restore would do: per file, the target version and whether the user changed it since the agent did. */
   plan(snapshotId: string, scope: 'session' | 'point' | 'files', opts: { point?: number; files?: string[] } = {}): PlanItem[] {
-    const snap = this.store.db.prepare('SELECT * FROM snapshots WHERE snapshot_id = ?').get(snapshotId) as SnapshotRow | undefined;
+    const snap = this.store.db.prepare('SELECT * FROM snapshots WHERE snapshot_id = ?').get(snapshotId) as unknown as SnapshotRow | undefined;
     if (!snap) throw new Error('snapshot not found');
     const byPath = new Map<string, { version: number; ts: number; sha256: string | null; size: number }[]>();
     for (const v of this.versions(snapshotId)) (byPath.get(v.rel_path) ?? byPath.set(v.rel_path, []).get(v.rel_path)!).push(v);
@@ -172,7 +172,7 @@ export class SnapshotStore {
 
   /** Applies a plan. Returns counts for the rollback_performed event. */
   apply(snapshotId: string, plan: PlanItem[]): { files_count: number; bytes: number; conflicts: number; conflict_files: string[] } {
-    const snap = this.store.db.prepare('SELECT * FROM snapshots WHERE snapshot_id = ?').get(snapshotId) as SnapshotRow;
+    const snap = this.store.db.prepare('SELECT * FROM snapshots WHERE snapshot_id = ?').get(snapshotId) as unknown as SnapshotRow;
     let files = 0, bytes = 0;
     const conflicts: string[] = [];
     for (const it of plan) {
