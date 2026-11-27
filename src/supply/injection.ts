@@ -162,6 +162,6 @@ export function contentText(v: unknown, depth = 0): string {
   if (typeof v === 'string') return v;
   if (typeof v === 'number' || typeof v === 'boolean') return '';
   if (Array.isArray(v)) return v.map((x) => contentText(x, depth + 1)).filter(Boolean).join('\n');
-  if (typeof v === 'object') return Object.values(v as Record<string, unknown>).map((x) => contentText(x, depth + 1)).filter(Boolean).join('\n');
+  if (typeof v === 'object') return Object.entries(v as Record<string, unknown>).filter(([k]) => k !== 'type' && k !== 'mimeType').map(([, x]) => x).map((x) => contentText(x, depth + 1)).filter(Boolean).join('\n');
   return '';
 }
