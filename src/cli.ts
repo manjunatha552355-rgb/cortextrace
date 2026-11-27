@@ -20,6 +20,9 @@ const { values, positionals } = parseArgs({
     'no-collectors': { type: 'boolean', default: false },
     reason: { type: 'string' },
     agent: { type: 'string' },
+    secret: { type: 'string', multiple: true },
+    intercept: { type: 'boolean', default: false },
+    ttl: { type: 'string' },
     comment: { type: 'string' },
     event: { type: 'string' },
     out: { type: 'string' },
@@ -35,8 +38,11 @@ const HELP = `cortextrace (headless)
                                        exit code 0 = verified, 2 = verification failed
   cortextrace audit export --out FILE  write the audit chain as JSONL
   cortextrace device-id                print this installation's device id (for anchor receiver provisioning)
-  cortextrace run [--agent TYPE] -- <command> [args]
-                                       run an agent through the egress proxy (per-session credential)
+  cortextrace run [--agent TYPE] [--secret NAME=ref:ID]... [--ttl SECONDS] [--intercept] -- <command> [args]
+                                       run an agent through the egress proxy (per-session credential).
+                                       --secret: the broker injects a short-lived credential into the child's
+                                       environment only (value never printed or written to disk).
+                                       --intercept: redact LLM traffic of this child only (local CA trusted by this child)
   cortextrace policy lint <file>       validate gate policy YAML (schema, regex safety)
   cortextrace policy test <file> --event '<ActionRequest JSON>'
                                        show which policy decides an action
@@ -115,10 +121,28 @@ if (cmd === 'engine') {
   const tokens = JSON.parse(readFileSync(join(dataDir, 'tokens.json'), 'utf8'));
   const api = `http://127.0.0.1:${cfg.api.port}`;
   const agent = values.agent ?? 'custom';
-  const open = await fetch(`${api}/api/v2/egress/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ agent_type: agent }) })
+  const open = await fetch(`${api}/api/v2/egress/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ agent_type: agent, root_pid: process.pid, ...(values.intercept ? { intercept: true } : {}) }) })
     .catch((e) => { console.error(`Cortextrace is not reachable at ${api}: ${(e as Error).message}`); process.exit(1); });
   if (!open.ok) { console.error(`could not open an egress session: ${open.status} ${await open.text()}`); process.exit(1); }
-  const sess = (await open.json()) as { session_id: string; token: string; proxy: string };
+  const sess = (await open.json()) as { session_id: string; token: string; proxy: string; ca_env?: Record<string, string> };
+  // Broker credentials (item 5): requested by this wrapper process (the root of the session's process tree) and injected into
+  // the child's environment only. The broker checks the session credential, this pid and this connection (never trust the claim).
+  const injected: Record<string, string> = {};
+  for (const spec of values.secret ?? []) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=ref:([a-z0-9][a-z0-9._-]{0,63})$/.exec(spec);
+    if (!m) { console.error(`--secret expects NAME=ref:ID, got "${spec.replace(/=.*/, '=…')}"`); process.exit(1); }
+    const r = await fetch(`${api}/api/v2/broker/request`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` },
+      body: JSON.stringify({ session_token: sess.token, caller_pid: process.pid, ref_id: m[2], purpose: `cortextrace run: ${childArgv[0]}`, delivery: 'env', ...(values.ttl ? { ttl_s: Number(values.ttl) } : {}) }) }).catch(() => null);
+    if (!r || !r.ok) {
+      const msg = r ? errorText(await r.text()) : 'engine not reachable';
+      console.error(`secret ${m[2]} was not delivered: ${msg}`);
+      await fetch(`${api}/api/v2/egress/sessions/${encodeURIComponent(sess.session_id)}/close`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ token: sess.token }) }).catch(() => {});
+      process.exit(1);
+    }
+    const j = (await r.json()) as { value: string; lease_only: boolean; expires_at: number };
+    injected[m[1]!] = j.value;
+    console.error(`cortextrace: ${m[1]} injected from ${m[2]}, expires ${new Date(j.expires_at).toISOString()}${j.lease_only ? ' (lease only, not revocable at the vault)' : ''}`);
+  }
   const u = new URL(sess.proxy);
   u.username = 'cortextrace';
   u.password = sess.token;
@@ -127,7 +151,7 @@ if (cmd === 'engine') {
   const child = spawn(childArgv[0]!, childArgv.slice(1), {
     stdio: 'inherit', shell: process.platform === 'win32', // .cmd shims (npm, npx) need a shell on Windows
     env: {
-      ...process.env, HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, http_proxy: proxyUrl,
+      ...process.env, ...injected, ...(sess.ca_env ?? {}), HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, http_proxy: proxyUrl,
       NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1', NODE_USE_ENV_PROXY: '1', CORTEXTRACE_SESSION_ID: sess.session_id,
     },
   });
