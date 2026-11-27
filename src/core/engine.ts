@@ -31,6 +31,7 @@ import type { HookContext, HookDecision } from '../adapters/types.ts';
 import { normalizeOtlpLogs, normalizeOtlpMetrics, normalizeOtlpTraces } from '../adapters/otlp.ts';
 import { Detector, summaryOf, effectivePolicies } from '../detection/detector.ts';
 import { computeRisk } from '../detection/risk.ts';
+import { attackIds } from '../detection/mitre.ts';
 import { AlertManager } from '../detection/alerts.ts';
 import { DEFAULT_POLICIES, evaluatePolicies } from '../detection/policy.ts';
 import type { AlertRow } from '../storage/db.ts';
@@ -634,6 +635,8 @@ export class Engine extends EventEmitter {
         e.security_labels = [...new Set([...e.security_labels, ...out.detections.map((d) => d.rule_id)])].slice(0, 64);
         e.risk_score = Math.min(100, Math.max(...out.detections.map((d) => ({ INFO: 0, LOW: 10, MEDIUM: 30, HIGH: 60, CRITICAL: 90 })[d.severity] * d.confidence)));
       }
+      // item 24: ATT&CK / ATLAS ids are engine-assigned from the rules that fired (never taken from ingest)
+      e.attack = attackIds(out.detections.map((d) => d.rule_id), out.detections.flatMap((d) => d.attack ?? []));
       this.minimize(e);
       const withSummary = { ...e, summary: summaryOf(e) };
       events.push(withSummary);
@@ -645,8 +648,8 @@ export class Engine extends EventEmitter {
         const detEvent = makeEvent({
           event_type: d.classification === 'policy_violation' ? 'policy_violation' : 'security_detection', source: 'engine',
           timestamp: e.timestamp, agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, workspace: e.workspace,
-          process_id: e.process_id, severity: d.severity, correlation_id: e.event_id, risk_score: e.risk_score,
-          payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence },
+          process_id: e.process_id, severity: d.severity, correlation_id: e.event_id, risk_score: e.risk_score, attack: attackIds([d.rule_id], d.attack ?? []), classification: e.classification,
+          payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence, ...(d.detection_type ? { detection_type: d.detection_type, details: d.details ?? {} } : {}) },
           security_labels: [d.rule_id],
         });
         events.push({ ...detEvent, summary: d.rule_name });

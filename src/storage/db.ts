@@ -135,7 +135,7 @@ export const MIGRATIONS: string[] = [
    CREATE INDEX ix_wse_dlq_dest ON wse_export_dlq(destination_id, id);
    CREATE TABLE wse_rules (
      rule_id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, level TEXT NOT NULL, yaml TEXT NOT NULL,
-     attack_ids TEXT NOT NULL, atlas_ids TEXT NOT NULL, owasp_ids TEXT NOT NULL, status TEXT NOT NULL, problems TEXT NOT NULL,
+     attack_ids TEXT NOT NULL, atlas_ids TEXT NOT NULL, owasp_ids TEXT NOT NULL, status TEXT NOT NULL, problems TEXT NOT NULL, field_map TEXT NOT NULL DEFAULT '{}',
      version INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
    );
    CREATE TABLE wse_connectors (
