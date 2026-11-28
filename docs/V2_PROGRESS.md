@@ -18,17 +18,17 @@ Related documents:
 - **13 of 81 spec items**: 1, 2, 3, 4, 5, 6, 7, 8, 15, 28, 33, 34, 80.
 - Milestones through the quality gate: M1, M2a, **M2b** (20 / 20 e2e on `v2/integration`, 248 tests, latency budgets met).
 - Security backport of the red-team findings into `v2/m2a`, `v2/contracts`, `v2/integration`; all workstream branches rebased onto it (`v2/m2a` 20 / 20 e2e afterwards).
-- Workstreams reported and verified: WS-A, WS-B, WS-C (with gaps), WS-D, WS-E, WS-F, WS-G, **WS-H**, WS-J (9 of 10).
+- Workstreams reported and verified: **all 10** (WS-A … WS-J; WS-C with gaps, second pass running).
 - Flaky timing tests fixed (INT-1): all latency budgets (gate, redaction, MCP shim) now run alone in `npm run bench:budgets`.
 
 **In progress now**
 - **M3 gate on `v2/integration`**: WS-B merged (conflicts resolved keeping both workstreams); typecheck clean, 286 tests (285 pass, 0 fail, 1 skipped); budgets met (gate p99 0.9 ms / 15, redaction p95 1.0 ms / 5, MCP shim p95 0.02 ms / 3); 20-run e2e streak: first attempt 7 / 7 green, then the laptop lid was closed (event log 22:52, "Button or Lid"); restarted 2026-11-28 09:58.
 - WS-H (sensor) reported and verified 2026-11-28 10:00.
-- Agents (Sonnet, 3 at a time; paused at the usage limit overnight and resumed 2026-11-28 09:58, no work lost): **WS-I** SDKs and compliance, **WS-B follow-up** (registry TLS pinning, spec item 12), **WS-C second pass** (offline buffer, duplicate-certificate and clock-skew checks, Compose and Helm, SCIM, break-glass, custom roles, retention archive, user-space integrity watchdog).
+- Agents (Sonnet, 3 at a time; paused at the usage limit overnight and resumed 2026-11-28 09:58, no work lost): **WS-B follow-up** (registry TLS pinning, spec item 12), **WS-C second pass** (offline buffer, duplicate-certificate and clock-skew checks, Compose and Helm, SCIM, break-glass, custom roles, retention archive, user-space integrity watchdog).
 
 **Planned next, in order**
 1. M3 gate passes → items 9–14, 16, 40, 42, 45 done.
-2. Merge WS-C + WS-D (M4) once the WS-C second pass reports; decide WS-C's contract change requests (uninstall-token routes, bundle long-poll, role CRUD) and log them.
+2. Merge WS-C + WS-D (M4) once the WS-C second pass reports. Contract change requests to decide and log: WS-C uninstall-token routes, bundle long-poll, role CRUD; WS-I WSI-CR1 (`rule_pack`, `evidence_pack` signed payload types). All are additive (no weakening).
 3. M5 (WS-E), M6 (WS-F), M7 (WS-G), M8 (WS-H), M9 (WS-I) merges and gates, in that order.
 4. WS-B follow-up: registry TLS pinning (spec), optional ONNX classifier. WS-F follow-up: page copy into strings.ts; review of the removed bulk-approve bar.
 5. Final gate: full suite, 20 e2e, red team (98 scenarios written; 20 waiting for features), fuzzing, benchmarks, coverage table of all 81 items, release checklist.
@@ -63,7 +63,7 @@ Related documents:
 | M6 Experience (UI and UX) | 52–61 | WS-F reported and verified; M6 gate later | 0 / 10 | 231 / 232 on `v2/ws-f-ui` | 3 + 2 theme runs | item 61 partial |
 | M7 Advanced detection | 30, 37, 38, 39, 41, 43, 44, 46 | WS-G reported and verified; M7 gate later | 0 / 8 | 232 / 233 on `v2/ws-g-detection` | 2 runs | Linux/macOS sandbox manual |
 | M8 Privileged sensor | 62–75 | WS-H reported and verified (engine side); M8 gate later | 0 / 14 | 238 / 239 on `v2/ws-h-sensor` | 3 runs | native code unbuilt: Atomic Red Team, soak, per-OS blocking need VMs and toolchains |
-| M9 Hardening and release | 29, 33, 35, 36 | 33 done (WS-J); WS-I running | 1 / 4 | — | — | — |
+| M9 Hardening and release | 29, 33, 35, 36 | 33 done (WS-J); WS-I reported and verified; M9 gate later | 1 / 4 | 227 / 228 on `v2/ws-i-devx-compliance` | 3 runs | WSI-CR1 contract change to decide |
 
 A milestone is **done** only when typecheck is clean, all tests are green, **20 consecutive e2e runs** are green, benchmarks are within the spec budgets, and every open question has a logged decision (owner's quality bar).
 
@@ -119,7 +119,7 @@ Each workstream has its own git worktree and branch. **All branches were rebased
 | WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | **done** (reported, verified; 61 partial: PPTX, schedules and branding deferred; fleet tiles deferred to WS-C; page copy partly not yet in strings.ts; bulk-approve bar removed, to review at the M6 gate) | 9 full + 1 partial of 10 | 231 pass, 0 fail, 1 skipped | 3 runs + dark + high contrast; in-house WCAG check, 0 serious violations |
 | WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | **done** (reported, verified; Linux/macOS sandbox and browser extension are manual checks; DNS canary trigger moved to WS-H) | 8 / 8 reported (counted at the M7 gate) | 232 pass, 0 fail, 1 skipped | 2 runs confirmed |
 | WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | **done** (reported, verified): engine side built and tested (fail-closed sensor trust, signed device actions, 81 ATT&CK techniques mapped, controls, ransomware, posture, mail, DLP logic). Native Rust / minifilter / eBPF / Endpoint Security sources written but **never compiled or run** (no toolchains or VMs here): 37 manual checks WS-H-1..37 | engine side of 14 / 14; native 0 | 238 pass, 0 fail, 1 skipped | 3 / 3 |
-| WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | **running** (SDKs done; compliance mapping and signed rule packs in progress) | 0 / 3 | — | — |
+| WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | **done** (reported, verified): Python + TypeScript SDKs (guard() fails closed), 5 compliance frameworks with met/gap evidence checks (informational, not legal advice), signed rule-pack marketplace (pinned keys, downgrade and revocation protection, dry-run first). Gaps: SDK `secret()` / `scan_untrusted()`, some framework integrations, telemetry, two pack content types. Contract change request WSI-CR1 | 3 / 3 reported (some sub-features partial) | 227 pass, 0 fail, 1 skipped | 3 / 3 |
 | WS-J Red team and fuzzing | 33 | `v2/ws-j-redteam` | `wt\ws-j` | **done** (98 scenarios: 78 pass, 0 fail, 20 pending for later workstreams; 7 fuzz properties) | 1 / 1 | 285 pass, 0 fail, 1 skipped, 20 todo | 3 / 3 |
 
 **Next steps:**
