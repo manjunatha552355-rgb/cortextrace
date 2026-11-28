@@ -22,8 +22,8 @@ Related documents:
 - Flaky timing tests fixed (INT-1): all latency budgets (gate, redaction, MCP shim) now run alone in `npm run bench:budgets`.
 
 **In progress now**
-- **M3 gate on `v2/integration`**: WS-B merged (conflicts resolved keeping both workstreams); typecheck clean, 286 tests (285 pass, 0 fail, 1 skipped); budgets met (gate p99 0.9 ms / 15, redaction p95 1.0 ms / 5, MCP shim p95 0.02 ms / 3); 20-run e2e streak running with sleep blocked.
-- Agents (Sonnet, 3 at a time): **WS-H** privileged sensor, **WS-I** SDKs and compliance, **WS-C second pass** (offline buffer, duplicate-certificate and clock-skew checks, Compose and Helm, SCIM, break-glass, custom roles, retention archive, user-space integrity watchdog).
+- **M3 gate on `v2/integration`**: WS-B merged (conflicts resolved keeping both workstreams); typecheck clean, 286 tests (285 pass, 0 fail, 1 skipped); budgets met (gate p99 0.9 ms / 15, redaction p95 1.0 ms / 5, MCP shim p95 0.02 ms / 3); 20-run e2e streak: first attempt 7 / 7 green, then the laptop lid was closed (event log 22:52, "Button or Lid"); restarted 2026-11-28 09:58.
+- Agents (Sonnet, 3 at a time; all three paused at the usage limit overnight and resumed 2026-11-28 09:58, no work lost): **WS-H** privileged sensor, **WS-I** SDKs and compliance, **WS-C second pass** (offline buffer, duplicate-certificate and clock-skew checks, Compose and Helm, SCIM, break-glass, custom roles, retention archive, user-space integrity watchdog).
 
 **Planned next, in order**
 1. M3 gate passes → items 9–14, 16, 40, 42, 45 done.
@@ -147,7 +147,7 @@ Regression tests: `tests/redteam-backport.test.ts` on `v2/m2a` (16 tests; 15 fai
 
 **Fixed (INT-1):** two timing assertions (gate p99, redaction p95) failed intermittently. Root cause: wall-clock budgets inside the parallel `node --test` suite measured scheduler contention. They now run alone in `npm run bench:budgets` (0.9 ms vs 15 ms, 1.1 ms vs 5 ms) with unchanged budgets, checked at every milestone gate.
 
-**Environment:** two e2e streaks were broken by the PC going to sleep mid-run (event log 04:38 and 17:46). Streaks now run with sleep blocked (Windows SetThreadExecutionState, user level, released when the streak ends).
+**Environment:** two e2e streaks were broken by the PC going to sleep mid-run (event log 04:38 and 17:46). Streaks now run with sleep blocked (Windows SetThreadExecutionState, user level, released when the streak ends). That blocks idle sleep only: closing the lid or pressing the power button still suspends the machine (third break, 22:52 on 2026-11-27). Keep the lid open while a streak runs, or set the lid action to "Do nothing" when plugged in.
 
 ### 5b. Earlier
 
