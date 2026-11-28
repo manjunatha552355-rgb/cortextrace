@@ -43,6 +43,8 @@ export interface GateDeps {
   onHeld: (a: Approval) => void;
   onResolved: (a: Approval) => void;
   killSession: (sessionId: string, ctx: ChangeContext) => Promise<unknown>;
+  /** item 31: a reason string while the endpoint's own integrity check is failing; risky actions are then denied (fail closed) */
+  integrityFailure?: () => string | null;
   onAccessGranted?: (a: Approval, ctx: ChangeContext) => void;
 }
 
@@ -119,6 +121,12 @@ export class Gate {
     if ((req.session_id && this.killedSessions.has(req.session_id)) || blockedUntil > Date.now()) {
       return finish({ decision: 'deny', would_decision: 'deny', decided_by: 'kill', severity: 'HIGH', risk_score: 100, rule_ids: [], policy_ids: [],
         reason: req.session_id && this.killedSessions.has(req.session_id) ? 'this session was killed' : `${req.agent_type} is blocked until ${new Date(blockedUntil).toISOString()} after a kill` });
+    }
+
+    // 1b. fail closed: with a failed integrity check (binary or config altered) nothing risky is allowed or even asked about
+    const broken = risky ? this.d.integrityFailure?.() ?? null : null;
+    if (broken) {
+      return finish({ decision: 'deny', would_decision: 'deny', decided_by: 'rule', severity: 'CRITICAL', risk_score: 100, rule_ids: ['integrity.failed'], policy_ids: [], reason: `CorteXtrace failed its integrity check (${broken}); risky actions are refused until it is repaired` });
     }
 
     // 2. evaluation
