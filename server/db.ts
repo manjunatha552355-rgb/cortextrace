@@ -212,6 +212,10 @@ CREATE FUNCTION ct_active_tenants() RETURNS SETOF text
 REVOKE ALL ON FUNCTION ct_active_tenants FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ct_active_tenants TO ct_app;
 `,
+  // ==== WS-C second pass, migration A (item 17): device clock skew. Integrator: renumber if other workstreams add migrations. ====
+  `
+ALTER TABLE devices ADD COLUMN clock_skew_ms bigint, ADD COLUMN clock_skew_at bigint;
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -221,4 +225,6 @@ DROP TABLE IF EXISTS ${['auth_states', 'saml_replay', ...TENANT_TABLES].join(', 
 DELETE FROM ct_migrations WHERE id = 1;`,
   `DROP FUNCTION IF EXISTS ct_active_tenants;
 DELETE FROM ct_migrations WHERE id = 2;`,
+  `ALTER TABLE devices DROP COLUMN IF EXISTS clock_skew_ms, DROP COLUMN IF EXISTS clock_skew_at;
+DELETE FROM ct_migrations WHERE id = 3;`,
 ];

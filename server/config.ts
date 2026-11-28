@@ -43,7 +43,11 @@ export const serverConfigSchema = z.strictObject({
     step_up_s: z.number().int().min(30).max(3600).default(300),
   }).prefault({}),
   retention: z.strictObject({ events_days: z.number().int().min(1).max(3650).default(90), idempotency_hours: z.number().int().min(1).max(168).default(24) }).prefault({}),
-  limits: z.strictObject({ enrol_per_minute: z.number().int().min(1).default(60), device_auth_cache_s: z.number().int().min(0).max(30).default(15), query_max_rows: z.number().int().min(1000).default(5_000_000), ingest_batches_per_minute: z.number().int().min(1).default(600) }).prefault({}),
+  limits: z.strictObject({ enrol_per_minute: z.number().int().min(1).default(60), device_auth_cache_s: z.number().int().min(0).max(30).default(15), query_max_rows: z.number().int().min(1000).default(5_000_000), ingest_batches_per_minute: z.number().int().min(1).default(600),
+    /** item 17: a device clock further off than this raises an alert (spec: certificate checks allow 5 minutes) */
+    clock_skew_ms: z.number().int().min(1000).default(300_000),
+    /** item 17: one certificate seen from two hosts alternately within this window quarantines the device */
+    duplicate_cert_window_s: z.number().int().min(10).default(300) }).prefault({}),
 });
 export type ServerConfig = z.infer<typeof serverConfigSchema>;
 
