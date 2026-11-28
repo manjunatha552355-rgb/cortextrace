@@ -663,6 +663,8 @@ export class Engine extends EventEmitter {
           executable: agent.executable, first_seen: e.timestamp, last_seen: e.timestamp, trust: 'unknown', installed: false,
           running: e.event_type !== 'agent_stopped' && (e.source !== 'process' || this.isAgentRunning(agent.adapterId)),
         });
+        // agents that report through the SDK or the ingest API get an SDK badge in the Agents screen (item 35)
+        if (e.source === 'api') this.store.db.prepare("UPDATE agents SET meta = json_set(meta, '$.sdk', 1) WHERE agent_id = ?").run(agent.agent_id);
       }
       this.store.insertEvents(events);
       const sessionCounts = new Map<string, { e: AgentEvent; n: number; first: number; last: number }>();

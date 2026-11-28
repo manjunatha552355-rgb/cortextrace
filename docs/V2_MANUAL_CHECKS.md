@@ -25,3 +25,15 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 | Kill on macOS and Linux (**not yet run**) | On a macOS machine and a Linux machine: `git checkout v2/m2a && npm ci && node --test tests/kill-egress.test.ts`. Then a real agent: `node src/cli.ts engine` in one terminal, start an agent session (Claude Code) in another, find its session id on the Sessions page, `node src/cli.ts sessions kill <id> --reason test` | the process-tree test passes in under 6 s; the agent and all its child processes are gone (`ps -ef | grep claude`); a new session of the same agent is denied for 15 minutes, also after restarting Cortextrace |
 
 `npm test` and `npm run e2e` already run on Windows, macOS and Linux in CI (`.github/workflows/ci.yml`).
+
+## WS-I (SDKs, compliance, marketplace)
+
+| Check | Command / steps | Pass when |
+|---|---|---|
+| Python SDK on Python 3.10+ (skipped here if absent) | `node --test tests/ws-i-sdk.test.ts` on a machine with Python 3.10+ | the Python test runs (not skipped) and passes |
+| Pin the project release key | Generate the release key offline (`npm run pack:tool -- keygen`), add its public key to `PINNED_PUBLISHER_KEYS` in `src/marketplace/service.ts`, sign the first index | a build refuses an index signed by any other key |
+| Marketplace over real https | Host a signed index and pack, set `marketplace.source_url`, Refresh index, Install to dry-run, Promote | install works; a tampered copy is refused |
+| Evidence pack opened by an auditor | Generate a full pack, run `cortextrace compliance verify <dir> --key <pub.json>` on another machine | `ok`; editing any file makes it exit 2 |
+| Large pack notification | Generate a 365-day full pack on a busy device | desktop notification "Evidence pack ready" |
+| Screen reader and keyboard pass of Compliance and Marketplace | VoiceOver or NVDA, Tab through cards, tables and dialogs | every control reachable; status read as text (Met, Partial, Gap) |
+| Framework text review | Have counsel or an auditor compare `src/compliance/frameworks.ts` with the current source texts | mappings confirmed or corrected |

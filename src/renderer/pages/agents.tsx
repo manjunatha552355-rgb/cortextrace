@@ -34,7 +34,7 @@ export function AgentsPage({ nav }: PageProps) {
             <tbody>
               {rows.map((a) => (
                 <tr key={a.agent_id} className="clickable" onClick={() => setSelected(a)} aria-selected={selected?.agent_id === a.agent_id}>
-                  <td><AgentChip type={a.agent_type} /></td>
+                  <td><AgentChip type={a.agent_type} />{a.meta?.sdk && <span className="badge" style={{ marginLeft: 6 }} title={`Reports through the Cortextrace SDK or ingest API${a.version ? `, version ${a.version}` : ''}`}>SDK</span>}</td>
                   <td>{a.running ? <span className="chip"><span className="dot" />Running</span> : a.installed ? <span className="dim">Installed</span> : <span className="muted">Not running</span>}</td>
                   <td className="dim">{a.runtime}</td>
                   <td className="mono dim">{a.version ?? '—'}</td>

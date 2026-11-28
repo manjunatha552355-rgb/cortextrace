@@ -114,3 +114,14 @@ test('pack generation over the control socket, then status, verification and dow
   const bad = await call({ socket: sock }, '/api/v2/control/compliance/soc2/packs', { method: 'POST', token: ctl, body: { from: to, to: from } });
   assert.equal(bad.status, 422);
 });
+
+test('agents that report through the ingest API or an SDK are flagged for the SDK badge; native agents are not', async () => {
+  const tok = rt.engine.tokens.ingest;
+  const r = await call({ port }, '/api/v2/events', { method: 'POST', token: tok, body: [{ agent_type: 'my-sdk-agent', event_type: 'session_started', agent_version: '1.2.3' }] });
+  assert.equal(r.status, 200);
+  await rt.engine.flush();
+  const a = rt.engine.store.listAgents().find((x) => x.agent_type === 'my-sdk-agent')!;
+  assert.equal((a.meta as { sdk?: number }).sdk, 1);
+  assert.equal(a.version, '1.2.3');
+  assert.ok(!rt.engine.store.listAgents().some((x) => x.agent_type !== 'my-sdk-agent' && (x.meta as { sdk?: number }).sdk));
+});

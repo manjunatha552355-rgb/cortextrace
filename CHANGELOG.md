@@ -2,6 +2,14 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 WS-I SDKs, compliance evidence, rule marketplace
+
+### Added
+- Python and TypeScript SDKs (item 35) with framework examples run in CI against a real engine; SDK badge in the Agents screen. See docs/SDK.md.
+- Compliance evidence (item 29): ISO 27001, SOC 2, EU AI Act, NIST AI RMF and DPDP mappings (informational, not legal advice), control status, daily snapshots, gap tasks, signed evidence packs with offline verification (`cortextrace compliance verify`), Compliance screen. See docs/COMPLIANCE.md.
+- Community rule marketplace (item 36): signed rule packs verified against pinned keys, dry-run first install, promotion, revocation, downgrade refusal, `pack:tool` CI tool, Marketplace screen. See docs/MARKETPLACE.md.
+- Config: `marketplace.*`, `compliance.frameworks`. Routes: `/api/v2/compliance/*` and `/api/v2/marketplace/*` (read), `/api/v2/control/{compliance,marketplace}/*` (socket only).
+
 ## [Unreleased] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
