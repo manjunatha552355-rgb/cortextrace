@@ -11,12 +11,28 @@ import { randomId, sha256 } from '../server/crypto.ts';
 import type { Role } from '../src/contracts/fleet.ts';
 import { ed25519FromRaw } from '../src/fleet/envelope.ts';
 import type { KeyObject } from 'node:crypto';
+import type { BlobMeta, BlobStore } from '../src/contracts/storage.ts';
 
 let sharedPki: Promise<{ root: Ca; issuing: Ca }> | null = null;
 const pki = () => (sharedPki ??= (async () => { const root = await createRootCa('Test'); return { root, issuing: await createIssuingCa(root, 'Test') }; })());
 
+/** In-memory BlobStore for tests (no files in the working directory). */
+export class MemoryBlobStore implements BlobStore {
+  readonly worm = false;
+  m = new Map<string, { data: Buffer; meta: BlobMeta }>();
+  put(key: string, data: Uint8Array, o: { content_type?: string; expires_at?: number | null; retain_until?: number | null } = {}) {
+    const meta: BlobMeta = { key, size: data.byteLength, sha256: sha256(Buffer.from(data)), content_type: o.content_type ?? 'application/octet-stream', created_at: Date.now(), expires_at: o.expires_at ?? null, retain_until: o.retain_until ?? null };
+    this.m.set(key, { data: Buffer.from(data), meta });
+    return meta;
+  }
+  get(key: string) { return this.m.get(key) ?? null; }
+  head(key: string) { return this.m.get(key)?.meta ?? null; }
+  delete(key: string) { return this.m.delete(key); }
+  list(prefix: string) { return { items: [...this.m.values()].map((v) => v.meta).filter((x) => x.key.startsWith(prefix)).sort((a, b) => a.key.localeCompare(b.key)), next_cursor: null }; }
+}
+
 export interface Fixture {
-  srv: FleetServer; db: Db; config: ServerConfig; clock: { now: number };
+  srv: FleetServer; db: Db; blobs: MemoryBlobStore; config: ServerConfig; clock: { now: number };
   tenants: { a: string; b: string };
   api(method: string, path: string, o?: { token?: string; key?: string; body?: unknown; device?: Dev; headers?: Record<string, string>; idem?: string | false; cert?: string | null; remote?: string }): Promise<{ status: number; body: any; headers: Record<string, string> }>;
   user(tenant: string, roles: Role[], id?: string, email?: string): Promise<{ token: string; user_id: string }>;
@@ -31,12 +47,13 @@ export async function fixture(over: Record<string, unknown> = {}): Promise<Fixtu
   await db.migrate();
   const config = serverConfigSchema.parse({ tenancy: { mode: 'multi' }, public_url: 'https://fleet.test', data_dir: './data-test', ...over });
   const clock = { now: Date.now() };
-  const srv = await createFleetServer({ config, db, kek: randomBytes(32), now: () => clock.now, pki: await pki(), log: (l, m, d) => { if (process.env.WSC_LOG) console.error(l, m, JSON.stringify(d)); } });
+  const blobs = new MemoryBlobStore();
+  const srv = await createFleetServer({ config, db, blobs, kek: randomBytes(32), now: () => clock.now, pki: await pki(), log: (l, m, d) => { if (process.env.WSC_LOG) console.error(l, m, JSON.stringify(d)); } });
   const mk = (n: string) => srv.tenancy.create(db, { name: n, region: 'eu', parent_tenant_id: null, quotas: {} }, 'test', `t_${n}`);
   const tenants = { a: await mk('a'), b: await mk('b') };
   let n = 0;
   const fx: Fixture = {
-    srv, db, config, clock, tenants,
+    srv, db, blobs, config, clock, tenants,
     async api(method, path, o = {}) {
       const headers: Record<string, string> = { ...(o.headers ?? {}) };
       if (o.token) headers.authorization = `Bearer ${o.token}`;

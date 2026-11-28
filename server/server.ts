@@ -17,6 +17,9 @@ import { commandHandlers } from './routes/commands.ts';
 import { ingest } from './routes/ingest.ts';
 import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
 import { tickAll } from './rollout.ts';
+import { archiveExpiredEvents, sweepArchive } from './archive.ts';
+import { FileBlobStore } from '../src/storage/blobs.ts';
+import type { BlobStore } from '../src/contracts/storage.ts';
 import { randomBytes } from 'node:crypto';
 
 /** Root + issuing CA, keys sealed with the KEK on disk (ponytail: KMS/HSM-held keys replace the sealed files where available). */
@@ -49,7 +52,10 @@ export interface FleetServer {
   stop(): Promise<void>;
 }
 
-export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: Buffer; now?: () => number; log?: ConstructorParameters<typeof FleetApp>[0]['log']; pki?: { root: Ca; issuing: Ca } }): Promise<FleetServer> {
+export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: Buffer; now?: () => number; log?: ConstructorParameters<typeof FleetApp>[0]['log']; pki?: { root: Ca; issuing: Ca }; blobs?: BlobStore }): Promise<FleetServer> {
+  // created lazily: a server that never archives does not need the directory
+  let blobStore: BlobStore | undefined = o.blobs;
+  const blobs = () => (blobStore ??= new FileBlobStore(o.config.storage.object_store.path));
   const pki = o.pki ?? await loadOrCreatePki(o.config.tls.cert_file ? null : join(o.config.data_dir, 'ca'), o.kek);
   const tenancy = new Tenancy(o.kek);
   const app = new FleetApp({ db: o.db, config: o.config, now: o.now, log: o.log });
@@ -87,8 +93,14 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         await q(`UPDATE devices SET protection = 'protected', protection_reason = NULL WHERE protection = 'degraded' AND protection_reason LIKE 'silent%' AND last_seen >= $1`, [now - 15 * 60_000]);
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
-        await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);
+        if (!o.config.retention.archive_events) await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);
       });
+      if (o.config.retention.archive_events) {
+        // item 21: export, verify, then delete (never delete first)
+        const r = await archiveExpiredEvents({ db: o.db, tenancy, blobs: blobs(), tenantId: t, cutoff: now - o.config.retention.events_days * 86_400_000, now, archiveDays: o.config.retention.archive_days });
+        if (r.failed) { app.metrics.errors++; app.log('error', 'event archive failed; rows kept', { tenant_id: t }); }
+        await sweepArchive(blobs(), t, now);
+      }
     }
     await o.db.tx('', (q) => q('DELETE FROM auth_states WHERE created_at < $1', [now - 600_000]));
   };

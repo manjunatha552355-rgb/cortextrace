@@ -42,6 +42,10 @@ export class Tenancy {
     return unseal(this.kek, r.dek_sealed, `dek:${tenantId}`);
   }
 
+  /** Seals bytes with the tenant data key (archives, evidence): destroying the key (shred) makes them unreadable. */
+  async sealBytes(q: Q, tenantId: string, plain: Buffer, purpose: string): Promise<string> { return seal(await this.dek(q, tenantId), plain, `blob:${tenantId}:${purpose}`); }
+  async openBytes(q: Q, tenantId: string, sealed: string, purpose: string): Promise<Buffer> { return unseal(await this.dek(q, tenantId), sealed, `blob:${tenantId}:${purpose}`); }
+
   async rotateSigningKey(q: Q, tenantId: string, dek?: Buffer) {
     const d = dek ?? await this.dek(q, tenantId);
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
