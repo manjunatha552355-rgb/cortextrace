@@ -57,6 +57,8 @@ export interface EngineOptions {
   headless?: boolean;
   /** registry, OSV and threat-intel fetches (tests inject an offline or scripted fetcher) */
   supplyFetch?: (url: string, init?: RequestInit) => Promise<Response>;
+  /** tests only: extra CA (PEM) trusted by the pinned registry fetcher */
+  supplyPinCa?: string;
   /** signature tool runner for agent identity checks (tests) */
   identityExec?: (file: string, args: string[]) => Promise<string>;
 }
@@ -239,7 +241,7 @@ export class Engine extends EventEmitter {
       warn: (c, m, meta) => this.log.warn(c, m, meta),
       stopped: () => this.stopped,
       learnedHosts: (t) => this.egress.learned(t).map((l) => l.host),
-      fetch: opts.supplyFetch, identityExec: opts.identityExec,
+      fetch: opts.supplyFetch, pinCa: opts.supplyPinCa, identityExec: opts.identityExec,
     });
   }
 
