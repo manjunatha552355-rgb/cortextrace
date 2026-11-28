@@ -7,7 +7,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, agentName, fmtDateTime, type EventRow } from '../lib.ts';
 import { ipcMessage } from '../ui.tsx';
 import {
-  Card, AlertLines, AttackChainView, ReplayPlayer, SeverityLabel, Time, Skeleton, StateView, Tabs, useConfirm, saveFile, stamp, supportId, t, waitTime,
+  Card, AlertLines, AttackChainView, ReplayPlayer, SeverityLabel, Time, Skeleton, StateView, Tabs, useConfirm, saveFile, stamp, supportId, t, waitTime, type StringKey,
   groupStatus, toAlertStatus, STATUS_LABEL, LOCAL_STATUSES, slaStatus, incidentMarkdown, type IncidentStatus,
 } from '../ui.tsx';
 import type { Detection } from '../../core/schema.ts';
@@ -17,9 +17,9 @@ type Note = { ts: number; text: string };
 const loadNotes = (id: string): Note[] => { try { return (JSON.parse(localStorage.getItem(NOTES_KEY) ?? '{}') as Record<string, Note[]>)[id] ?? []; } catch { return []; } };
 const saveNotes = (id: string, n: Note[]) => { let all: Record<string, Note[]> = {}; try { all = JSON.parse(localStorage.getItem(NOTES_KEY) ?? '{}'); } catch { /* start fresh */ } all[id] = n; localStorage.setItem(NOTES_KEY, JSON.stringify(all)); };
 
-const UNAVAILABLE: [string, string][] = [
-  ['Isolate device', 'Needs the endpoint sensor in privileged mode (item 70).'], ['Revoke tokens', 'Needs the fleet server (item 25).'], ['Rotate credential', 'Needs a vault connector (item 7).'],
-  ['Disable user', 'Needs the fleet server and an identity provider (item 25).'], ['Roll back files', 'Needs the endpoint sensor (item 71).'], ['Create ticket', 'Needs a ticketing connector (item 20).'],
+const UNAVAILABLE: [StringKey, StringKey][] = [
+  ['incident.na.isolate', 'incident.na.isolate_why'], ['incident.na.revoke', 'incident.na.revoke_why'], ['incident.na.rotate', 'incident.na.rotate_why'],
+  ['incident.na.disable', 'incident.na.disable_why'], ['incident.na.rollback', 'incident.na.rollback_why'], ['incident.na.ticket', 'incident.na.ticket_why'],
 ];
 
 export function IncidentPage({ route, nav }: PageProps) {
@@ -41,7 +41,7 @@ export function IncidentPage({ route, nav }: PageProps) {
 
   if (alertsQ.error && !alertsQ.data) return <StateView state={{ kind: 'error', message: alertsQ.error, support_id: supportId(alertsQ.error), onRetry: () => { void alertsQ.refetch(); } }}>{null}</StateView>;
   if (!alertsQ.data) return <Skeleton rows={6} />;
-  if (!alerts.length) return <StateView state={{ kind: 'empty', title: 'This incident was not found. It may have been removed by the retention policy.', cta: { label: 'Back to incidents', onClick: () => nav('threats') } }}>{null}</StateView>;
+  if (!alerts.length) return <StateView state={{ kind: 'empty', title: t('incident.not_found'), cta: { label: t('incident.back'), onClick: () => nav('threats') } }}>{null}</StateView>;
 
   const top = alerts.reduce((x, y) => (['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].indexOf(y.severity) > ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].indexOf(x.severity) ? y : x));
   const status = groupStatus(alerts);
@@ -64,21 +64,21 @@ export function IncidentPage({ route, nav }: PageProps) {
     setMsg(null);
     try {
       for (const al of alerts) await invoke('alert.status', { alert_id: al.alert_id, status: a, reason: resolution.trim() });
-      setActions((x) => [...x, { ts: Date.now(), action: `status: ${STATUS_LABEL[pick as IncidentStatus]}`, by: 'you', reason: resolution.trim() }]);
+      setActions((x) => [...x, { ts: Date.now(), action: t('incident.action_status', { status: STATUS_LABEL[pick as IncidentStatus] }), by: 'you', reason: resolution.trim() }]);
       setPick(''); setResolution(''); await alertsQ.refetch();
     } catch (e) { setMsg(ipcMessage(e)); }
   };
   const kill = async () => {
     if (!sessionId) return;
-    const reason = await confirm.ask({ title: 'Kill this session', impact: [`The agent process tree of session ${sessionId} is stopped.`, 'Unsaved work in that session is lost.'], reasonRequired: true, confirmLabel: 'Kill session', destructive: true });
+    const reason = await confirm.ask({ title: t('incident.kill_title'), impact: [t('incident.kill_impact1', { id: sessionId }), t('incident.kill_impact2')], reasonRequired: true, confirmLabel: t('incident.kill'), destructive: true });
     if (reason == null) return;
-    try { await invoke('session.kill', { session_id: sessionId, reason, confirm: true }); setActions((x) => [...x, { ts: Date.now(), action: 'session.kill', by: 'you', reason }]); setMsg('Session killed. Recorded in the audit log.'); }
+    try { await invoke('session.kill', { session_id: sessionId, reason, confirm: true }); setActions((x) => [...x, { ts: Date.now(), action: 'session.kill', by: 'you', reason }]); setMsg(t('incident.killed')); }
     catch (e) { setMsg(ipcMessage(e)); }
   };
   const addNote = () => { if (!draft.trim()) return; const n = [...notes, { ts: Date.now(), text: draft.trim() }]; setNotes(n); saveNotes(id, n); setDraft(''); };
   const exportMd = () => void saveFile(`incident-${id.slice(0, 8)}-${stamp()}.md`, incidentMarkdown({
     id, title: top.title, severity: top.severity, status, first_ts: first, last_ts: last,
-    summary: { what: top.title, why: det?.reason ?? 'See the timeline.', next: det?.recommended_action ?? 'Review the activity and decide.' },
+    summary: { what: top.title, why: det?.reason ?? t('incident.see_timeline'), next: det?.recommended_action ?? t('incident.review_decide') },
     timeline: events.map((e) => ({ ts: e.timestamp, type: e.event_type, severity: e.severity, summary: e.summary ?? '' })), actions, notes,
   }), 'text/markdown');
 
@@ -86,66 +86,66 @@ export function IncidentPage({ route, nav }: PageProps) {
     <div className="grid" style={{ gap: 14 }}>
       <Card>
         <div className="entity-h">
-          <div><div className="muted entity-kind">incident · <span className="mono">{id}</span></div><h2>{top.title}{alerts.length > 1 && <span className="muted"> + {alerts.length - 1} related</span>}</h2></div>
+          <div><div className="muted entity-kind">{t('incident.kind')} · <span className="mono">{id}</span></div><h2>{top.title}{alerts.length > 1 && <span className="muted"> {t('incident.related', { count: alerts.length - 1 })}</span>}</h2></div>
           <SeverityLabel s={top.severity} />
           <div className="grow" />
-          <button className="btn sm" onClick={() => nav('threats')}>All incidents</button>
+          <button className="btn sm" onClick={() => nav('threats')}>{t('incident.all')}</button>
         </div>
         <dl className="kv" style={{ gridTemplateColumns: '110px 1fr 110px 1fr' }}>
           <dt>{t('incident.status')}</dt><dd>{STATUS_LABEL[status]}</dd>
-          <dt>{t('incident.owner')}</dt><dd>You (this device)</dd>
+          <dt>{t('incident.owner')}</dt><dd>{t('incident.owner_you')}</dd>
           <dt>{t('incident.sla')}</dt>
-          <dd>{sla.state === 'none' ? 'No acknowledge target' : sla.state === 'met' ? 'Acknowledged in time' : sla.state === 'running' ? `Acknowledge within ${waitTime(sla.remaining_ms)}` : <strong style={{ color: 'var(--sev-critical-text)' }}>{t('incident.sla_breached')}{acked == null ? `: ${waitTime(-sla.remaining_ms)} over` : ''}</strong>}</dd>
-          <dt>Agent</dt><dd>{agentName(top.agent_type)}</dd>
-          <dt>First seen</dt><dd>{fmtDateTime(first)}</dd><dt>{t('incident.ticket')}</dt><dd className="muted">No ticket connector</dd>
+          <dd>{sla.state === 'none' ? t('incident.sla_none') : sla.state === 'met' ? t('incident.sla_met') : sla.state === 'running' ? t('incident.sla_running', { wait: waitTime(sla.remaining_ms) }) : <strong style={{ color: 'var(--sev-critical-text)' }}>{t('incident.sla_breached')}{acked == null ? t('incident.sla_over', { wait: waitTime(-sla.remaining_ms) }) : ''}</strong>}</dd>
+          <dt>{t('home.col.agent')}</dt><dd>{agentName(top.agent_type)}</dd>
+          <dt>{t('home.col.first_seen')}</dt><dd>{fmtDateTime(first)}</dd><dt>{t('incident.ticket')}</dt><dd className="muted">{t('incident.no_ticket')}</dd>
         </dl>
       </Card>
 
-      <AlertLines severity={top.severity} at={last} what={det?.rule_name ?? top.title} why={det?.reason ?? 'Detections for this incident are listed in the timeline.'}
+      <AlertLines severity={top.severity} at={last} what={det?.rule_name ?? top.title} why={det?.reason ?? t('incident.dets_in_timeline')}
         evidence={det?.evidence.slice(0, 3).map((e, i) => ({ label: e.slice(0, 60), href: `#/incident?id=${id}&e=${i}` }))}
-        next={[{ id: 'rec', label: det?.recommended_action ?? 'Review the timeline', onClick: () => setTab('timeline') }, ...(sessionId ? [{ id: 'kill', label: 'Kill session', kind: 'danger' as const, onClick: () => void kill() }] : [])]} />
+        next={[{ id: 'rec', label: det?.recommended_action ?? t('incident.review_timeline'), onClick: () => setTab('timeline') }, ...(sessionId ? [{ id: 'kill', label: t('incident.kill'), kind: 'danger' as const, onClick: () => void kill() }] : [])]} />
       {msg && <div className="banner" role="status">{msg}</div>}
 
       <div className="grid cols-3" style={{ alignItems: 'start' }}>
         <div className="span-2" style={{ minWidth: 0 }}>
-          <Tabs idPrefix="incident" label="Incident views" active={tab} onChange={setTab} tabs={[{ id: 'chain', label: t('chain.title') }, { id: 'replay', label: t('replay.title') }, { id: 'timeline', label: t('incident.timeline') }]} />
+          <Tabs idPrefix="incident" label={t('incident.views')} active={tab} onChange={setTab} tabs={[{ id: 'chain', label: t('chain.title') }, { id: 'replay', label: t('replay.title') }, { id: 'timeline', label: t('incident.timeline') }]} />
           <div role="tabpanel" id="incident-panel" aria-labelledby={`incident-tab-${tab}`} tabIndex={0}>
-            {!sessionId ? <div className="state"><h4>This incident has no session to build a chain from.</h4></div> : eventsQ.error ? <StateView state={{ kind: 'error', message: eventsQ.error, support_id: supportId(eventsQ.error), onRetry: () => { void eventsQ.refetch(); } }}>{null}</StateView> : !eventsQ.data ? <Skeleton /> : tab === 'chain'
+            {!sessionId ? <div className="state"><h4>{t('incident.no_session')}</h4></div> : eventsQ.error ? <StateView state={{ kind: 'error', message: eventsQ.error, support_id: supportId(eventsQ.error), onRetry: () => { void eventsQ.refetch(); } }}>{null}</StateView> : !eventsQ.data ? <Skeleton /> : tab === 'chain'
               ? <AttackChainView events={events as any} onOpenEvent={(eid) => nav('timeline', { event_id: eid })} title={`${t('chain.title')}: ${top.title}`} />
               : tab === 'replay' ? <ReplayPlayer events={events as any} onOpenEvent={(eid) => nav('timeline', { event_id: eid })} />
               : (
-                <Card flush><table className="table"><caption className="sr-only">{t('incident.timeline')}</caption><thead><tr><th>Time</th><th>Type</th><th>Severity</th><th>Summary</th></tr></thead>
-                  <tbody>{events.map((e) => <tr key={e.event_id} style={e.event_type === 'security_detection' ? { background: 'var(--accent-soft)' } : undefined}><td className="num dim"><Time ts={e.timestamp} mode="exact" /></td><td>{e.event_type.replace(/_/g, ' ')}{e.event_type === 'security_detection' ? ' (pinned)' : ''}</td><td>{e.severity !== 'INFO' ? <SeverityLabel s={e.severity} compact /> : <span className="muted">—</span>}</td><td className="mono ellipsis" title={e.summary ?? ''}>{e.summary}</td></tr>)}
-                    {!events.length && <tr><td colSpan={4} className="muted">No events recorded for this session.</td></tr>}</tbody></table></Card>
+                <Card flush><table className="table"><caption className="sr-only">{t('incident.timeline')}</caption><thead><tr><th>{t('live.col.time')}</th><th>{t('live.col.type')}</th><th>{t('home.col.severity')}</th><th>{t('live.col.summary')}</th></tr></thead>
+                  <tbody>{events.map((e) => <tr key={e.event_id} style={e.event_type === 'security_detection' ? { background: 'var(--accent-soft)' } : undefined}><td className="num dim"><Time ts={e.timestamp} mode="exact" /></td><td>{e.event_type.replace(/_/g, ' ')}{e.event_type === 'security_detection' ? ` ${t('incident.pinned')}` : ''}</td><td>{e.severity !== 'INFO' ? <SeverityLabel s={e.severity} compact /> : <span className="muted">—</span>}</td><td className="mono ellipsis" title={e.summary ?? ''}>{e.summary}</td></tr>)}
+                    {!events.length && <tr><td colSpan={4} className="muted">{t('incident.no_events')}</td></tr>}</tbody></table></Card>
               )}
           </div>
         </div>
         <div className="grid" style={{ gap: 14, minWidth: 0 }}>
           <Card title={t('incident.response')}>
             <div className="grid" style={{ gap: 8 }}>
-              {sessionId && <button className="btn danger" onClick={() => void kill()}>Kill session</button>}
+              {sessionId && <button className="btn danger" onClick={() => void kill()}>{t('incident.kill')}</button>}
               <label className="dim" htmlFor="inc-status">{t('incident.status')}</label>
               <select id="inc-status" className="input" value={pick} onChange={(e) => setPick(e.target.value as IncidentStatus | '')}>
-                <option value="">Change status…</option>{LOCAL_STATUSES.filter((s) => s !== status).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+                <option value="">{t('incident.change_status')}</option>{LOCAL_STATUSES.filter((s) => s !== status).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
               </select>
               {pick && <>
                 <label className="dim" htmlFor="inc-res">{t('incident.resolution_note')}</label>
                 <textarea id="inc-res" className="input" rows={2} maxLength={2000} value={resolution} onChange={(e) => setResolution(e.target.value)} />
-                <button className="btn primary" disabled={!resolution.trim()} onClick={() => void changeStatus()}>Save status</button>
+                <button className="btn primary" disabled={!resolution.trim()} onClick={() => void changeStatus()}>{t('incident.save_status')}</button>
               </>}
-              <div className="section-title" style={{ margin: '8px 0 0' }}>Not available on this device</div>
-              <ul className="tight">{UNAVAILABLE.map(([n, why]) => <li key={n}><span className="dim">{n}</span>: <span className="muted">{why}</span></li>)}</ul>
+              <div className="section-title" style={{ margin: '8px 0 0' }}>{t('incident.na_title')}</div>
+              <ul className="tight">{UNAVAILABLE.map(([n, why]) => <li key={n}><span className="dim">{t(n)}</span>: <span className="muted">{t(why)}</span></li>)}</ul>
               <div className="toolbar" style={{ marginBottom: 0 }}><button className="btn sm" onClick={exportMd}>{t('incident.export_md')}</button><button className="btn sm" onClick={() => window.print()}>{t('incident.export_pdf')}</button></div>
             </div>
           </Card>
           <Card title={t('incident.entities')}>
             <dl className="kv" style={{ gridTemplateColumns: '90px 1fr' }}>
-              <dt>Users</dt><dd>{entities.users.join(', ') || '—'}</dd><dt>Workspaces</dt><dd className="mono">{entities.workspaces.join(', ') || '—'}</dd>
-              <dt>Files</dt><dd className="mono">{entities.files.join('\n') || '—'}</dd><dt>Destinations</dt><dd className="mono">{entities.hosts.join(', ') || '—'}</dd>
+              <dt>{t('incident.ent.users')}</dt><dd>{entities.users.join(', ') || '—'}</dd><dt>{t('incident.ent.workspaces')}</dt><dd className="mono">{entities.workspaces.join(', ') || '—'}</dd>
+              <dt>{t('incident.ent.files')}</dt><dd className="mono">{entities.files.join('\n') || '—'}</dd><dt>{t('incident.ent.destinations')}</dt><dd className="mono">{entities.hosts.join(', ') || '—'}</dd>
             </dl>
           </Card>
-          <Card title={t('incident.notes')} sub="stored on this device">
-            <ul className="tight">{notes.map((n) => <li key={n.ts}><span className="muted"><Time ts={n.ts} /></span> {n.text}</li>)}{!notes.length && <li className="muted" style={{ listStyle: 'none' }}>No notes yet.</li>}</ul>
+          <Card title={t('incident.notes')} sub={t('incident.stored_local')}>
+            <ul className="tight">{notes.map((n) => <li key={n.ts}><span className="muted"><Time ts={n.ts} /></span> {n.text}</li>)}{!notes.length && <li className="muted" style={{ listStyle: 'none' }}>{t('incident.no_notes')}</li>}</ul>
             <label className="sr-only" htmlFor="inc-note">{t('incident.add_note')}</label>
             <textarea id="inc-note" className="input" rows={2} maxLength={2000} value={draft} onChange={(e) => setDraft(e.target.value)} style={{ width: '100%', marginTop: 8 }} />
             <button className="btn sm" style={{ marginTop: 6 }} disabled={!draft.trim()} onClick={addNote}>{t('incident.add_note')}</button>

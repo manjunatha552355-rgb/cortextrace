@@ -35,7 +35,7 @@ export function ReportsPage(_: PageProps) {
     try { history = (JSON.parse(localStorage.getItem('ct.posture.history') ?? '[]') as { at: number; score: number }[]).filter((h) => h.at >= now - days * DAY); } catch { /* no history */ }
     const m = median(resp);
     return buildReport({
-      type, period: { from: now - days * DAY, to: now }, generated_at: now, posture, posture_trend: history, scope: 'This device',
+      type, period: { from: now - days * DAY, to: now }, generated_at: now, posture, posture_trend: history, scope: t('report.scope_device'),
       incidents: { total: groups.size, by_severity: by, median_response_minutes: m == null ? null : Math.round(m) },
       adoption: { agents: agents.data.length, sessions: ov.data.kpis.sessions, users: null }, shadow_ai: agents.data.filter((a) => a.trust !== 'trusted').length,
       blocked: (denied.data?.items ?? []).filter((x) => x.ts >= now - days * DAY).length,
@@ -48,11 +48,11 @@ export function ReportsPage(_: PageProps) {
   return (
     <div className="grid" style={{ gap: 14 }}>
       <div className="toolbar no-print">
-        <Segmented label="Report type" value={type} onChange={setType} options={REPORT_TYPES.map((x) => ({ id: x.id, label: x.label }))} />
+        <Segmented label={t('report.type')} value={type} onChange={setType} options={REPORT_TYPES.map((x) => ({ id: x.id, label: x.label }))} />
         <div className="grow" />
         <button className="btn sm" onClick={() => void saveFile(`${name}.md`, reportMarkdown(report), 'text/markdown')}>{t('report.md')}</button>
         <button className="btn sm" onClick={() => void saveFile(`${name}.csv`, reportCsv(report), 'text/csv')}>{t('report.csv')}</button>
-        <button className="btn sm" onClick={() => void saveFile(`${name}.html`, reportHtml(report), 'text/html')}>Print layout (HTML)</button>
+        <button className="btn sm" onClick={() => void saveFile(`${name}.html`, reportHtml(report), 'text/html')}>{t('report.html')}</button>
         <button className="btn sm primary" onClick={() => window.print()}>{t('report.pdf')}</button>
       </div>
       <div className="grid cols-3" style={{ alignItems: 'start' }}>
@@ -61,8 +61,8 @@ export function ReportsPage(_: PageProps) {
           {report.sections.map((s) => <section key={s.heading}><h2>{s.heading}</h2><ul>{s.lines.map((l) => <li key={l}>{l}</li>)}</ul></section>)}
         </article>
         <div className="grid no-print" style={{ gap: 14 }}>
-          <Card title={t('report.schedule')} sub="needs the fleet server"><p className="dim" style={{ margin: 0 }}>Scheduled delivery by email or shared drive, PowerPoint (PPTX) export, tenant branding and the history of sent reports are part of the fleet server (items 61 and 14). On this device you can export the report now.</p></Card>
-          <Card title="What the report never contains"><p className="dim" style={{ margin: 0 }}>Raw commands, file contents, secrets or personal data. Only counts, rule names and plain-language lines.</p></Card>
+          <Card title={t('report.schedule')} sub={t('report.needs_fleet')}><p className="dim" style={{ margin: 0 }}>{t('report.schedule_body')}</p></Card>
+          <Card title={t('report.never')}><p className="dim" style={{ margin: 0 }}>{t('report.never_body')}</p></Card>
         </div>
       </div>
     </div>

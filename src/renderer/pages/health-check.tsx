@@ -23,12 +23,12 @@ export function HealthCheck({ nav }: { nav: PageProps['nav'] }) {
   const p = healthProgress(items);
   const runTest = async () => {
     setTest({ state: 'running' });
-    try { const r = await invoke<{ session_id: string; approval: boolean }>('selftest.run'); setTest({ state: 'done', text: `${t('onboarding.selftest_done')}${r.approval ? ' Answer the demo approval when it appears.' : ' The gate only observes, so no demo approval is held.'}` }); }
+    try { const r = await invoke<{ session_id: string; approval: boolean }>('selftest.run'); setTest({ state: 'done', text: `${t('onboarding.selftest_done')}${r.approval ? ` ${t('health.demo_approval')}` : ` ${t('health.demo_observe')}`}` }); }
     catch (e) { setTest({ state: 'error', text: ipcMessage(e) }); }
   };
   return (
-    <Card title={t('health.title')} sub={`${p.done} of ${p.total} checks fine`} right={<button className="btn sm" disabled={test.state === 'running'} onClick={() => void runTest()}>{t('onboarding.selftest')}</button>}>
-      <progress className="sr-only" max={p.total} value={p.done} aria-label="Health checks passing" />
+    <Card title={t('health.title')} sub={t('health.progress', { done: p.done, total: p.total })} right={<button className="btn sm" disabled={test.state === 'running'} onClick={() => void runTest()}>{t('onboarding.selftest')}</button>}>
+      <progress className="sr-only" max={p.total} value={p.done} aria-label={t('health.passing')} />
       {test.state === 'done' && <div className="banner" role="status">{test.text}</div>}
       {test.state === 'error' && <div className="banner warn" role="alert">{test.text}</div>}
       <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>

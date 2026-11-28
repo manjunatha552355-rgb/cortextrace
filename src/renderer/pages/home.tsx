@@ -20,17 +20,17 @@ function useLayout() {
 }
 
 function TrendLine({ history }: { history: PostureSnapshot[] }) {
-  if (history.length < 2) return <div className="muted">Not enough history yet: the trend appears after a few hours of use.</div>;
+  if (history.length < 2) return <div className="muted">{t('home.trend_short')}</div>;
   const w = 480, h = 110, t0 = history[0]!.at, t1 = history[history.length - 1]!.at;
   const pts = history.map((p) => `${((p.at - t0) / Math.max(1, t1 - t0)) * (w - 20) + 10},${h - 10 - (p.score / 100) * (h - 20)}`).join(' ');
   return (
     <figure style={{ margin: 0 }}>
-      <svg viewBox={`0 0 ${w} ${h}`} className="trend" role="img" aria-label={`Posture trend, ${history.length} points, from ${history[0]!.score} to ${history[history.length - 1]!.score}`}>
+      <svg viewBox={`0 0 ${w} ${h}`} className="trend" role="img" aria-label={t('home.trend_label', { count: history.length, from: history[0]!.score, to: history[history.length - 1]!.score })}>
         {[50, 70, 90].map((y) => <line key={y} x1="10" x2={w - 10} y1={h - 10 - (y / 100) * (h - 20)} y2={h - 10 - (y / 100) * (h - 20)} stroke="var(--grid)" strokeDasharray="3 3" />)}
         <polyline points={pts} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />
         {history.map((p, i) => <circle key={i} cx={((p.at - t0) / Math.max(1, t1 - t0)) * (w - 20) + 10} cy={h - 10 - (p.score / 100) * (h - 20)} r="2.5" fill="var(--accent)" />)}
       </svg>
-      <figcaption className="muted" style={{ fontSize: 12 }}>{new Date(t0).toLocaleDateString()} to {new Date(t1).toLocaleDateString()}, dashed lines at 50, 70 and 90.</figcaption>
+      <figcaption className="muted" style={{ fontSize: 12 }}>{t('home.trend_caption', { from: new Date(t0).toLocaleDateString(), to: new Date(t1).toLocaleDateString() })}</figcaption>
     </figure>
   );
 }
@@ -66,8 +66,8 @@ export function HomePage({ nav }: PageProps) {
   const tileBody: Record<TileId, () => ReactNode> = {
     incidents: () => <Stat label={t('home.tiles.incidents')} value={incidents.length} hint={<>{(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((s) => <span key={s} style={{ marginRight: 8 }}>{SEVERITY[s].label} {bySev(s)}</span>)}</>} onClick={() => nav('threats')} />,
     approvals: () => <Stat label={t('home.tiles.approvals')} value={(pending.data ?? []).length} hint={pending.data?.length ? t('home.oldest_wait', { wait: waitTime(now - oldest) }) : t('home.none_waiting')} onClick={() => nav('approvals')} />,
-    sessions: () => <Stat label={t('home.tiles.sessions')} value={ov.data?.kpis.active_sessions ?? '—'} hint={ov.data ? `${ov.data.kpis.active_agents} active agents` : undefined} onClick={() => nav('sessions')} />,
-    blocked: () => <Stat label={t('home.tiles.blocked')} value={decisions.error ? '—' : blocked24} hint="denied by the gate" onClick={() => nav('decisions')} />,
+    sessions: () => <Stat label={t('home.tiles.sessions')} value={ov.data?.kpis.active_sessions ?? '—'} hint={ov.data ? t('home.active_agents', { count: ov.data.kpis.active_agents }) : undefined} onClick={() => nav('sessions')} />,
+    blocked: () => <Stat label={t('home.tiles.blocked')} value={decisions.error ? '—' : blocked24} hint={t('home.denied_by_gate')} onClick={() => nav('decisions')} />,
   };
   const tileQuery: Record<TileId, { error: string | null }> = { incidents: alerts, approvals: pending, sessions: ov, blocked: decisions };
   const sevData = (ov.data?.severity_series ?? []).map((d: any) => ({ ...d, series: SEVERITIES[d.series as number] }));
@@ -79,8 +79,8 @@ export function HomePage({ nav }: PageProps) {
     <div className="grid" style={{ gap: 14 }}>
       {empty && (
         <Card><div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ flex: 1 }}><strong>No agent activity yet.</strong><div className="dim">Connect your agents and run the safe self-test to see CorteXtrace work.</div></div>
-          <button className="btn primary" onClick={() => nav('health')}>Open the health check</button>
+          <div style={{ flex: 1 }}><strong>{t('home.empty_title')}</strong><div className="dim">{t('home.empty_body')}</div></div>
+          <button className="btn primary" onClick={() => nav('health')}>{t('home.open_health')}</button>
         </div></Card>
       )}
       <Card>
@@ -90,7 +90,7 @@ export function HomePage({ nav }: PageProps) {
             <h2 style={{ margin: 0, fontSize: 15 }}>{t('home.posture')}</h2>
             <div>{d1 == null ? t('home.no_history') : t('home.since_yesterday', { delta: signed(d1) })}<span aria-hidden="true"> {d1 == null ? '' : d1 > 0 ? '↑' : d1 < 0 ? '↓' : '→'}</span></div>
             <div className="dim">{d7 == null ? t('home.no_history') : t('home.since_week', { delta: signed(d7) })}</div>
-            <div className="muted" style={{ fontSize: 12 }}>Local estimate for this device · weights {posture.weights_version}</div>
+            <div className="muted" style={{ fontSize: 12 }}>{t('home.local_estimate', { version: posture.weights_version })}</div>
           </div>
           <section aria-label={t('home.top_actions')} style={{ flex: 1, minWidth: 280 }}>
             <h3 style={{ margin: '0 0 4px', fontSize: 13 }}>{t('home.top_actions')}</h3>
@@ -118,24 +118,24 @@ export function HomePage({ nav }: PageProps) {
       </div>
 
       <div className="grid cols-2">
-        <Card title={t('home.chart.detections')} sub="last 30 days">
+        <Card title={t('home.chart.detections')} sub={t('home.last_30')}>
           {ov.error ? <div className="dim" role="alert">{t('home.tile_error')}</div> : !ov.data ? <Skeleton rows={3} /> : (
             <StackedColumns data={sevData} from={ov.data.range.from} to={ov.data.range.to} bucketMs={ov.data.range.bucket_ms} height={150} order={['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']} color={(k) => SEVERITY[k as 'HIGH']?.color ?? seriesColor(k, 'severity')} />
           )}
         </Card>
-        <Card title={t('home.chart.trend')} sub="up to 90 days"><TrendLine history={history} /></Card>
+        <Card title={t('home.chart.trend')} sub={t('home.up_to_90')}><TrendLine history={history} /></Card>
       </div>
 
       <div className="grid cols-2">
         <Card title={t('home.latest_alerts')} flush>
-          {!crit.length ? <div className="empty"><h4>No critical or high alerts</h4></div> : (
-            <table className="table"><caption className="sr-only">{t('home.latest_alerts')}</caption><thead><tr><th>Severity</th><th>Alert</th><th>When</th></tr></thead>
+          {!crit.length ? <div className="empty"><h4>{t('home.no_alerts')}</h4></div> : (
+            <table className="table"><caption className="sr-only">{t('home.latest_alerts')}</caption><thead><tr><th>{t('home.col.severity')}</th><th>{t('home.col.alert')}</th><th>{t('home.col.when')}</th></tr></thead>
               <tbody>{crit.map((a) => <tr key={a.alert_id} className="clickable" onClick={() => nav('threats')}><td><SeverityLabel s={a.severity} /></td><td className="ellipsis">{a.title}</td><td className="dim"><Time ts={a.last_ts} /></td></tr>)}</tbody></table>
           )}
         </Card>
         <Card title={t('home.new_agents')} flush>
-          {!newAgents.length ? <div className="empty"><h4>Nothing new in the last 7 days</h4></div> : (
-            <table className="table"><caption className="sr-only">{t('home.new_agents')}</caption><thead><tr><th>Agent</th><th>First seen</th><th>Trust</th></tr></thead>
+          {!newAgents.length ? <div className="empty"><h4>{t('home.nothing_new')}</h4></div> : (
+            <table className="table"><caption className="sr-only">{t('home.new_agents')}</caption><thead><tr><th>{t('home.col.agent')}</th><th>{t('home.col.first_seen')}</th><th>{t('home.col.trust')}</th></tr></thead>
               <tbody>{newAgents.map((a) => <tr key={a.agent_id} className="clickable" onClick={() => nav('agents')}><td>{agentName(a.agent_type)}</td><td className="dim">{fmtAgo(a.first_seen)}</td><td>{a.trust}</td></tr>)}</tbody></table>
           )}
         </Card>

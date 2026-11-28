@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { useQuery, useStream, agentName, fmtTimeMs, TYPE_LABEL, SEVERITIES, sevRank, type EventRow } from '../lib.ts';
 import { SevBadge, AgentChip, EventInspector, VirtualList, SearchInput, Segmented, Empty, ipcMessage } from '../ui.tsx';
-import { LiveIndicator, SavedViews, StateView, Skeleton, useConfirm, toCsv, toJson, saveFile, stamp, t, type SavedView } from '../ui.tsx';
+import { LiveIndicator, SavedViews, StateView, Skeleton, useConfirm, toCsv, toJson, saveFile, stamp, t, type SavedView, type StringKey } from '../ui.tsx';
 import { invoke } from '../lib.ts';
 import type { Severity } from '../../core/schema.ts';
 
@@ -13,7 +13,7 @@ const LIVE_CAP = 5000;
 /** At most this many rows are rendered per stream batch (about one second); the rest are counted, not drawn. */
 const BATCH_CAP = 200;
 const VIEWS_KEY = 'ct.live.views';
-const DECISION_TEXT: Record<string, string> = { allow: 'Allowed', deny: 'Denied', ask: 'Asked', none: '' };
+const DECISION_TEXT: Record<string, StringKey | ''> = { allow: 'live.decision.allow', deny: 'live.decision.deny', ask: 'live.decision.ask', none: '' };
 const loadViews = (): SavedView[] => { try { return JSON.parse(localStorage.getItem(VIEWS_KEY) ?? '[]'); } catch { return []; } };
 
 interface Row { key: string; e: EventRow; count: number; sev: Severity }
@@ -89,9 +89,9 @@ export function LivePage({ nav, route }: PageProps) {
   };
   const kill = async (e: EventRow) => {
     if (!e.session_id) return;
-    const reason = await confirm.ask({ title: 'Kill this session', impact: [`The agent process tree of session ${e.session_id} is stopped.`], reasonRequired: true, confirmLabel: 'Kill session', destructive: true });
+    const reason = await confirm.ask({ title: t('incident.kill_title'), impact: [t('incident.kill_impact1', { id: e.session_id })], reasonRequired: true, confirmLabel: t('incident.kill'), destructive: true });
     if (reason == null) return;
-    try { await invoke('session.kill', { session_id: e.session_id, reason, confirm: true }); setMsg('Session killed. Recorded in the audit log.'); setSelected(null); } catch (err) { setMsg(ipcMessage(err)); }
+    try { await invoke('session.kill', { session_id: e.session_id, reason, confirm: true }); setMsg(t('incident.killed')); setSelected(null); } catch (err) { setMsg(ipcMessage(err)); }
   };
   const host = selected ? String((selected.payload as any)?.host ?? '') : '';
   const saveView = async (v: Omit<SavedView, 'id'>) => { const n = [...views, { ...v, id: `v${Date.now()}` }]; setViews(n); localStorage.setItem(VIEWS_KEY, JSON.stringify(n)); };
@@ -103,22 +103,22 @@ export function LivePage({ nav, route }: PageProps) {
 
   return (
     <>
-      <div className="toolbar" role="search" aria-label="Filter the live feed">
+      <div className="toolbar" role="search" aria-label={t('live.filter_feed')}>
         <LiveIndicator connected paused={isPaused} buffered={buffered} onTogglePause={() => (isPaused ? resume() : setPaused(true))} />
-        <SearchInput value={search} onChange={setSearch} placeholder="Filter summary, type, user, session" />
-        <select className="input" value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent filter">
-          <option value="all">All agents</option>
+        <SearchInput value={search} onChange={setSearch} placeholder={t('live.filter_ph')} />
+        <select className="input" value={agent} onChange={(e) => setAgent(e.target.value)} aria-label={t('live.agent_filter')}>
+          <option value="all">{t('live.all_agents')}</option>
           {agents.map((a) => <option key={a} value={a}>{agentName(a)}</option>)}
         </select>
-        <Segmented label="Minimum severity" value={minSev} onChange={setMinSev} options={SEVERITIES.map((s) => ({ id: s, label: s === 'INFO' ? 'All' : `${s[0]}${s.slice(1).toLowerCase()}+` }))} />
-        <button className="btn sm" aria-pressed={group} onClick={() => setGroup(!group)}>Group by session</button>
+        <Segmented label={t('live.min_sev')} value={minSev} onChange={setMinSev} options={SEVERITIES.map((s) => ({ id: s, label: s === 'INFO' ? t('live.all') : `${t(`severity.${s}`)}+` }))} />
+        <button className="btn sm" aria-pressed={group} onClick={() => setGroup(!group)}>{t('live.group')}</button>
         <SavedViews sv={{ list: views, save: saveView, remove: removeView }} current={null} onApply={applyView} capture={() => ({ query: search, filters: { ...(agent !== 'all' ? { agent: [agent] } : {}), ...(minSev !== 'INFO' ? { severity: [minSev] } : {}) }, sort: null })} />
         <div className="grow" />
-        <span className="muted num">{rate.length ? `${Math.round((rate.reduce((a, c) => a + c, 0) / rate.length) * 2)} events/s` : ''} · {rows.length.toLocaleString()} {group ? 'sessions' : 'shown'}</span>
+        <span className="muted num">{rate.length ? t('live.rate', { rate: Math.round((rate.reduce((a, c) => a + c, 0) / rate.length) * 2) }) : ''} · {rows.length.toLocaleString()} {group ? t('live.sessions') : t('live.shown')}</span>
         <button className="btn sm" onClick={() => void exportRows('csv')}>{t('list.export_csv')}</button>
         <button className="btn sm" onClick={() => void exportRows('json')}>{t('list.export_json')}</button>
       </div>
-      {sampled > 0 && <div className="banner" role="status">Showing a sample: {sampled.toLocaleString()} events arrived faster than {BATCH_CAP} rows per second and were stored but not drawn. Export or search the timeline for all of them.</div>}
+      {sampled > 0 && <div className="banner" role="status">{t('live.sampled', { count: sampled.toLocaleString(), cap: BATCH_CAP })}</div>}
       {msg && <div className="banner" role="status">{msg}</div>}
       <div className="card" style={{ height: 'calc(100vh - 170px)', overflow: 'hidden' }} onScrollCapture={(ev) => {
         const el = ev.target as HTMLElement;
@@ -127,22 +127,22 @@ export function LivePage({ nav, route }: PageProps) {
         if (el.scrollTop > 60 && !autoPaused) setAutoPaused(true); else if (el.scrollTop <= 60 && autoPaused) resume();
       }}>
         {rows.length === 0 ? (
-          <Empty title={search || agent !== 'all' || minSev !== 'INFO' ? 'No events match these filters' : 'Waiting for events'}>
-            {search || agent !== 'all' || minSev !== 'INFO' ? <button className="btn" onClick={() => { setSearch(''); setAgent('all'); setMinSev('INFO'); }}>{t('state.empty.clear_filters')}</button> : 'New agent activity appears here as it is collected.'}
+          <Empty title={search || agent !== 'all' || minSev !== 'INFO' ? t('live.no_match') : t('live.waiting')}>
+            {search || agent !== 'all' || minSev !== 'INFO' ? <button className="btn" onClick={() => { setSearch(''); setAgent('all'); setMinSev('INFO'); }}>{t('state.empty.clear_filters')}</button> : t('live.waiting_hint')}
           </Empty>
         ) : (
           <VirtualList items={rows} height="100%" columns="96px 96px 140px 90px 130px minmax(0,1fr) 90px 56px" getKey={(r) => r.key}
             selectedKey={selected && (group ? selected.session_id : selected.event_id)} onSelect={(r) => setSelected(r.e)}
-            header={<><span>Time</span><span>Severity</span><span>Agent</span><span>User</span><span>Type</span><span>Summary</span><span>Decision</span><span>Risk</span></>}
+            header={<><span>{t('live.col.time')}</span><span>{t('home.col.severity')}</span><span>{t('home.col.agent')}</span><span>{t('live.col.user')}</span><span>{t('live.col.type')}</span><span>{t('live.col.summary')}</span><span>{t('live.col.decision')}</span><span>{t('live.col.risk')}</span></>}
             row={(r) => (
               <>
                 <span className="num muted">{fmtTimeMs(r.e.timestamp)}</span>
-                <span>{r.sev !== 'INFO' ? <SevBadge s={r.sev} /> : <span className="muted">Info</span>}</span>
+                <span>{r.sev !== 'INFO' ? <SevBadge s={r.sev} /> : <span className="muted">{t('severity.INFO')}</span>}</span>
                 <span className="ellipsis"><AgentChip type={r.e.agent_type} /></span>
                 <span className="ellipsis muted">{r.e.user_id ?? '—'}</span>
                 <span className="ellipsis">{TYPE_LABEL[r.e.event_type] ?? r.e.event_type}</span>
-                <span className="ellipsis mono" title={r.e.summary ?? ''}>{group ? <strong>{r.count} events</strong> : null} {r.e.summary}</span>
-                <span>{DECISION_TEXT[r.e.decision] ? <span className="badge">{DECISION_TEXT[r.e.decision]}</span> : <span className="muted">—</span>}</span>
+                <span className="ellipsis mono" title={r.e.summary ?? ''}>{group ? <strong>{t('live.events', { count: r.count })}</strong> : null} {r.e.summary}</span>
+                <span>{DECISION_TEXT[r.e.decision] ? <span className="badge">{t(DECISION_TEXT[r.e.decision] as StringKey)}</span> : <span className="muted">—</span>}</span>
                 <span className="num">{Math.round(r.e.risk_score)}</span>
               </>
             )} />
@@ -151,10 +151,10 @@ export function LivePage({ nav, route }: PageProps) {
       {selected && (
         <EventInspector event={selected} onClose={() => setSelected(null)} onOpenSession={(id) => nav('sessions', { id })} onFilterCorrelation={(c) => nav('timeline', { correlation_id: c })}
           extra={<div className="toolbar" style={{ margin: '0 0 12px' }}>
-            {selected.session_id && <button className="btn sm" onClick={() => nav('sessions', { id: selected.session_id!, replay: '1' })}>Open in replay</button>}
-            {selected.session_id && <button className="btn sm danger" onClick={() => void kill(selected)}>Kill session</button>}
-            {host && <button className="btn sm" onClick={() => nav('network-control', { host })}>Block destination</button>}
-            <button className="btn sm" onClick={() => nav('gate-policies')}>Create exception</button>
+            {selected.session_id && <button className="btn sm" onClick={() => nav('sessions', { id: selected.session_id!, replay: '1' })}>{t('live.open_replay')}</button>}
+            {selected.session_id && <button className="btn sm danger" onClick={() => void kill(selected)}>{t('incident.kill')}</button>}
+            {host && <button className="btn sm" onClick={() => nav('network-control', { host })}>{t('live.block_dest')}</button>}
+            <button className="btn sm" onClick={() => nav('gate-policies')}>{t('live.create_exception')}</button>
           </div>} />
       )}
       {confirm.dialog}
