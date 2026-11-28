@@ -17,6 +17,7 @@ import { commandHandlers } from './routes/commands.ts';
 import { ingest } from './routes/ingest.ts';
 import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
 import { tickAll } from './rollout.ts';
+import { reseal } from './break-glass.ts';
 import { archiveExpiredEvents, sweepArchive } from './archive.ts';
 import { FileBlobStore } from '../src/storage/blobs.ts';
 import type { BlobStore } from '../src/contracts/storage.ts';
@@ -91,6 +92,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
           await store.appendAudit({ actor: sys, action: 'device.silent', category: 'protection', target: d.device_id, subject: d.device_id, tenant_id: t, reason: 'no heartbeat for 15 minutes', after: { severity: 'HIGH' } });
         }
         await q(`UPDATE devices SET protection = 'protected', protection_reason = NULL WHERE protection = 'degraded' AND protection_reason LIKE 'silent%' AND last_seen >= $1`, [now - 15 * 60_000]);
+        await reseal(o.db, t, now); // break-glass account back to sealed once its session is over
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
         if (!o.config.retention.archive_events) await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);

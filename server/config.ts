@@ -38,6 +38,13 @@ export const serverConfigSchema = z.strictObject({
     idp_entity_id: z.string().min(1), idp_sso_url: https, idp_cert_pem: z.string().min(1), sp_entity_id: z.string().min(1),
     groups_attribute: z.string().default('groups'), group_roles: z.record(z.string(), z.enum(ROLES)).default({}),
   }).nullable().default(null),
+  /** item 19: off by default; needs a registered hardware key (WebAuthn) and the recovery secret; every use is CRITICAL */
+  break_glass: z.strictObject({
+    enabled: z.boolean().default(false), session_minutes: z.number().int().min(5).max(120).default(30),
+    max_failures: z.number().int().min(1).max(20).default(5), lockout_minutes: z.number().int().min(1).max(1440).default(15),
+    /** WebAuthn relying party id (the console's host name) and origin */
+    rp_id: z.string().min(1).default('localhost'), origin: z.string().min(1).default('https://localhost:8443'),
+  }).prefault({}),
   session: z.strictObject({
     lifetime_s: z.number().int().min(300).max(86_400).default(8 * 3600), idle_s: z.number().int().min(60).max(86_400).default(1800),
     step_up_s: z.number().int().min(30).max(3600).default(300),

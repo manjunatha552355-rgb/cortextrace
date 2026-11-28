@@ -31,7 +31,9 @@ export type Principal =
   | { kind: 'device'; tenant_id: string; device_id: string; fingerprint: string; id: string }
   | { kind: 'user'; tenant_id: string; user_id: string; roles: Role[]; groups: string[]; step_up_at: number | null; session_hash: string; id: string;
       /** null: every device; else only devices in these groups (device_group-scoped bindings) */
-      device_groups: string[] | null; own_devices_only: boolean }
+      device_groups: string[] | null; own_devices_only: boolean;
+      /** custom-role permissions (route ops) added to the built-in roles, and ops removed by an explicit deny role */
+      custom_ops: string[]; denied_ops: string[] }
   | { kind: 'api_key'; tenant_id: string; key_id: string; scopes: string[]; id: string }
   | { kind: 'none'; tenant_id: ''; id: 'anonymous' };
 
@@ -272,7 +274,11 @@ export class FleetApp {
       if (route.step_up) throw new ApiError(403, 'forbidden', 'this action needs a signed-in person with recent re-authentication; API keys cannot do it');
       return;
     }
-    if (!p.roles.some((r) => route.roles.includes(r))) throw new ApiError(403, 'forbidden', `needs one of the roles: ${route.roles.join(', ')}`);
+    // explicit deny roles win over everything else a person has
+    if (p.denied_ops.includes(route.op)) throw new ApiError(403, 'forbidden', 'a role you hold denies this action');
+    // routes open to every role (me, switch-tenant) are open to any signed-in person, including one who only holds custom roles
+    const anySignedIn = route.roles.length === ROLES.length;
+    if (!anySignedIn && !p.roles.some((r) => route.roles.includes(r)) && !(route.auth.includes('user') && p.custom_ops.includes(route.op))) throw new ApiError(403, 'forbidden', `needs one of the roles: ${route.roles.join(', ')}`);
     if (route.step_up && (p.step_up_at == null || this.now() - p.step_up_at > this.config.session.step_up_s * 1000)) {
       throw new ApiError(401, 'step_up_required', 'sign in again to confirm this action');
     }
@@ -311,16 +317,23 @@ export const actorOf = (p: Principal): AuditInput['actor'] =>
  * Union of the roles bound to the user and to their IdP groups (spec item 19 edge case). Bindings scoped to a device
  * group limit device access to that group; a developer-only user sees their own devices only.
  */
-export async function bindingsFor(q: Q, userId: string, groups: string[]): Promise<{ roles: Role[]; device_groups: string[] | null; own_devices_only: boolean }> {
-  const subjects = [`user:${userId}`, ...groups.map((g) => `group:${g}`)];
-  const rows = (await q<{ role: string; scope_type: string; scope_id: string | null }>('SELECT role, scope_type, scope_id FROM role_bindings WHERE subject = ANY($1)', [subjects]))
-    .filter((r) => (ROLES as readonly string[]).includes(r.role));
-  const roles = [...new Set(rows.map((r) => r.role as Role))];
+export async function bindingsFor(q: Q, userId: string, groups: string[]): Promise<{ roles: Role[]; device_groups: string[] | null; own_devices_only: boolean; custom_ops: string[]; denied_ops: string[] }> {
+  // IdP groups from the session plus SCIM group memberships (provisioned by the IdP, evaluated on every request)
+  const scim = (await q<{ display_name: string }>('SELECT g.display_name FROM scim_group_members m JOIN scim_groups g ON g.group_id = m.group_id WHERE m.user_id = $1', [userId])).map((r) => r.display_name);
+  const subjects = [`user:${userId}`, ...[...new Set([...groups, ...scim])].map((g) => `group:${g}`)];
+  const all = await q<{ role: string; scope_type: string; scope_id: string | null }>('SELECT role, scope_type, scope_id FROM role_bindings WHERE subject = ANY($1)', [subjects]);
+  const customIds = [...new Set(all.filter((r) => r.role.startsWith('custom:')).map((r) => r.role.slice(7)))];
+  const customs = customIds.length ? await q<{ role_id: string; effect: string; permissions: string[] }>('SELECT role_id, effect, permissions FROM custom_roles WHERE role_id = ANY($1) AND deleted_at IS NULL', [customIds]) : [];
+  const live = new Set(customs.map((c) => c.role_id));
+  const rows = all.filter((r) => (ROLES as readonly string[]).includes(r.role) || (r.role.startsWith('custom:') && live.has(r.role.slice(7))));
+  const roles = [...new Set(rows.filter((r) => !r.role.startsWith('custom:')).map((r) => r.role as Role))];
   const wide = rows.some((r) => r.scope_type !== 'device_group' && r.role !== 'developer');
   return {
     roles,
     device_groups: wide ? null : [...new Set(rows.filter((r) => r.scope_type === 'device_group' && r.scope_id).map((r) => r.scope_id!))],
     own_devices_only: !wide && rows.some((r) => r.role === 'developer'),
+    custom_ops: [...new Set(customs.filter((c) => c.effect === 'allow').flatMap((c) => c.permissions))],
+    denied_ops: [...new Set(customs.filter((c) => c.effect === 'deny').flatMap((c) => c.permissions))],
   };
 }
 

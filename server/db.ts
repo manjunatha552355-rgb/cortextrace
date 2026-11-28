@@ -93,11 +93,14 @@ export class Db {
 }
 
 /** Tables that carry tenant_id and get the RLS policy. */
-export const TENANT_TABLES = [
+const BASE_TENANT_TABLES = [
   'tenants', 'tenant_keys', 'signing_keys', 'users', 'role_bindings', 'console_sessions', 'api_keys', 'enrolment_tokens', 'devices', 'certificates',
   'policies', 'policy_versions', 'bundles', 'device_bundle_state', 'commands', 'command_results', 'device_messages', 'approvals', 'events',
   'device_ingest', 'idempotency', 'audit_log', 'settings', 'kv', 'uninstall_tokens',
 ] as const;
+/** WS-C second pass (migration B): SCIM groups, custom roles, break-glass account. */
+const IDENTITY_TENANT_TABLES = ['scim_groups', 'scim_group_members', 'custom_roles', 'break_glass'] as const;
+export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES] as const;
 
 const rls = (t: string) => `
 ALTER TABLE ${t} ALTER COLUMN tenant_id SET DEFAULT current_setting('app.tenant_id', true);
@@ -173,7 +176,7 @@ CREATE TABLE auth_states (state text PRIMARY KEY, data jsonb NOT NULL, created_a
 CREATE TABLE saml_replay (assertion_id text PRIMARY KEY, expires_at bigint NOT NULL);
 GRANT SELECT, INSERT, DELETE ON auth_states, saml_replay TO ct_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO ct_app;
-${TENANT_TABLES.map(rls).join('\n')}
+${BASE_TENANT_TABLES.map(rls).join('\n')}
 -- audit log is append-only for the application role
 REVOKE UPDATE, DELETE ON audit_log FROM ct_app;
 
@@ -216,15 +219,30 @@ GRANT EXECUTE ON FUNCTION ct_active_tenants TO ct_app;
   `
 ALTER TABLE devices ADD COLUMN clock_skew_ms bigint, ADD COLUMN clock_skew_at bigint;
 `,
+  // ==== WS-C second pass, migration B (item 19): SCIM users and groups, custom roles, break-glass account. ====
+  `
+ALTER TABLE users ADD COLUMN external_id text, ADD COLUMN scim_managed boolean NOT NULL DEFAULT false;
+CREATE TABLE scim_groups (tenant_id text NOT NULL, group_id text NOT NULL, display_name text NOT NULL, external_id text, created_at bigint NOT NULL, updated_at bigint NOT NULL,
+  PRIMARY KEY (tenant_id, group_id), UNIQUE (tenant_id, display_name));
+CREATE TABLE scim_group_members (tenant_id text NOT NULL, group_id text NOT NULL, user_id text NOT NULL, PRIMARY KEY (tenant_id, group_id, user_id));
+CREATE TABLE custom_roles (tenant_id text NOT NULL, role_id text NOT NULL, name text NOT NULL, effect text NOT NULL DEFAULT 'allow', permissions jsonb NOT NULL,
+  created_by text NOT NULL, created_at bigint NOT NULL, updated_at bigint NOT NULL, deleted_at bigint, PRIMARY KEY (tenant_id, role_id), UNIQUE (tenant_id, name));
+CREATE TABLE break_glass (tenant_id text PRIMARY KEY, secret_hash text NOT NULL, credentials jsonb NOT NULL DEFAULT '[]', failures int NOT NULL DEFAULT 0, locked_until bigint,
+  created_by text NOT NULL, created_at bigint NOT NULL, last_used_at bigint);
+${IDENTITY_TENANT_TABLES.map(rls).join('\n')}
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
 export const DOWN_MIGRATIONS: string[] = [
   `DROP FUNCTION IF EXISTS ct_auth_device, ct_auth_session, ct_auth_api_key, ct_enrolment_tenant, ct_user_tenants, ct_tenant_exists, ct_create_tenant, ct_child_tenants;
-DROP TABLE IF EXISTS ${['auth_states', 'saml_replay', ...TENANT_TABLES].join(', ')};
+DROP TABLE IF EXISTS ${['auth_states', 'saml_replay', ...BASE_TENANT_TABLES].join(', ')};
 DELETE FROM ct_migrations WHERE id = 1;`,
   `DROP FUNCTION IF EXISTS ct_active_tenants;
 DELETE FROM ct_migrations WHERE id = 2;`,
   `ALTER TABLE devices DROP COLUMN IF EXISTS clock_skew_ms, DROP COLUMN IF EXISTS clock_skew_at;
 DELETE FROM ct_migrations WHERE id = 3;`,
+  `DROP TABLE IF EXISTS ${IDENTITY_TENANT_TABLES.join(', ')};
+ALTER TABLE users DROP COLUMN IF EXISTS external_id, DROP COLUMN IF EXISTS scim_managed;
+DELETE FROM ct_migrations WHERE id = 4;`,
 ];

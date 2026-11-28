@@ -137,7 +137,7 @@ export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Rec
       const names = await ctx.q<{ tenant_id: string; name: string }>('SELECT * FROM ct_child_tenants()');
       const nameOf = new Map(names.map((n) => [n.tenant_id, n.name]));
       const own = (await ctx.q('SELECT name FROM tenants'))[0]?.name ?? p.tenant_id;
-      const perms = FLEET_ROUTES.filter((r) => r.auth.includes('user') && r.roles.some((x) => p.roles.includes(x))).map((r) => r.op).sort();
+      const perms = [...new Set(FLEET_ROUTES.filter((r) => r.auth.includes('user') && (r.roles.some((x) => p.roles.includes(x)) || p.custom_ops.includes(r.op)) && !p.denied_ops.includes(r.op)).map((r) => r.op))].sort();
       const defaultView = p.roles.length && p.roles.every((r) => r === 'executive') ? 'executive' : p.roles.length && p.roles.every((r) => r === 'developer') ? 'developer' : 'analyst';
       return {
         user_id: p.user_id, email: me?.email ?? 'unknown@invalid.example', tenant_id: p.tenant_id,
