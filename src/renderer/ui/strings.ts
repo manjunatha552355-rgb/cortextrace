@@ -76,6 +76,13 @@ export const STRINGS_EN = {
   'inbox.empty': 'No approvals waiting', 'inbox.empty_hint': 'You are all caught up.', 'inbox.filter.mine': 'Mine', 'inbox.filter.groups': 'My groups', 'inbox.filter.all': 'All',
   'inbox.approve': 'Approve', 'inbox.deny': 'Deny', 'inbox.ask': 'Ask for info', 'inbox.expired': 'Expired: {outcome} on timeout', 'inbox.decided_elsewhere': 'Decided by {who} in {channel}', 'inbox.continued': 'Approved: the agent continued',
   'inbox.similar': 'Similar past decisions', 'inbox.recent': 'Recent session activity', 'inbox.policy': 'Policy that asked', 'inbox.risk': 'Risk',
+  'inbox.bulk.region': 'Bulk decision', 'inbox.bulk.select': 'Select for bulk decision: {target}', 'inbox.bulk.reason': 'Reason (required to deny)',
+  'inbox.bulk.approve': 'Approve selected', 'inbox.bulk.deny': 'Deny selected', 'inbox.bulk.clear': 'Clear selection', 'inbox.bulk.done': 'Decided {count} identical requests',
+  'inbox.bulk.reason_deny': 'A reason is required to deny.',
+  'inbox.bulk.blocked_risk': 'Bulk decisions are only for low-risk requests. A medium, high or critical request is selected: decide those one by one.',
+  'inbox.bulk.blocked_mixed': 'Bulk decisions are only for identical requests. The selected requests differ.',
+  'inbox.bulk.blocked_pending': 'Only requests that are still waiting can be decided.',
+  'inbox.bulk.blocked_few': 'Select at least two identical requests, or use the buttons on the card for one.',
   // ---- item 55 ----
   'builder.title': 'Policy builder', 'builder.code': 'YAML', 'builder.edited_in_code': 'Edited in code', 'builder.add_condition': 'Add condition', 'builder.add_group': 'Add group',
   'builder.templates': 'Templates', 'builder.sample': 'Last matching events', 'builder.dry_run_reminder': 'Saved as dry run. Review the dry-run report, then promote it to enforce.',

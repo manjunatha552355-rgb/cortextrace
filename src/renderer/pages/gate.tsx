@@ -121,6 +121,7 @@ const toItem = (a: ApprovalRow): InboxItem => ({
   id: a.approval_id, severity: a.severity, risk_score: a.risk_score, kind: isAccess(a) ? 'Access request' : KIND_LABEL[a.kind] ?? a.kind, target: a.request.target, agent_type: a.agent_type,
   user: null, device: null, session_id: a.session_id, created_at: a.created_at, expires_at: a.expires_at, status: 'pending', reasons: a.reasons, policy_ids: [], approvers: [], approver: null,
   channel: null, decided_at: null, timeout_outcome: 'denied', mine: true, my_groups: true,
+  same_key: `${a.kind}|${a.request.target.trim().replace(/\s+/g, ' ')}|${JSON.stringify(a.request.arguments)}`,
 });
 
 /** Approval inbox (item 56): two panes, J/K/A/D shortcuts, the same decision controls as the held-action modal. */
@@ -134,6 +135,9 @@ export function ApprovalsPage({ nav }: PageProps) {
   return (
     <div style={{ maxWidth: 1180 }}>
       <ApprovalInbox items={items} filterable
+        onBulkDecide={async (sel, verdict, reason) => {
+          try { await invoke('gate.bulk', { approval_ids: sel.map((i) => i.id), verdict: verdict === 'approve' ? 'allow_once' : 'deny', reason: reason || null }); } catch (e) { throw new Error(ipcMessage(e)); } finally { void refetch(); }
+        }}
         loadContext={async (i) => {
           const [sim, recent] = await Promise.all([invoke<any[]>('gate.similar', { approval_id: i.id }), i.session_id ? invoke<any[]>('events', { session_id: i.session_id, order: 'desc', limit: 8 }) : Promise.resolve([])]);
           return { similar: sim.map((s) => ({ decision: s.decision, at: s.ts })), recent: recent.map((e) => ({ at: e.timestamp, summary: e.summary ?? e.event_type })) };

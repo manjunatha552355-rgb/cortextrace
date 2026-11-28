@@ -15,6 +15,7 @@ export const GLOBAL_SHORTCUTS: Shortcut[] = [
 export const INBOX_SHORTCUTS: Shortcut[] = [
   { keys: 'j', label: 'Next approval', to: 'next' }, { keys: 'k', label: 'Previous approval', to: 'prev' },
   { keys: 'a', label: 'Approve', to: 'approve' }, { keys: 'd', label: 'Deny', to: 'deny' }, { keys: 'i', label: 'Ask for info', to: 'ask' }, { keys: 'Enter', label: 'Open details', to: 'open' },
+  { keys: 'x', label: 'Select for bulk decision (identical low-risk only)', to: 'select' },
 ];
 
 /** True when the key event comes from a place where typing must not trigger shortcuts. */

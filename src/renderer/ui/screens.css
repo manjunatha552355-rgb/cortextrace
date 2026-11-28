@@ -171,3 +171,6 @@ pre.diff { max-height: 260px; }
 .view-switch { display: flex; gap: 6px; align-items: center; }
 .vlist:focus-visible { outline-offset: -2px; }
 .vrow.active { box-shadow: inset 3px 0 0 var(--accent); }
+.inbox-li { display: flex; gap: 8px; align-items: flex-start; }
+.inbox-li .inbox-card { flex: 1; min-width: 0; }
+.inbox-check { width: 24px; height: 24px; margin-top: 10px; flex: none; accent-color: var(--accent); }

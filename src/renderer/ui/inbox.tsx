@@ -8,6 +8,7 @@ import { SEVERITY } from './tokens.ts';
 import { Time } from './screens.tsx';
 import { t } from './strings.ts';
 import { waitTime } from './format.ts';
+import { bulkBlocked } from './inbox-model.ts';
 import { createSequencer, isTyping, INBOX_SHORTCUTS } from './shortcuts.ts';
 
 export interface InboxItem {
@@ -17,6 +18,8 @@ export interface InboxItem {
   /** what happens on timeout, shown on expired cards */
   timeout_outcome?: string;
   mine?: boolean; my_groups?: boolean;
+  /** identity of the requested action (kind + target + arguments); bulk decisions need every selected card to share it */
+  same_key?: string;
 }
 export interface InboxContext { similar: { decision: string; at: number; outcome?: string }[]; recent: { at: number; summary: string }[] }
 export type InboxVerdict = 'approve' | 'deny' | 'ask';
@@ -26,9 +29,11 @@ export const urgencyOrder = (a: InboxItem, b: InboxItem) =>
   Number(b.status === 'pending') - Number(a.status === 'pending') || SEVERITY[b.severity].rank - SEVERITY[a.severity].rank || a.created_at - b.created_at;
 export const reasonRequired = (i: InboxItem, v: InboxVerdict) => v === 'deny' || (v === 'approve' && SEVERITY[i.severity].rank >= 3);
 
-export function ApprovalInbox({ items, onDecide, loadContext, renderActions, onOpenEvents, filterable = true, now: nowProp }: {
+export function ApprovalInbox({ items, onDecide, onBulkDecide, loadContext, renderActions, onOpenEvents, filterable = true, now: nowProp }: {
   items: InboxItem[];
   onDecide?: (item: InboxItem, verdict: InboxVerdict, reason: string) => Promise<void>;
+  /** enables selection checkboxes and the bulk bar (approve or deny only); the reason rules are the same as for one card */
+  onBulkDecide?: (items: InboxItem[], verdict: 'approve' | 'deny', reason: string) => Promise<void>;
   loadContext?: (item: InboxItem) => Promise<InboxContext>;
   /** replaces the default decision buttons (desktop reuses its gate controls); buttons carry data-inbox-action */
   renderActions?: (item: InboxItem, done: () => void) => ReactNode;
@@ -43,9 +48,24 @@ export function ApprovalInbox({ items, onDecide, loadContext, renderActions, onO
   const [sheet, setSheet] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [ctx, setCtx] = useState<InboxContext | null>(null);
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [bulkReason, setBulkReason] = useState('');
+  const [bulkErr, setBulkErr] = useState<string | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const prev = useRef(new Map<string, InboxItem>());
   const list = useMemo(() => items.filter((i) => (filter === 'all' || (filter === 'mine' ? i.mine : i.my_groups)) && (!sev || SEVERITY[i.severity].rank >= SEVERITY[sev].rank) && (!agent || i.agent_type === agent)).sort(urgencyOrder), [items, filter, sev, agent]);
   const sel = list.find((i) => i.id === selId) ?? list.find((i) => i.status === 'pending') ?? null;
+  // selection only holds cards that still exist and are pending
+  const selected = useMemo(() => list.filter((i) => checked.has(i.id) && i.status === 'pending'), [list, checked]);
+  const blocked = selected.length ? bulkBlocked(selected) : null;
+  const toggle = (id: string) => setChecked((c) => { const n = new Set(c); if (!n.delete(id)) n.add(id); return n; });
+  const runBulk = async (verdict: 'approve' | 'deny') => {
+    if (blocked || !onBulkDecide) return;
+    if (verdict === 'deny' && !bulkReason.trim()) { setBulkErr(t('inbox.bulk.reason_deny')); return; }
+    setBulkBusy(true); setBulkErr(null);
+    try { await onBulkDecide(selected, verdict, bulkReason.trim()); setChecked(new Set()); setBulkReason(''); setNotice(t('inbox.bulk.done', { count: selected.length })); }
+    catch (e) { setBulkErr(String((e as Error)?.message ?? e)); } finally { setBulkBusy(false); }
+  };
   const agents = useMemo(() => [...new Set(items.map((i) => i.agent_type))], [items]);
   // an approval decided elsewhere while viewing: say who decided it and where
   useEffect(() => {
@@ -66,6 +86,7 @@ export function ApprovalInbox({ items, onDecide, loadContext, renderActions, onO
       const idx = list.findIndex((i) => i.id === sel?.id);
       if (to === 'next' || to === 'prev') { const n = list[Math.max(0, Math.min(list.length - 1, idx + (to === 'next' ? 1 : -1)))]; if (n) { setSelId(n.id); setNotice(null); } }
       else if (to === 'open') setSheet(true);
+      else if (to === 'select') { if (!onBulkDecide || !sel || sel.status !== 'pending') return; toggle(sel.id); }
       else {
         const b = detailRef.current?.querySelector<HTMLButtonElement>(`[data-inbox-action="${to}"]`);
         if (!b) return;
@@ -77,7 +98,7 @@ export function ApprovalInbox({ items, onDecide, loadContext, renderActions, onO
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [list, sel]);
+  }, [list, sel, onBulkDecide]);
   const now = nowProp ?? Date.now();
   const pending = list.filter((i) => i.status === 'pending');
 
@@ -91,7 +112,19 @@ export function ApprovalInbox({ items, onDecide, loadContext, renderActions, onO
           <select className="input" aria-label={t('list.filter.severity')} value={sev} onChange={(e) => setSev(e.target.value as Severity | '')}><option value="">{t('list.filter.severity')}: {t('list.filter.any')}</option>{(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as Severity[]).map((s) => <option key={s} value={s}>{SEVERITY[s].label}+</option>)}</select>
           <select className="input" aria-label={t('list.filter.agent')} value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">{t('list.filter.agent')}: {t('list.filter.any')}</option>{agents.map((a) => <option key={a} value={a}>{a}</option>)}</select>
           <div className="grow" />
-          <span className="muted">{pending.length} waiting · J/K to move, A approve, D deny, I ask, ? for help</span>
+          <span className="muted">{pending.length} waiting · J/K to move, A approve, D deny, I ask{onBulkDecide ? ', X select' : ''}, ? for help</span>
+        </div>
+      )}
+      {onBulkDecide && selected.length > 0 && (
+        <div className="toolbar bulk-bar" role="region" aria-label={t('inbox.bulk.region')} data-testid="inbox-bulk-bar">
+          <strong>{t('list.selected', { count: selected.length })}</strong>
+          <label className="sr-only" htmlFor="inbox-bulk-reason">{t('inbox.bulk.reason')}</label>
+          <input id="inbox-bulk-reason" className="input" style={{ flex: '1 1 220px' }} maxLength={2000} placeholder={t('inbox.bulk.reason')} value={bulkReason} onChange={(e) => setBulkReason(e.target.value)} />
+          <button className="btn sm primary" data-testid="inbox-bulk-approve" disabled={!!blocked || bulkBusy} onClick={() => void runBulk('approve')}>{t('inbox.bulk.approve')}</button>
+          <button className="btn sm danger" data-testid="inbox-bulk-deny" disabled={!!blocked || bulkBusy} onClick={() => void runBulk('deny')}>{t('inbox.bulk.deny')}</button>
+          <button className="btn sm ghost" onClick={() => setChecked(new Set())}>{t('inbox.bulk.clear')}</button>
+          {blocked && <span className="banner warn" role="status" style={{ margin: 0 }} data-testid="inbox-bulk-why">{t(blocked)}</span>}
+          {bulkErr && <span className="banner warn" role="alert" style={{ margin: 0 }}>{bulkErr}</span>}
         </div>
       )}
       {!list.length ? (
@@ -100,7 +133,8 @@ export function ApprovalInbox({ items, onDecide, loadContext, renderActions, onO
         <div className="inbox-panes">
           <ul className="inbox-list" aria-label="Approvals">
             {list.map((i) => (
-              <li key={i.id}>
+              <li key={i.id} className="inbox-li">
+                {onBulkDecide && i.status === 'pending' && <input type="checkbox" className="inbox-check" aria-label={t('inbox.bulk.select', { target: i.target.slice(0, 80) })} checked={checked.has(i.id)} onChange={() => toggle(i.id)} data-testid="inbox-check" />}
                 <button className={`inbox-card ${i.id === sel?.id ? 'on' : ''} ${i.status !== 'pending' ? 'done' : ''}`} aria-current={i.id === sel?.id ? 'true' : undefined} onClick={() => { setSelId(i.id); setSheet(true); setNotice(null); }} data-testid="inbox-card">
                   <span className="inbox-card-h"><SeverityLabel s={i.severity} /><span className="dim">{i.agent_type}</span><span className="muted" style={{ marginLeft: 'auto' }}>{i.status === 'pending' ? `waiting ${waitTime(now - i.created_at)}` : i.status}</span></span>
                   <span className="mono ellipsis inbox-target">{i.kind}: {i.target}</span>

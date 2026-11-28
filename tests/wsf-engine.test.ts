@@ -39,3 +39,37 @@ test('policy lint back-test returns the last matching events as samples (item 55
     assert.ok(bt.samples.every((s) => s.event_id && /force/.test(s.summary ?? '')));
   });
 });
+
+// ---- WS-F follow-up: bulk approvals in the inbox (items 3 and 56) ----
+import { withEngine as withEngineBulk } from './helpers.ts';
+import { actionRequestSchema } from '../src/gate/action.ts';
+import { bulkBlocked } from '../src/renderer/ui/inbox-model.ts';
+
+const bulkOwner = (reason?: string) => ({ actor: { type: 'user' as const, id: 'owner', role: 'admin', via: 'desktop' }, reason: reason ?? null });
+const lowReq = (target: string) => actionRequestSchema.parse({ kind: 'network', target, agent_type: 'sdk-agent', session_id: 'b1' });
+const card = (o: Partial<Parameters<typeof bulkBlocked>[0][number]> = {}) => ({ status: 'pending', severity: 'LOW' as const, kind: 'Connect to', target: 'a.example', agent_type: 'x', ...o });
+
+test('bulk rule model: identical low-risk pending cards only, never MEDIUM or higher', () => {
+  assert.equal(bulkBlocked([card(), card()]), null);
+  assert.equal(bulkBlocked([card({ severity: 'INFO' }), card()]), null);
+  for (const s of ['MEDIUM', 'HIGH', 'CRITICAL'] as const) assert.equal(bulkBlocked([card(), card({ severity: s })]), 'inbox.bulk.blocked_risk', s);
+  assert.equal(bulkBlocked([card(), card({ target: 'b.example' })]), 'inbox.bulk.blocked_mixed');
+  assert.equal(bulkBlocked([card(), card({ same_key: 'other' })]), 'inbox.bulk.blocked_mixed');
+  assert.equal(bulkBlocked([card(), card({ status: 'approved' })]), 'inbox.bulk.blocked_pending');
+  assert.equal(bulkBlocked([card()]), 'inbox.bulk.blocked_few');
+});
+
+test('engine gate.respondBulk agrees with the UI rule: identical low-risk ok, mixed or risky refused, deny needs a reason', async () => {
+  await withEngineBulk(async (e) => {
+    const a1 = e.gate.requestAccess(lowReq('https://same.example/x'), 'blocked destination');
+    const a2 = e.gate.requestAccess(lowReq('https://same.example/x'), 'blocked destination');
+    const other = e.gate.requestAccess(lowReq('https://other.example/y'), 'blocked destination');
+    await assert.rejects(() => e.gate.respondBulk([a1.approval_id, other.approval_id], 'allow_once', bulkOwner()), /identical/);
+    await assert.rejects(() => e.gate.respondBulk([a1.approval_id, a2.approval_id], 'deny', bulkOwner()), /reason is required to deny/);
+    const out = await e.gate.respondBulk([a1.approval_id, a2.approval_id], 'allow_once', bulkOwner('same reviewed host'));
+    assert.deepEqual(out.map((a) => a.status), ['approved', 'approved']);
+    const risky = { ...lowReq('https://r.example'), arguments: {} };
+    const m = e.gate.approvals.create({ decision_id: 'd-risk', created_at: Date.now(), expires_at: Date.now() + 60_000, kind: 'command', request: { ...risky, kind: 'command', target: 'rm -rf build' }, severity: 'HIGH', risk_score: 80, reasons: [], session_id: 'b1', agent_type: 'sdk-agent', requester: null });
+    await assert.rejects(() => e.gate.respondBulk([m.approval_id], 'allow_once', bulkOwner('x')), /low-risk/);
+  });
+});
