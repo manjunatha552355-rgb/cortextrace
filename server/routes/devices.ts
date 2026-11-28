@@ -13,7 +13,8 @@ export interface Pki { ca: Ca; chain_pem: string }
 
 export function deviceView(r: Record<string, any>, now: number) {
   const lastSeen = r.last_seen == null ? null : Number(r.last_seen);
-  const status = r.status === 'active' && lastSeen != null && now - lastSeen > STALE_MS ? 'stale' : r.status;
+  // the frozen device status enum has no 'quarantined': shown as stale (contract change request); the audit log carries the reason
+  const status = r.status === 'quarantined' ? 'stale' : r.status === 'active' && lastSeen != null && now - lastSeen > STALE_MS ? 'stale' : r.status;
   return {
     device_id: r.device_id, hostname: r.hostname, os: r.os, os_version: r.os_version, mode: r.mode, owner_user_id: r.owner_user_id, tags: r.tags,
     status, isolation_state: r.isolation_state, cert_fingerprint: r.cert_fingerprint ?? null, cert_not_after: r.cert_not_after == null ? null : Number(r.cert_not_after),

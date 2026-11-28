@@ -18,7 +18,7 @@ const pki = () => (sharedPki ??= (async () => { const root = await createRootCa(
 export interface Fixture {
   srv: FleetServer; db: Db; config: ServerConfig; clock: { now: number };
   tenants: { a: string; b: string };
-  api(method: string, path: string, o?: { token?: string; key?: string; body?: unknown; device?: Dev; headers?: Record<string, string>; idem?: string | false; cert?: string | null }): Promise<{ status: number; body: any; headers: Record<string, string> }>;
+  api(method: string, path: string, o?: { token?: string; key?: string; body?: unknown; device?: Dev; headers?: Record<string, string>; idem?: string | false; cert?: string | null; remote?: string }): Promise<{ status: number; body: any; headers: Record<string, string> }>;
   user(tenant: string, roles: Role[], id?: string, email?: string): Promise<{ token: string; user_id: string }>;
   stepUp(token: string): Promise<void>;
   device(tenant: string, o?: { tags?: string[]; groups?: string[]; hostname?: string }): Promise<Dev>;
@@ -44,7 +44,7 @@ export async function fixture(over: Record<string, unknown> = {}): Promise<Fixtu
       const raw = o.body === undefined ? Buffer.alloc(0) : o.body instanceof Buffer ? o.body : Buffer.from(JSON.stringify(o.body));
       if (o.body !== undefined && !(o.body instanceof Buffer)) headers['content-type'] = 'application/json';
       if (o.idem !== false && method !== 'GET') headers['idempotency-key'] = o.idem ?? `k${(++n).toString().padStart(8, '0')}${randomBytes(8).toString('hex')}`;
-      const r = await srv.app.handle({ method, url: path, headers, body: raw, client_cert_fingerprint: o.device?.fingerprint ?? o.cert ?? null, client_cert_authorized: !!(o.device || o.cert), remote: '127.0.0.1' });
+      const r = await srv.app.handle({ method, url: path, headers, body: raw, client_cert_fingerprint: o.device?.fingerprint ?? o.cert ?? null, client_cert_authorized: !!(o.device || o.cert), remote: o.remote ?? '127.0.0.1' });
       return { status: r.status, body: r.body ? JSON.parse(r.body) : null, headers: r.headers };
     },
     async user(tenant, roles, id = randomId('u_'), email = `${id}@example.test`) {

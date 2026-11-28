@@ -47,13 +47,15 @@ export async function quarantineDevice(db: Db, tenantId: string, deviceId: strin
 }
 
 /** Admin decision that the duplicate sighting was a false alarm. Audited with the reason. (Route: contract change request.) */
-export async function releaseQuarantine(db: Db, tenantId: string, deviceId: string, by: string, reason: string, now: number): Promise<boolean> {
-  return db.tx(tenantId, async (q) => {
+export async function releaseQuarantine(db: Db, tenantId: string, deviceId: string, by: string, reason: string, now: number, invalidate: () => void): Promise<boolean> {
+  const done = await db.tx(tenantId, async (q) => {
     const r = await q(`UPDATE devices SET status = 'active', protection = 'protected', protection_reason = NULL, updated_at = $2 WHERE device_id = $1 AND status = 'quarantined' RETURNING device_id`, [deviceId, now]);
     if (!r[0]) return false;
     await pgConfigStore(q, tenantId).appendAudit({ actor: { type: 'user', id: by, role: 'admin', via: 'fleet' }, action: 'device.quarantine_released', category: 'protection', target: deviceId, subject: deviceId, tenant_id: tenantId, reason });
     return true;
   });
+  if (done) invalidate(); // nodes cache the refusal for up to 15 s
+  return done;
 }
 
 /**

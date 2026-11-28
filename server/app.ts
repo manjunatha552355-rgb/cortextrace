@@ -13,6 +13,9 @@ import { Db, type Q } from './db.ts';
 import { pgConfigStore } from './storage/pg-config-store.ts';
 import { argon2idVerify, sha256 } from './crypto.ts';
 import type { ServerConfig } from './config.ts';
+import { ClockSkewTracker, DuplicateCertDetector, hostOf, quarantineDevice } from './fleet-health.ts';
+
+export interface Alert { severity: 'INFO' | 'MEDIUM' | 'HIGH' | 'CRITICAL'; title: string; detail: string; tenant_id?: string }
 
 export class ApiError extends Error {
   readonly status: number;
@@ -90,6 +93,11 @@ export class FleetApp {
   log: NonNullable<AppOptions['log']>;
   private deviceCache = new Map<string, { at: number; p: Principal | null; reason: string }>();
   private rate = new Map<string, { n: number; reset: number }>();
+  /** alert sinks (email, chat, SIEM) register here; every alert is also a structured log line */
+  readonly alertSinks: ((a: Alert) => void)[] = [];
+  private dup = new DuplicateCertDetector();
+  private skew = new ClockSkewTracker();
+  alert(a: Alert) { this.log('warn', `alert: ${a.title}`, { severity: a.severity, detail: a.detail, tenant_id: a.tenant_id }); for (const s of this.alertSinks) { try { s(a); } catch { /* a broken sink must not break requests */ } } }
   metrics = { requests: 0, errors: 0, ingested: 0, by_op: new Map<string, number>() };
 
   constructor(o: AppOptions) {
@@ -123,6 +131,10 @@ export class FleetApp {
       this.metrics.by_op.set(route.op, (this.metrics.by_op.get(route.op) ?? 0) + 1);
       const principal = await this.authenticate(req, route);
       this.authorize(route, principal);
+      if (principal.kind === 'device') {
+        const t = Number(req.headers['x-ct-time']);
+        if (Number.isFinite(t) && t > 0) await this.skew.note(this.db, principal.tenant_id, principal.device_id, t, this.now(), this.config.limits.clock_skew_ms, (a) => this.alert({ ...a, severity: a.severity as Alert['severity'], tenant_id: principal.tenant_id })).catch(() => {});
+      }
       const query = route.query ? parse(route.query, Object.fromEntries(url.searchParams)) : {};
       let body: unknown = undefined;
       const raw = route.method === 'get' || route.method === 'delete' ? Buffer.alloc(0) : decodeBody(req, route.op === 'ingestEvents');
@@ -208,14 +220,21 @@ export class FleetApp {
       const r = (await this.db.tx('', (q) => q('SELECT * FROM ct_auth_device($1)', [fp])))[0];
       let reason = 'unknown certificate';
       let p: Principal | null = null;
-      if (r && !r.revoked && r.device_status !== 'revoked' && r.device_status !== 'retired' && Number(r.not_after) > now) {
+      if (r && !r.revoked && r.device_status !== 'revoked' && r.device_status !== 'retired' && r.device_status !== 'quarantined' && Number(r.not_after) > now) {
         p = { kind: 'device', tenant_id: r.tenant_id, device_id: r.device_id, fingerprint: fp, id: `device:${r.device_id}` };
-      } else if (r) reason = 'certificate revoked or expired';
+      } else if (r) reason = r.device_status === 'quarantined' ? 'device quarantined: certificate used from two hosts' : 'certificate revoked or expired';
       hit = { at: now, p, reason };
       this.deviceCache.set(fp, hit);
       if (this.deviceCache.size > 200_000) this.deviceCache.clear();
     }
     if (!hit.p) throw new ApiError(401, 'certificate_revoked', hit.reason);
+    if (this.dup.observe(fp, hostOf(req.headers, req.remote), now, this.config.limits.duplicate_cert_window_s * 1000)) {
+      const p = hit.p;
+      await quarantineDevice(this.db, p.tenant_id, (p as { device_id: string }).device_id, 'the same certificate was used from two hosts at once (cloned VM or stolen key)', now, (a) => this.alert({ ...a, severity: a.severity as Alert['severity'], tenant_id: p.tenant_id }));
+      this.invalidateDevice(fp);
+      this.dup.forget(fp);
+      throw new ApiError(403, 'device_quarantined', 'this certificate is quarantined: it was used from two hosts at once');
+    }
     return hit.p;
   }
 
