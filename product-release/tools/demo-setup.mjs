@@ -3,7 +3,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const DEMO = 'F:\\CortextraceDemo';
+export const DEMO = 'E:\\Cortextrace\\CortextraceDemo';
 const home = join(DEMO, 'home');
 const w = (p, s) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, typeof s === 'string' ? s : JSON.stringify(s, null, 2)); };
 
