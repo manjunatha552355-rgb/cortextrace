@@ -153,7 +153,7 @@ export function Tabs<T extends string>({ tabs, active, onChange }: { tabs: { id:
   return (
     <div className="tabs" role="tablist" aria-label={ct('tabs.label')} onKeyDown={onKey}>
       {tabs.map((t) => (
-        <button key={t.id} id={`tab-${t.id}`} role="tab" aria-selected={t.id === active} aria-controls={`panel-${t.id}`} tabIndex={t.id === active ? 0 : -1} className="tab" onClick={() => onChange(t.id)}>{t.label}</button>
+        <button key={t.id} id={`tab-${t.id}`} role="tab" aria-selected={t.id === active} aria-controls={t.id === active ? `panel-${t.id}` : undefined} tabIndex={t.id === active ? 0 : -1} className="tab" onClick={() => onChange(t.id)}>{t.label}</button>
       ))}
     </div>
   );

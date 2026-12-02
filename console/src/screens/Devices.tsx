@@ -18,6 +18,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { CopyButton, FailureNotice, Field, Modal, PageHeader, Pill, StateView, TabPanel, Tabs, Time, failureState, Skeleton } from '../components/common.tsx';
 import { DataList, type Col } from '../components/DataList.tsx';
 import { auditCols } from './Audit.tsx';
+import { isDeviceHistory, touchesDevice } from '../vm/audit.ts';
 import { eventCols } from './Events.tsx';
 
 const healthTone = (s: number | null) => (healthOf(s) === 'healthy' ? 'good' : healthOf(s) === 'at_risk' ? 'bad' : healthOf(s) === 'needs_attention' ? 'warn' : 'neutral') as 'good' | 'warn' | 'bad' | 'neutral';
@@ -159,8 +160,8 @@ export function DeviceDetail({ id }: { id: string }) {
           <>
             {tab === 'history' && <p className="muted">{ct('device.history.note')}</p>}
             <DataList<AuditEntry> name={`audit-${tab}-${d.device_id}`} label={ct(`tabs.${tab}` as ConsoleKey)} columns={auditCols()} getKey={(e) => `${e.seq}:${e.hash}`} role="auditor" deps={[d.device_id, tab]}
-              load={pageOf<AuditEntry>('/v2/audit', { subject: d.device_id, limit: 100 })}
-              transform={tab === 'history' ? (rows) => rows.filter((r) => /^(command|device)\./.test(r.action)) : undefined}
+              load={pageOf<AuditEntry>('/v2/audit', { limit: 100 })}
+              transform={(rows) => rows.filter((r) => (tab === 'history' ? isDeviceHistory(r, d.device_id) : touchesDevice(r, d.device_id)))}
               empty={{ title: ct('device.audit.empty'), cta: { label: ct('nav.audit'), onClick: () => navigate('/audit') } }} />
           </>
         )}

@@ -223,3 +223,49 @@ test('console source: no inline event handlers, no dangerouslySetInnerHTML, no e
     if (f.endsWith('.html')) assert.doesNotMatch(s, /<script(?![^>]*\bsrc=)|<style|\son[a-z]+=/i, `${f} has inline script, style or handlers`);
   }
 });
+
+test('approvals inbox: urgency order, "mine", mandatory reasons and keyboard map (item 56)', async () => {
+  const { byUrgency, isMine, reasonRequired, inboxKey } = await import('../console/src/vm/approvals.ts');
+  const a = (severity: string, created_at: number, approvers: string[] = []) => ({ severity, created_at, approvers }) as never;
+  const sorted = [a('LOW', 1), a('CRITICAL', 9), a('HIGH', 5), a('CRITICAL', 3)].sort(byUrgency) as { severity: string; created_at: number }[];
+  assert.deepEqual(sorted.map((x) => [x.severity, x.created_at]), [['CRITICAL', 3], ['CRITICAL', 9], ['HIGH', 5], ['LOW', 1]]);
+  const me = { user_id: 'u1', email: 'Me@Example.test' };
+  assert.equal(isMine(a('LOW', 1, []), me), true, 'nobody named: any eligible approver');
+  assert.equal(isMine(a('LOW', 1, ['user:u1']), me), true);
+  assert.equal(isMine(a('LOW', 1, ['me@example.test']), me), true);
+  assert.equal(isMine(a('LOW', 1, ['user:u2']), me), false);
+  assert.equal(reasonRequired('deny', 'LOW'), true);
+  assert.equal(reasonRequired('approve', 'HIGH'), true);
+  assert.equal(reasonRequired('approve', 'CRITICAL'), true);
+  assert.equal(reasonRequired('approve', 'MEDIUM'), false);
+  assert.equal(reasonRequired('ask', 'CRITICAL'), false);
+  assert.deepEqual(['j', 'K', 'a', 'D', 'i', 'Enter', 'x'].map((k) => inboxKey(k, false, false)), ['next', 'prev', 'approve', 'deny', 'ask', 'open', null]);
+  assert.equal(inboxKey('a', true, false), null, 'typing in a field never triggers a shortcut');
+  assert.equal(inboxKey('a', false, true), null, 'Ctrl or Cmd combinations are left to the browser');
+});
+
+test('users, groups and device history come from role bindings and audit entries', async () => {
+  const { groupBindings } = await import('../console/src/vm/access.ts');
+  const { touchesDevice, isDeviceHistory } = await import('../console/src/vm/audit.ts');
+  const b = (subject: string, role: string, type = 'tenant', id: string | null = null) => ({ subject, role, scope: { type, id }, binding_id: subject + role, created_by: 'x', created_at: 1 }) as never;
+  const rows = groupBindings([b('user:b', 'analyst'), b('user:a', 'admin'), b('user:a', 'analyst', 'device_group', 'g1'), b('group:eng', 'developer'), b('user:a', 'admin')], 'user:');
+  assert.deepEqual(rows, [{ subject: 'user:a', roles: ['admin', 'analyst'], scopes: ['tenant', 'device_group:g1'] }, { subject: 'user:b', roles: ['analyst'], scopes: ['tenant'] }]);
+  assert.deepEqual(groupBindings([b('group:eng', 'developer')], 'group:').map((r) => r.subject), ['group:eng']);
+  const e = (action: string, subject: string | null, target: string, after: unknown) => ({ action, subject, target, after }) as never;
+  assert.equal(touchesDevice(e('command.lock.issued', 'lock', 'cmd_1', { selector: { device_ids: ['d1'] } }), 'd1'), true);
+  assert.equal(touchesDevice(e('command.lock.issued', 'lock', 'cmd_1', { selector: { device_ids: ['d2'] } }), 'd1'), false);
+  assert.equal(touchesDevice(e('device.silent', 'd1', 'd1', null), 'd1'), true);
+  assert.equal(touchesDevice(e('x', null, 't', 'not an object'), 'd1'), false);
+  assert.equal(isDeviceHistory(e('command.isolate.issued', 'isolate', 'cmd', { selector: { device_ids: ['d1'] } }), 'd1'), true);
+  assert.equal(isDeviceHistory(e('policy.changed', 'd1', 'p', null), 'd1'), false, 'history is commands and device lifecycle only');
+});
+
+test('console constants stay equal to the contract: roles, audit categories, a11y contrast maths', async () => {
+  const { ROLE_IDS } = await import('../console/src/vm/permissions.ts');
+  assert.deepEqual([...ROLE_IDS], [...ROLES]);
+  const { createRequire } = await import('node:module');
+  const { ratio } = createRequire(import.meta.url)('../scripts/console-a11y.cjs') as { ratio: (a: number[], b: number[]) => number };
+  assert.equal(Math.round(ratio([0, 0, 0], [255, 255, 255])), 21);
+  assert.equal(ratio([255, 255, 255], [255, 255, 255]), 1);
+  assert.ok(Math.abs(ratio([119, 119, 119], [255, 255, 255]) - 4.48) < 0.02, 'the classic #777 on white is just below AA');
+});

@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Icon, Logo } from '../../src/renderer/ui/components.tsx';
 import { THEMES } from '../../src/renderer/ui/tokens.ts';
-import { ct } from './strings.ts';
+import { ct, type ConsoleKey } from './strings.ts';
 import { authState, get, getToken, post, setToken, subscribeAuth, subscribeSync, sync } from './api.ts';
 import { AppContext, applyTheme, storedTheme, useApp, type ThemeChoice } from './app-context.tsx';
 import { useAsync, useInterval } from './hooks.ts';
@@ -13,7 +13,7 @@ import { classify } from './vm/errors.ts';
 import { loginUrl } from './vm/token.ts';
 import { posture24h } from './screens/data.ts';
 import type { Approval, Device, Me, Page } from './types.ts';
-import { Banner, DeniedState, ErrorState, Skeleton, UnavailableState } from './components/common.tsx';
+import { Banner, DeniedState, ErrorState, PageHeader, Skeleton, UnavailableState } from './components/common.tsx';
 import { Home } from './screens/Home.tsx';
 import { DeviceDetail, Devices } from './screens/Devices.tsx';
 import { Enrolment } from './screens/Enrolment.tsx';
@@ -52,24 +52,24 @@ export function SignIn() {
   );
 }
 
-const ROUTES: { pattern: string; ops: string[]; render: (p: Record<string, string>) => ReactNode }[] = [
-  { pattern: '/', ops: [], render: () => <Home /> },
-  { pattern: '/devices', ops: ['listDevices'], render: () => <Devices /> },
-  { pattern: '/devices/:id', ops: ['getDevice'], render: (p) => <DeviceDetail id={p.id!} /> },
-  { pattern: '/sessions', ops: ['listEvents'], render: () => <Sessions /> },
-  { pattern: '/enrolment', ops: ['listEnrolmentTokens'], render: () => <Enrolment /> },
-  { pattern: '/policies', ops: ['listPolicies'], render: () => <Policies /> },
-  { pattern: '/approvals', ops: ['listApprovals'], render: () => <Approvals /> },
-  { pattern: '/events', ops: ['listEvents'], render: () => <Events /> },
-  { pattern: '/alerts', ops: ['listEvents'], render: () => <Alerts /> },
-  { pattern: '/access', ops: ['listRoleBindings'], render: () => <Access /> },
-  { pattern: '/tenants', ops: ['listTenants'], render: () => <Tenants /> },
-  { pattern: '/audit', ops: ['listAudit'], render: () => <Audit /> },
-  { pattern: '/onboarding', ops: ['listEnrolmentTokens'], render: () => <Onboarding /> },
-  { pattern: '/consent', ops: ['listConsents'], render: () => <Consent /> },
-  { pattern: '/escalations', ops: ['listEscalations'], render: () => <Escalations /> },
-  { pattern: '/backups', ops: ['listBackups'], render: () => <Backups /> },
-  { pattern: '/search', ops: [], render: () => <Search /> },
+const ROUTES: { pattern: string; title: ConsoleKey; ops: string[]; render: (p: Record<string, string>) => ReactNode }[] = [
+  { pattern: '/', title: 'nav.home', ops: [], render: () => <Home /> },
+  { pattern: '/devices', title: 'nav.devices', ops: ['listDevices'], render: () => <Devices /> },
+  { pattern: '/devices/:id', title: 'nav.devices', ops: ['getDevice'], render: (p) => <DeviceDetail id={p.id!} /> },
+  { pattern: '/sessions', title: 'nav.sessions', ops: ['listEvents'], render: () => <Sessions /> },
+  { pattern: '/enrolment', title: 'nav.enrolment', ops: ['listEnrolmentTokens'], render: () => <Enrolment /> },
+  { pattern: '/policies', title: 'nav.policies', ops: ['listPolicies'], render: () => <Policies /> },
+  { pattern: '/approvals', title: 'nav.approvals', ops: ['listApprovals'], render: () => <Approvals /> },
+  { pattern: '/events', title: 'nav.events', ops: ['listEvents'], render: () => <Events /> },
+  { pattern: '/alerts', title: 'nav.alerts', ops: ['listEvents'], render: () => <Alerts /> },
+  { pattern: '/access', title: 'nav.access', ops: ['listRoleBindings'], render: () => <Access /> },
+  { pattern: '/tenants', title: 'nav.tenants', ops: ['listTenants'], render: () => <Tenants /> },
+  { pattern: '/audit', title: 'nav.audit', ops: ['listAudit'], render: () => <Audit /> },
+  { pattern: '/onboarding', title: 'nav.onboarding', ops: ['listEnrolmentTokens'], render: () => <Onboarding /> },
+  { pattern: '/consent', title: 'nav.consent', ops: ['listConsents'], render: () => <Consent /> },
+  { pattern: '/escalations', title: 'nav.escalations', ops: ['listEscalations'], render: () => <Escalations /> },
+  { pattern: '/backups', title: 'nav.backups', ops: ['listBackups'], render: () => <Backups /> },
+  { pattern: '/search', title: 'nav.home', ops: [], render: () => <Search /> },
 ];
 
 function Routes() {
@@ -79,10 +79,10 @@ function Routes() {
     const m = match(r.pattern, loc.path.length > 1 ? loc.path.replace(/\/$/, '') : loc.path);
     if (!m) continue;
     const missing = r.ops.find((o) => !can(me, o));
-    if (missing) return <DeniedState role={requiredRole(missing)} />;
+    if (missing) return <><PageHeader title={ct(r.title)} /><DeniedState role={requiredRole(missing)} /></>;
     return <>{r.render(m)}</>;
   }
-  return <div className="state" role="alert"><h4>{ct('err.not_found')}</h4><a className="btn primary" href="/console/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>{ct('nav.home')}</a></div>;
+  return <><PageHeader title={ct('err.not_found')} /><div className="state" role="alert"><a className="btn primary" href="/console/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>{ct('nav.home')}</a></div></>;
 }
 
 const GROUPS: NavGroup[] = ['operate', 'govern', 'admin'];

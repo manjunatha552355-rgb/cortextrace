@@ -8,7 +8,7 @@ export function byUrgency(a: Approval, b: Approval): number {
 }
 /** An approval is "mine" when it names me as an approver, or names nobody (any eligible approver may decide). */
 export function isMine(a: Pick<Approval, 'approvers'>, me: Pick<Me, 'user_id' | 'email'>): boolean {
-  return a.approvers.length === 0 || a.approvers.some((x) => x === me.user_id || x.toLowerCase() === me.email.toLowerCase());
+  return a.approvers.length === 0 || a.approvers.some((x) => x === me.user_id || x === `user:${me.user_id}` || x.toLowerCase() === me.email.toLowerCase());
 }
 /** The server requires a reason for deny, and for approving HIGH or CRITICAL (docs: contracts/fleet.ts approvalApprove). */
 export const reasonRequired = (verdict: 'approve' | 'deny' | 'ask', severity: Severity): boolean =>

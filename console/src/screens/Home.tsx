@@ -7,16 +7,18 @@ import { ct, type ConsoleKey } from '../strings.ts';
 import { useApp } from '../app-context.tsx';
 import { useAsync } from '../hooks.ts';
 import { navigate } from '../router.ts';
-import { can } from '../vm/permissions.ts';
+import { can, requiredRole } from '../vm/permissions.ts';
 import { computePosture, type Band, type Factor } from '../vm/posture.ts';
 import { SEV_ORDER, alertLines } from '../vm/events.ts';
 import { relTime } from '../vm/format.ts';
 import { classify } from '../vm/errors.ts';
 import type { Severity } from '../types.ts';
-import { PageHeader, Skeleton, StateView, failureState, Time } from '../components/common.tsx';
+import { DeniedState, PageHeader, Skeleton, StateView, failureState, Time } from '../components/common.tsx';
 import { latestEvents, loadDevices, loadPendingApprovals, posture24h } from './data.ts';
 
 const BAND_COLOR: Record<Band, string> = { strong: 'var(--good)', fair: 'var(--sev-low)', at_risk: 'var(--sev-medium)', critical: 'var(--sev-critical)' };
+/** text variants meet 4.5:1 on the card surface in every theme; the ring keeps the chart colour (the band name is always written out) */
+const BAND_TEXT: Record<Band, string> = { strong: 'var(--good-text)', fair: 'var(--accent-text)', at_risk: 'var(--sev-medium-text)', critical: 'var(--sev-critical-text)' };
 
 function Ring({ score, band }: { score: number | null; band: Band | null }) {
   const r = 52, c = 2 * Math.PI * r;
@@ -47,6 +49,8 @@ export function Home() {
   const p = devices.data ? computePosture({ devices: devices.data, approvals: approvals.data ?? [], severity24h: sev.data ?? null, now }) : null;
   const factorText = (f: Factor) => ct(`factor.${f.id}` as ConsoleKey, { count: f.count });
 
+  // the server has no aggregated dashboard route and a role without device access (an executive) cannot read the data a posture is computed from
+  if (!can(me, 'listDevices')) return <><PageHeader title={ct('home.title')} />{view === 'executive' && <p className="muted">{ct('home.exec_note')}</p>}<DeniedState role={requiredRole('listDevices')} /></>;
   if (devices.loading && !devices.data) return <><PageHeader title={ct('home.title')} /><Skeleton rows={6} /></>;
   if (devices.error) return <StateView state={failureState(devices.error, devices.reload, 'analyst')}>{null}</StateView>;
   if (devices.data && devices.data.length === 0 && can(me, 'listEnrolmentTokens')) {
@@ -62,7 +66,7 @@ export function Home() {
             <div className="posture">
               <Ring score={p?.score ?? null} band={p?.band ?? null} />
               <div>
-                <div className="band" style={{ color: p?.band ? BAND_COLOR[p.band] : undefined }}>{p?.band ? ct(`home.band.${p.band}`) : ct('home.score_none')}</div>
+                <div className="band" style={{ color: p?.band ? BAND_TEXT[p.band] : undefined }}>{p?.band ? ct(`home.band.${p.band}`) : ct('home.score_none')}</div>
                 <p className="muted">{ct('home.trend_none')}</p>
               </div>
             </div>

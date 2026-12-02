@@ -115,6 +115,7 @@ export function Access() {
             <h3 className="section-title">{ct('access.role.builtin')}</h3>
             <ul className="builtin-roles">{ROLES.map((r) => <li key={r}><strong>{r}</strong> <span className="muted">{ct(`role.${r}`)}</span></li>)}</ul>
             <h3 className="section-title">{ct('access.role.custom')}</h3>
+            <p className="muted">{ct('access.role.bind_note')}</p>
             <DataList<CustomRole> name="custom-roles" label={ct('access.role.custom')} columns={[...roleCols, ...(can(me, 'deleteRole') ? [{ id: 'del', header: '', cell: (r: CustomRole) => <button className="btn sm danger" onClick={() => setDelRole(r)}>{ct('access.bind.delete')}</button>, exp: () => null } as Col<CustomRole>] : [])]}
               getKey={(r) => r.role_id} role="admin" deps={[n]} load={pageOf<CustomRole>('/v2/roles')} onOpen={can(me, 'updateRole') ? (r) => setRoleForm({ role: r }) : undefined}
               empty={{ title: ct('access.role.none'), cta: { label: ct('access.role.new'), onClick: () => setRoleForm({ role: null }) } }} />

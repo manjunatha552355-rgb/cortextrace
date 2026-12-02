@@ -141,7 +141,7 @@ export const SCREEN_STRINGS = {
   'access.role.builtin': 'Built-in roles', 'access.role.custom': 'Custom and deny roles',
   'access.role.new': 'New custom role', 'access.role.name': 'Name', 'access.role.effect': 'Effect', 'access.role.allow': 'Allow', 'access.role.deny': 'Deny', 'access.role.perms': 'Permissions (operation names, one per line)',
   'access.role.delete_title': 'Delete the role {name}', 'access.role.delete_impact': 'The role and every binding to it are removed. A deny role stops denying.',
-  'access.role.edit': 'Edit', 'access.delete_reason_note': 'The server records who made this change but has no field for the reason; keep it in your change ticket.', 'access.role.none': 'No custom roles yet.', 'access.role.perm_count': '{count} permissions',
+  'access.role.edit': 'Edit', 'access.role.bind_note': 'Binding a custom role to people is not exposed by the fleet API yet. It is a server-side service call, so roles created here start unused.', 'access.delete_reason_note': 'The server records who made this change but has no field for the reason; keep it in your change ticket.', 'access.role.none': 'No custom roles yet.', 'access.role.perm_count': '{count} permissions',
   'role.owner': 'Everything, including tenants and the owner role',
   'role.admin': 'Devices, enrolment, API keys, roles and commands',
   'role.policy_admin': 'Policies and bundles',
