@@ -9,6 +9,7 @@ export type Device = z.infer<typeof C.deviceSchema>;
 export type EnrolmentToken = z.infer<typeof C.enrolmentToken>;
 export type PolicySummary = z.infer<typeof C.policySummary>;
 export type PolicyVersion = z.infer<typeof C.policyVersion>;
+export type PolicySaveResult = z.infer<typeof C.policySaveResult>;
 export type PolicyTestResult = z.infer<typeof C.policyTestResult>;
 export type BundleSummary = z.infer<typeof C.bundleSummary>;
 export type BundleStatus = z.infer<typeof C.bundleStatus>;

@@ -23,6 +23,9 @@ export interface Posture {
   approvalsWaiting: number; oldestApprovalAt: number | null;
 }
 
+/** Same bands as the server's device filter (healthy 80 and up, needs attention 50 to 79, at risk below 50). */
+export const healthOf = (score: number | null): 'healthy' | 'needs_attention' | 'at_risk' | 'unknown' => (score == null ? 'unknown' : score >= 80 ? 'healthy' : score >= 50 ? 'needs_attention' : 'at_risk');
+
 export const isSilent = (d: Pick<Device, 'status' | 'last_seen'>, now: number) => d.status === 'active' && (d.last_seen == null || now - d.last_seen > SILENT_AFTER_MS);
 export const isOnline = (d: Pick<Device, 'status' | 'last_seen'>, now: number) => d.status === 'active' && d.last_seen != null && now - d.last_seen <= SILENT_AFTER_MS;
 
@@ -32,7 +35,7 @@ export function computePosture(i: PostureInput): Posture {
   const n = active.length;
   const silent = active.filter((d) => isSilent(d, i.now)).length;
   const online = active.filter((d) => isOnline(d, i.now)).length;
-  const risky = active.filter((d) => d.health_score != null && d.health_score < 70).length;
+  const risky = active.filter((d) => d.health_score != null && d.health_score < 80).length;
   const noBundle = active.filter((d) => d.bundle_sha256 == null).length;
   const mdmBad = active.filter((d) => d.mdm_compliant === false).length;
   const waiting = i.approvals.filter((a) => i.now - a.created_at > WAIT_FLAG_MS).length;

@@ -3,6 +3,9 @@
 // permission-denied state. tests/console-vm.test.ts checks every role named here against the frozen route table.
 import type { Me, Role } from '../types.ts';
 
+/** The nine built-in roles (the contract's ROLES; tests/console-vm.test.ts keeps the two lists equal, so the browser bundle need not import the contract). */
+export const ROLE_IDS: Role[] = ['owner', 'admin', 'policy_admin', 'responder', 'analyst', 'approver', 'auditor', 'executive', 'developer'];
+
 /** The most specific role that opens each operation the console calls. */
 export const OP_ROLE: Record<string, Role> = {
   listDevices: 'analyst', getDevice: 'analyst', listEvents: 'analyst', query: 'analyst', getEvent: 'analyst', listPolicies: 'analyst', listPolicyVersions: 'analyst', getBundleStatus: 'analyst',

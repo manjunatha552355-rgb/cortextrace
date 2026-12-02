@@ -49,7 +49,7 @@ export const CONSOLE_EN = {
   'list.sort_note': 'Search and sorting apply to the rows loaded so far; load more to widen them. Exports load every row first.',
   'common.reason': 'Reason (required)', 'common.close': 'Close', 'common.copy': 'Copy', 'common.copied': 'Copied',
   'common.yes': 'Yes', 'common.no': 'No', 'common.none': 'None', 'common.unknown': 'Unknown', 'common.create': 'Create', 'common.cancel': 'Cancel',
-  'common.working': 'Working…', 'common.open': 'Open', 'common.never': 'Never', 'common.back': 'Back', 'common.refresh': 'Refresh', 'common.save': 'Save',
+  'common.working': 'Working…', 'common.open': 'Open', 'common.never': 'Never', 'common.back': 'Back', 'common.refresh': 'Refresh', 'common.save': 'Save', 'common.at': 'Time',
   'common.shown_once': 'Shown once. Copy it now; it cannot be shown again.',
   'time.just_now': 'just now', 'time.min': '{n} min ago', 'time.hour': '{n} h ago', 'time.day': '{n} d ago', 'time.future': 'soon',
   'err.network': 'The server could not be reached.',
