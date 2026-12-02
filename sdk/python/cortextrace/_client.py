@@ -17,7 +17,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -49,6 +49,31 @@ class ActionDenied(Exception):
         super().__init__(reason)
         self.result = result
         self.reason = reason
+
+
+class SecretDenied(Exception):
+    """secret() failed closed: not allowed, unavailable, invalid request or engine unreachable. Never carries a value."""
+
+
+class ScanFailed(Exception):
+    """scan_untrusted() could not get a verdict (engine unreachable or refused). Treat the content as untrusted."""
+
+
+@dataclass(frozen=True)
+class Secret:
+    """A short-lived secret. ``value`` is only reachable explicitly; repr/str never show it, so it cannot leak into logs."""
+    ref: str
+    lease_id: str
+    ttl_s: int
+    expires_at: int
+    _value: str = field(repr=False)
+
+    @property
+    def value(self) -> str:
+        return self._value
+
+    def __str__(self) -> str:
+        return f"Secret(ref={self.ref!r}, value=<hidden>)"
 
 
 @dataclass(frozen=True)
@@ -280,6 +305,36 @@ class Cortextrace:
         if result["decision"] == "ask":
             raise ActionDenied(result, f"approval required ({result.get('reason') or 'policy asks'}); an SDK cannot prompt, so this is a deny")
         raise ActionDenied(result, result.get("reason") or f"denied by {result.get('decided_by')}")
+
+    # ---------- broker and untrusted content ----------
+    def secret(self, ref: str, purpose: str) -> Secret:
+        """Short-lived secret from the local engine broker. Raises SecretDenied on any failure (fail closed); never logs the value."""
+        try:
+            res = self._post("/api/v2/sdk/secret", {"ref": ref, "purpose": purpose, "agent": self.agent}, self._timeout)
+        except (OSError, ConnectionError) as e:
+            raise SecretDenied(f"secret {ref!r} unavailable: Cortextrace unreachable ({type(e).__name__})") from None
+        body = res.json()
+        if res.status != 200 or not isinstance(body, dict) or not isinstance(body.get("value"), str) or body.get("ref") != ref:
+            msg = body.get("error", {}).get("message") if res.status != 200 and isinstance(body, dict) and isinstance(body.get("error"), dict) else None
+            raise SecretDenied(f"secret {ref!r} refused: {msg or f'HTTP {res.status}'}")
+        return Secret(ref=ref, lease_id=str(body["lease_id"]), ttl_s=int(body["ttl_s"]), expires_at=int(body["expires_at"]), _value=body["value"])
+
+    def scan_untrusted(self, text: str, source: str) -> dict:
+        """Tags ``text`` as untrusted and returns the engine's verdict: {verdict: clean|suspicious|block, findings, ...}."""
+        try:
+            res = self._post("/api/v2/sdk/scan-untrusted", {"text": text, "source": source, "agent": self.agent}, self._timeout)
+        except (OSError, ConnectionError) as e:
+            raise ScanFailed(f"scan unavailable: Cortextrace unreachable ({type(e).__name__})") from None
+        body = res.json()
+        if res.status != 200 or not isinstance(body, dict) or body.get("verdict") not in ("clean", "suspicious", "block"):
+            raise ScanFailed(f"scan refused: HTTP {res.status}")
+        return body
+
+    async def asecret(self, ref: str, purpose: str) -> Secret:
+        return await asyncio.to_thread(self.secret, ref, purpose)
+
+    async def ascan_untrusted(self, text: str, source: str) -> dict:
+        return await asyncio.to_thread(self.scan_untrusted, text, source)
 
     async def aguard(self, action: Mapping[str, Any], *, fail_mode: Optional[str] = None) -> GuardResult:
         return await asyncio.to_thread(self.guard, action, fail_mode=fail_mode)

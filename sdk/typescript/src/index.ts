@@ -66,6 +66,27 @@ export class ActionDenied extends Error {
   }
 }
 
+/** secret() failed closed (not allowed, unavailable, invalid or unreachable). Never carries a value. */
+export class SecretDenied extends Error { override readonly name = 'SecretDenied' as const; }
+/** scanUntrusted() could not get a verdict. Treat the content as untrusted. */
+export class ScanFailed extends Error { override readonly name = 'ScanFailed' as const; }
+
+/** A short-lived secret. `value` is reachable only explicitly; toString, JSON and console.log show `<hidden>`. */
+export class Secret {
+  readonly ref: string; readonly lease_id: string; readonly ttl_s: number; readonly expires_at: number;
+  readonly #value: string;
+  constructor(ref: string, value: string, lease_id: string, ttl_s: number, expires_at: number) { this.ref = ref; this.#value = value; this.lease_id = lease_id; this.ttl_s = ttl_s; this.expires_at = expires_at; }
+  get value(): string { return this.#value; }
+  toString() { return `Secret(ref=${this.ref}, value=<hidden>)`; }
+  toJSON() { return { ref: this.ref, lease_id: this.lease_id, ttl_s: this.ttl_s, expires_at: this.expires_at, value: '<hidden>' }; }
+  [Symbol.for('nodejs.util.inspect.custom')]() { return this.toString(); }
+}
+
+export interface ScanVerdict {
+  verdict: 'clean' | 'suspicious' | 'block'; trust: 'untrusted'; source: string;
+  findings: { rule_id: string; name: string; severity: string; confidence: number }[]; sha256: string; length: number;
+}
+
 /** Same mapping as guardOutcome() in src/contracts/gate.ts (C-6). */
 export function guardOutcome(result: GateResult | null, failMode: 'closed' | 'open' = 'closed', risky = true): { allowed: boolean; failed_open: boolean } {
   if (!result) return failMode === 'open' || !risky ? { allowed: true, failed_open: true } : { allowed: false, failed_open: false };
@@ -255,6 +276,29 @@ export class Cortextrace {
     throw new ActionDenied(result, result
       ? (result.decision === 'ask' ? `approval required (${result.reason || 'policy asks'}); an SDK cannot prompt, so this is a deny` : result.reason || `denied by ${result.decided_by}`)
       : `Cortextrace ${why}: risky actions fail closed`);
+  }
+
+  // ---------- broker and untrusted content ----------
+  /** Short-lived secret from the local engine broker. Throws SecretDenied on any failure (fail closed); never logs the value. */
+  async secret(ref: string, purpose: string): Promise<Secret> {
+    let res: Response;
+    try { res = await this.post('/api/v2/sdk/secret', { ref, purpose, agent: this.agent }, this.opts.requestTimeoutMs ?? 5000); } catch (e) {
+      throw new SecretDenied(`secret ${ref} unavailable: Cortextrace ${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'}`);
+    }
+    const body = await res.json().catch(() => null) as any;
+    if (res.status !== 200 || !body || typeof body.value !== 'string' || body.ref !== ref) throw new SecretDenied(`secret ${ref} refused: ${(res.status !== 200 && body?.error?.message) || `HTTP ${res.status}`}`);
+    return new Secret(ref, body.value, String(body.lease_id), Number(body.ttl_s), Number(body.expires_at));
+  }
+
+  /** Tags text as untrusted and returns the engine's verdict (clean, suspicious or block). Throws ScanFailed when there is none. */
+  async scanUntrusted(text: string, source: string): Promise<ScanVerdict> {
+    let res: Response;
+    try { res = await this.post('/api/v2/sdk/scan-untrusted', { text, source, agent: this.agent }, this.opts.requestTimeoutMs ?? 5000); } catch (e) {
+      throw new ScanFailed(`scan unavailable: Cortextrace ${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'}`);
+    }
+    const body = await res.json().catch(() => null) as any;
+    if (res.status !== 200 || !body || !['clean', 'suspicious', 'block'].includes(body.verdict)) throw new ScanFailed(`scan refused: HTTP ${res.status}`);
+    return body as ScanVerdict;
   }
 
   /** Calling code that proceeds despite a denial must say so: this records the override as a policy_violation event. */

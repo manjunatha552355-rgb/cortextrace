@@ -33,6 +33,24 @@ The rules are the same as in the TypeScript SDK and the frozen gate contract:
 
 If your code goes ahead despite a denial, call `ct.record_override(err, reason)`.
 
+## Secrets and untrusted content
+
+```python
+from cortextrace import SecretDenied, ScanFailed
+
+try:
+    s = ct.secret("db/password", "run migrations")   # short-lived lease from the local broker
+    connect(password=s.value)                         # repr(s) and str(s) never show the value
+except SecretDenied as e:
+    ...                                               # not exposed, unavailable or engine unreachable: fail closed
+
+v = ct.scan_untrusted(web_page_text, "https://example.com/page")
+if v["verdict"] == "block":                           # clean | suspicious | block
+    ...                                               # do not pass this text to the model as instructions
+```
+
+`secret()` only returns refs the user listed in the engine config `secrets.refs` (`{"db/password": "env:DB_PASSWORD"}`). Anything else raises `SecretDenied`. `scan_untrusted()` raises `ScanFailed` when there is no verdict; treat that content as untrusted. Async: `asecret()` and `ascan_untrusted()`.
+
 ## Discovery
 
 - URL: `url=`, otherwise `CORTEXTRACE_URL`, otherwise the port in `<data dir>/config.json`.

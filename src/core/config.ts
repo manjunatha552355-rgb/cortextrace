@@ -172,6 +172,11 @@ export const configSchema = z.object({
     /** publisher keys the admin has pinned (key id + raw Ed25519 public key); adding one is a weakening change */
     trusted_keys: z.array(z.strictObject({ key_id: z.string().regex(/^ed25519-[0-9a-f]{32}$/), public_key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/), label: z.string().max(100).default('') })).max(50).default([]),
   }).prefault({}),
+  /** WS-I item 35: secrets an agent may request through the SDK. Maps a ref to `env:VAR`; empty = no secret is ever issued (fail closed). */
+  secrets: z.object({
+    refs: z.record(z.string().regex(/^[A-Za-z0-9._\/-]{1,120}$/), z.string().regex(/^env:[A-Za-z_][A-Za-z0-9_]{0,127}$/)).default({}),
+    ttl_s: z.number().int().min(5).max(900).default(60),
+  }).prefault({}),
   /** WS-I item 29: which framework mappings appear in the compliance view (informational, not legal advice) */
   compliance: z.object({
     frameworks: z.array(z.string().regex(/^[a-z0-9_]{2,32}$/)).max(50).default(['iso27001', 'soc2', 'eu_ai_act', 'nist_ai_rmf', 'dpdp']),
@@ -244,6 +249,8 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
   if (addsTo(a.marketplace.trusted_keys, b.marketplace.trusted_keys)) w.push('trust a new rule pack publisher key');
   if (!a.marketplace.auto_update && b.marketplace.auto_update) w.push('auto-install third-party rule pack updates');
+  if (Object.keys(b.secrets.refs).some((k) => a.secrets.refs[k] !== b.secrets.refs[k])) w.push('expose a secret to agents');
+  if (b.secrets.ttl_s > a.secrets.ttl_s) w.push('lengthen secret lifetimes');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
   return w;

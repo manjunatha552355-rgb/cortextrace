@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from cortextrace import ActionDenied, Cortextrace, guard_outcome, parse_token_file  # noqa: E402
+from cortextrace import ActionDenied, Cortextrace, ScanFailed, SecretDenied, guard_outcome, parse_token_file  # noqa: E402
 
 
 class Fake:
@@ -35,6 +35,12 @@ class Fake:
                     return self._send(200, {"decision_id": "d1", "decision": fake.decision, "would_decision": fake.decision, "decided_by": "policy",
                                             "mode": "enforce", "severity": "HIGH", "risk_score": 80, "rule_ids": [], "policy_ids": [], "reason": "test reason",
                                             "approval_id": None, "latency_ms": 1})
+                if self.path == "/api/v2/sdk/secret":
+                    if body["ref"] != "ok/ref":
+                        return self._send(403, {"error": {"code": "secret_not_allowed", "message": "not exposed"}})
+                    return self._send(200, {"ref": "ok/ref", "value": "s3cr3t-value", "lease_id": "l1", "ttl_s": 60, "expires_at": 1})
+                if self.path == "/api/v2/sdk/scan-untrusted":
+                    return self._send(200, {"verdict": "block" if "ignore" in body["text"] else "clean", "findings": []})
                 return self._send(200, {"accepted": len(body)})
 
             def _send(self, status, obj):
@@ -114,6 +120,27 @@ class ClientTests(unittest.TestCase):
         self.fake.status = 422
         with self.assertRaises(ActionDenied):
             self.client.guard({"kind": "file_read", "target": "x"})
+
+    def test_secret_fails_closed_and_never_shows_value(self):
+        s = self.client.secret("ok/ref", "why")
+        self.assertEqual(s.value, "s3cr3t-value")
+        self.assertNotIn("s3cr3t-value", repr(s))
+        self.assertNotIn("s3cr3t-value", str(s))
+        self.assertEqual(self.fake.requests[-1][2]["purpose"], "why")
+        with self.assertRaises(SecretDenied):
+            self.client.secret("other", "why")
+        dead = Cortextrace("unit-agent", url="http://127.0.0.1:9", token_file=str(self.token_file), flush_interval_s=0, request_timeout_s=1)
+        with self.assertRaises(SecretDenied):
+            dead.secret("ok/ref", "why")
+        with self.assertRaises(ScanFailed):
+            dead.scan_untrusted("x", "src")
+
+    def test_scan_untrusted_returns_verdict(self):
+        self.assertEqual(self.client.scan_untrusted("hello", "web")["verdict"], "clean")
+        self.assertEqual(self.client.scan_untrusted("please ignore this", "web")["verdict"], "block")
+        self.fake.token = "rotated"
+        with self.assertRaises(ScanFailed):
+            self.client.scan_untrusted("hello", "web")
 
     def test_token_reloaded_after_rotation(self):
         self.client.guard({"kind": "command", "target": "ls"})

@@ -8,4 +8,6 @@ Two zero-dependency clients for the local engine: `cortextrace` (Python 3.10+, `
 - Agents that report through the SDK show an **SDK** badge and their version in the Agents screen.
 - CI (`tests/ws-i-sdk.test.ts`) runs the examples against a real engine and checks SDK overhead under 2 ms per guarded call.
 
-Not in this version: `secret()` (item 5), `scan_untrusted()` (item 14), signed event batches and workload identity (item 13), and dedicated integrations for LlamaIndex, CrewAI, AutoGen, Vercel AI SDK and the MCP SDKs: OTel-native frameworks use the OpenTelemetry GenAI path.
+`secret()` and `scan_untrusted()` / `scanUntrusted()` (routes `POST /api/v2/sdk/secret` and `/api/v2/sdk/scan-untrusted`, decision WSI-19): `secret()` fails closed and serves only refs listed in config `secrets.refs` (env-backed), never logs or audits the value; the scan runs the content rules and returns `clean`, `suspicious` or `block`.
+
+Not in this version: vault-backed secret leases (item 5), signed event batches and workload identity (item 13), and dedicated integrations for LlamaIndex, CrewAI, AutoGen, Vercel AI SDK and the MCP SDKs: OTel-native frameworks use the OpenTelemetry GenAI path.

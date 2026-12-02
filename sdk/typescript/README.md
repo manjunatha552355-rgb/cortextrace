@@ -31,6 +31,20 @@ await ct.close(); // flush. In serverless handlers, call `await ct.flush()` befo
 
 If you cancel with `{ signal }`, `guard()` throws `ActionDenied`, and the gate records the action as abandoned. If your code goes ahead despite a denial, call `ct.recordOverride(err, reason)`. The override is then recorded as a `policy_violation`.
 
+## Secrets and untrusted content
+
+```ts
+import { SecretDenied, ScanFailed } from '@cortextrace/sdk';
+
+const s = await ct.secret('db/password', 'run migrations'); // short-lived lease from the local broker; throws SecretDenied (fail closed)
+connect({ password: s.value });                              // String(s), JSON.stringify(s) and console.log(s) never show the value
+
+const v = await ct.scanUntrusted(pageText, 'https://example.com/page');
+if (v.verdict === 'block') { /* clean | suspicious | block: do not pass this text to the model as instructions */ }
+```
+
+`secret()` only returns refs the user listed in the engine config `secrets.refs` (`{"db/password": "env:DB_PASSWORD"}`). Anything else throws `SecretDenied`. `scanUntrusted()` throws `ScanFailed` when there is no verdict; treat that content as untrusted.
+
 ## Connection and token discovery
 
 - URL: `url` option, otherwise `CORTEXTRACE_URL`, otherwise `http://127.0.0.1:<api.port>` read from the data directory's `config.json`.
@@ -63,8 +77,7 @@ The local engine refuses every request that carries an `Origin` header, so that 
 
 These parts of the item depend on other workstreams:
 
-- `secret()` needs the secrets broker (item 5).
-- `scanUntrusted()` needs item 14.
+- `secret()` uses the engine's minimal local broker (env-backed refs); vault-backed leases arrive with item 5.
 - Signed event batches with a workload key need item 13.
 
 Licence: Apache-2.0.

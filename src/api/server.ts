@@ -8,6 +8,7 @@ import { HttpError, VERSION, type Engine } from '../core/engine.ts';
 import { SEVERITIES, EVENT_TYPES, AGENT_EVENT_TYPES, DATA_CLASSES, DECISIONS, type EventType } from '../core/schema.ts';
 import { OPENAPI } from './openapi.ts';
 import { ChangeRefused } from '../core/config.ts';
+import { issueSecret, scanUntrusted, MAX_SCAN_CHARS } from '../core/sdk-broker.ts';
 
 /**
  * Routers by trust (item 34):
@@ -146,6 +147,9 @@ export const ROUTES: Route[] = [
     method: 'POST', pattern: /^\/api\/v2\/gate\/decide$/, router: 'ingest', maxBody: 64 * 1024,
     handler: async ({ engine, body, signal }) => engine.decideAction(body, signal),
   },
+  // ---- SDK helpers (item 35): short-lived secret from the local broker (fails closed), untrusted-content scan ----
+  { method: 'POST', pattern: /^\/api\/v2\/sdk\/secret$/, router: 'ingest', maxBody: 4096, handler: ({ engine, body }) => issueSecret(engine, body) },
+  { method: 'POST', pattern: /^\/api\/v2\/sdk\/scan-untrusted$/, router: 'ingest', maxBody: MAX_SCAN_CHARS * 4 + 4096, handler: ({ engine, body }) => scanUntrusted(engine, body) },
   { method: 'GET', pattern: /^\/api\/v2\/gate\/decisions$/, router: 'read', handler: ({ engine, query }) => engine.gate.decisions({ cursor: intParam(query, 'cursor'), limit: intParam(query, 'limit'), session_id: query.get('session_id') ?? undefined, decision: query.get('decision') ?? undefined }) },
   { method: 'GET', pattern: /^\/api\/v2\/policies$/, router: 'read', handler: ({ engine }) => engine.policies.list() },
   // ---- egress (item 15): `cortextrace run` opens a proxy session for the child it launches ----
