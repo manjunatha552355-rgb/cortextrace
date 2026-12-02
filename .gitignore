@@ -9,3 +9,4 @@ build/icon.png
 build/tray*.png
 __pycache__/
 *.egg-info/
+deploy/secrets/

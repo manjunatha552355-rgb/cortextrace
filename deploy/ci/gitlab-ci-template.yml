@@ -1,0 +1,10 @@
+# Include with:  include: { local: deploy/ci/gitlab-ci-template.yml }
+# then extend a job:  my-job: { extends: .cortextrace, script: [ "cortextrace ci -- make test" ] }
+.cortextrace:
+  id_tokens:
+    CORTEXTRACE_OIDC_TOKEN:
+      aud: $CORTEXTRACE_SERVER_URL
+  variables:
+    CORTEXTRACE_POLICY_FILE: policy/cortextrace.yaml
+  before_script:
+    - npm install --global cortextrace

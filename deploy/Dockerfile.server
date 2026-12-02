@@ -1,0 +1,25 @@
+# CorteXtrace fleet server image. Build from the repository root:
+#   docker build -f deploy/Dockerfile.server -t cortextrace/server:2.0.0 .
+# The server runs from source with Node 24's built-in TypeScript support (no build step, no bundler).
+FROM node:24-alpine AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+# all dependencies: pg, zod, yaml, @peculiar/x509 and reflect-metadata are listed with the dev dependencies
+RUN npm ci --ignore-scripts --no-audit --no-fund
+
+FROM node:24-alpine
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
+COPY src ./src
+COPY server ./server
+# non-root, fixed id so volumes and Kubernetes securityContext can match it; /data is the only writable path
+RUN mkdir -p /data && chown 10001:10001 /data
+USER 10001:10001
+EXPOSE 8443
+VOLUME ["/data"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+  CMD ["node", "-e", "require('node:https').get({host:'127.0.0.1',port:8443,path:'/healthz',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+ENTRYPOINT ["node", "server/main.ts"]
+CMD ["/etc/cortextrace/config.yaml"]

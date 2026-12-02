@@ -1,3 +1,4 @@
+import { integrationOpenApiPaths } from './integrations-routes.ts';
 import { EVENT_TYPES, AGENT_EVENT_TYPES, SEVERITIES, DATA_CLASSES, DECISIONS } from '../core/schema.ts';
 
 const bearer = [{ bearer: [] }];
@@ -37,6 +38,26 @@ const V2_PATHS: Record<string, any> = {
   '/alerts': { get: { summary: 'Alerts (deduplicated, grouped into incidents)', tags: ['read'], security: bearer, parameters: [q('status', 'string', 'open|acknowledged|suppressed'), q('from', 'integer', ''), q('limit', 'integer', '')], responses: ok('Alerts', { type: 'array' }) } },
   '/overview': { get: { summary: 'Dashboard aggregates', tags: ['read'], security: bearer, parameters: [q('from', 'integer', ''), q('to', 'integer', '')], responses: ok('Overview') } },
   '/system': { get: { summary: 'Self-observability: collectors, adapters, pipeline metrics', tags: ['read'], security: bearer, responses: ok('System health') } },
+  '/mcp/servers': { get: { summary: 'MCP server inventory (item 9)', tags: ['read'], security: bearer, responses: ok('Servers', { type: 'array' }) } },
+  '/mcp/servers/{id}': { get: { summary: 'MCP server with tools and shim verdict', tags: ['read'], security: bearer, parameters: [path('id')], responses: ok('Server') } },
+  '/mcp/servers/{id}/manifests': { get: { summary: 'Pinned and pending tool manifests (item 10)', tags: ['read'], security: bearer, parameters: [path('id')], responses: ok('Manifests', { type: 'array' }) } },
+  '/mcp/servers/{id}/diff': { get: { summary: 'Capability diff between manifests (item 11)', tags: ['read'], security: bearer, parameters: [path('id'), q('from', 'string', 'sha prefix, approved or current'), q('to', 'string', '')], responses: ok('Diff') } },
+  '/mcp/shim/hello': { post: { summary: 'MCP shim: server status', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object' }), responses: ok('Verdict') } },
+  '/mcp/shim/manifest': { post: { summary: 'MCP shim: complete manifest in, verdict out', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object' }), responses: ok('Verdict') } },
+  '/mcp/shim/call': { post: { summary: 'MCP shim: gate decision for a tools/call', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object' }), responses: ok('Decision') } },
+  '/mcp/shim/result': { post: { summary: 'MCP shim: tool result for injection scanning', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object' }), responses: ok('Scan') } },
+  '/packages/check': { post: { summary: 'Package risk verdicts (item 12)', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object', properties: { packages: { type: 'array', maxItems: 500 } } }), responses: ok('Verdicts') } },
+  '/packages': { get: { summary: 'Checked packages', tags: ['read'], security: bearer, parameters: [q('risk', 'string', 'high|medium|all')], responses: ok('Packages', { type: 'array' }) } },
+  '/injection/scan': { post: { summary: 'Scan text for prompt injection (item 14)', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object', properties: { text: { type: 'string' }, source_type: { type: 'string' } } }), responses: ok('Score and spans') } },
+  '/injection/chain/{session}': { get: { summary: 'Injected sources and the gate decisions that followed', tags: ['read'], security: bearer, parameters: [path('session')], responses: ok('Chain') } },
+  '/classify': { post: { summary: 'Classify a path or repo (item 16)', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object' }), responses: ok('Label') } },
+  '/classifications': { get: { summary: 'Classification rules', tags: ['read'], security: bearer, responses: ok('Rules', { type: 'array' }) } },
+  '/llm-endpoints': { get: { summary: 'AI providers and endpoints (item 42)', tags: ['read'], security: bearer, responses: ok('Providers') } },
+  '/llm/check': { post: { summary: 'Check a host and model against the LLM allowlist', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object' }), responses: ok('Decision') } },
+  '/shadow-ai': { get: { summary: 'Unknown LLM endpoints', tags: ['read'], security: bearer, responses: ok('Hosts', { type: 'array' }) } },
+  '/intel/feeds': { get: { summary: 'Threat-intel feed status (item 45)', tags: ['read'], security: bearer, responses: ok('Feeds') } },
+  '/intel/indicators': { get: { summary: 'Indicators', tags: ['read'], security: bearer, parameters: [q('type', 'string', ''), q('limit', 'integer', '')], responses: ok('Indicators', { type: 'array' }) } },
+  '/agents/identities': { get: { summary: 'Verified agent identities (item 13)', tags: ['read'], security: bearer, parameters: [q('agent', 'string', '')], responses: ok('Identities', { type: 'array' }) } },
   '/control/alerts/{id}/acknowledge': {
     post: {
       summary: 'Acknowledge an alert (control router)', tags: ['control'], security: bearer, parameters: [path('id')],
@@ -56,10 +77,13 @@ const V2_PATHS: Record<string, any> = {
   '/policies': { get: { summary: 'Gate policies (read only; writes go through the desktop app or the headless control socket)', tags: ['read'], security: bearer, responses: ok('Policies', { type: 'array' }) } },
   '/egress/sessions': { post: { summary: 'Open an egress proxy session (used by cortextrace run)', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object', required: ['agent_type'] }), responses: ok('{session_id, token, proxy}') } },
   '/egress/sessions/{id}/close': { post: { summary: 'Close your own proxy session (needs its token)', tags: ['ingest'], security: bearer, parameters: [path('id')], requestBody: json({ type: 'object', required: ['token'] }), responses: ok('ok') } },
+  '/broker/request': { post: { summary: 'Ask the secrets broker for a short-lived credential. Needs the per-session proxy credential and a caller pid inside the session process tree (TCP only). The value is in the response only.', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object', required: ['session_token', 'caller_pid', 'ref_id', 'purpose'] }), responses: ok('{token_id, value, expires_at, ttl_s, revocable, lease_only}') } },
+  '/broker/tokens': { get: { summary: 'Issued tokens: fingerprints and expiry, never values', tags: ['read'], security: bearer, parameters: [q('active', 'boolean', 'only unrevoked'), q('ref_id', 'string', ''), q('session_id', 'string', ''), q('limit', 'integer', 'max 1000')], responses: ok('Tokens', { type: 'array' }) } },
+  '/control/broker/tokens/{id}/revoke': { post: { summary: 'Revoke a token now (control router, headless only; the desktop app uses IPC)', tags: ['control'], security: bearer, parameters: [path('id')], requestBody: json({ type: 'object', required: ['reason'] }), responses: ok('Token') } },
+  '/redactions': { get: { summary: 'Redaction log: redaction_applied events (detector, count, destination, placeholder ids; never values)', tags: ['read'], security: bearer, parameters: [q('session_id', 'string', ''), q('from', 'integer', 'epoch ms'), q('limit', 'integer', '')], responses: ok('Events', { type: 'array' }) } },
+  '/redaction/test': { post: { summary: 'Masks the posted text with the current detector settings (settings test box)', tags: ['read'], security: bearer, requestBody: json({ type: 'object', required: ['text'] }), responses: ok('{text, blocked, hits}') } },
   '/egress/learned': { get: { summary: 'Destinations recorded in learning mode', tags: ['read'], security: bearer, parameters: [q('agent', 'string', 'agent type')], responses: ok('Learned destinations', { type: 'array' }) } },
   '/control/sessions/{id}/kill': { post: { summary: 'Kill a session (control router, headless only)', tags: ['control'], security: bearer, parameters: [path('id')], requestBody: json({ type: 'object', required: ['reason'] }), responses: ok('{session_id, pids, survivors, soft}') } },
-  '/sdk/secret': { post: { summary: 'Short-lived secret from the local broker for a ref listed in config secrets.refs; 403 otherwise (fail closed). The value is never logged or audited (item 35)', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object', required: ['ref', 'purpose'] }), responses: ok('{ref, value, lease_id, ttl_s, expires_at}') } },
-  '/sdk/scan-untrusted': { post: { summary: 'Tag content as untrusted and scan it for prompt injection; returns the verdict clean|suspicious|block (item 35). Text is not stored', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object', required: ['text', 'source'] }), responses: ok('{verdict, trust, source, findings, sha256, length}') } },
   '/compliance/frameworks': { get: { summary: 'Compliance frameworks and open gaps (item 29). Informational mapping, not legal advice', tags: ['read'], security: bearer, responses: ok('{items, tasks}') } },
   '/compliance/{framework}/status': { get: { summary: 'Control-by-control status (met, partial, gap) over a period, default last 30 days', tags: ['read'], security: bearer, parameters: [path('framework'), q('from', 'integer', 'epoch ms'), q('to', 'integer', 'epoch ms')], responses: ok('FrameworkStatus with trend') } },
   '/compliance/packs': { get: { summary: 'Generated evidence packs', tags: ['read'], security: bearer, parameters: [q('framework', 'string', '')], responses: ok('{items}') } },
@@ -72,6 +96,15 @@ const V2_PATHS: Record<string, any> = {
   '/control/marketplace/items/{id}/install': { post: { summary: 'Install a pack from the index (id = pack id) or from a signed pack_file; verified against pinned keys, lands in dry-run (control router)', tags: ['control'], security: bearer, parameters: [path('id')], requestBody: json({ type: 'object' }), responses: ok('install result') } },
   '/control/marketplace/items/{id}/promote': { post: { summary: 'Promote an installed rule from dry-run to live (control router)', tags: ['control'], security: bearer, parameters: [path('id')], responses: ok('{item_id, mode}') } },
   '/control/marketplace/items/{id}/uninstall': { post: { summary: 'Remove an installed pack (id = pack id); removing enforced rules needs admin and a reason (control router)', tags: ['control'], security: bearer, parameters: [path('id')], responses: ok('{removed}') } },
+  '/consent/notice': { get: { summary: 'Current privacy notice for this user and device (item 76): categories, purposes, retention, viewers, items, text', tags: ['read'], security: bearer, parameters: [q('language', 'string', 'BCP-47 code, falls back to English')], responses: ok('Notice') } },
+  '/consents': { get: { summary: 'Consent records on this device (item 77), filter by user, device, status; current = latest per user and device', tags: ['read'], security: bearer, parameters: [q('user', 'string', 'user id'), q('device', 'string', 'device id'), q('status', 'string', 'given | withdrawn | superseded')], responses: ok('{items}') } },
+  '/escalations': { get: { summary: 'Escalations (item 79), newest first. Acknowledge and resolve are desktop (IPC) actions, not HTTP', tags: ['read'], security: bearer, parameters: [q('status', 'string', 'open | acknowledged | resolved')], responses: ok('{items}') } },
+  '/backups': { get: { summary: 'Backups and retention (item 81): last runs, replica health, retention table, legal holds', tags: ['read'], security: bearer, responses: ok('Backup status') } },
+  '/legal-holds': { get: { summary: 'Legal holds including released ones (item 81). Create and release are desktop (IPC) actions', tags: ['read'], security: bearer, responses: ok('{items}') } },
+  '/audit': { get: { summary: 'Audit entries (item 80), newest first; filter by category, subject and action', tags: ['read'], security: bearer, parameters: [q('category', 'string', 'consent | policy | protection | privilege | identity | data_lifecycle | system'), q('subject', 'string', 'person the entry affected'), q('action', 'string', 'action name'), q('limit', 'integer', 'max 500'), q('cursor', 'integer', 'next_cursor from the previous page')], responses: ok('{entries, next_cursor}') } },
+  '/consent/history': { get: { summary: 'Own consent history (item 77): device-signed records, newest first', tags: ['read'], security: bearer, responses: ok('{items}') } },
+  '/consent': { post: { summary: 'Headless only: an admin accepts the notice on behalf of a service account (control router, reason required). Desktop consent is a click in the app', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['choices', 'reason'] }), responses: { ...ok('Consent record'), 403: { description: 'Not a headless engine, not over the socket, or refused', ...json(err) } } } },
+  '/consent/withdraw': { post: { summary: 'Always refused (403 consent_ui_only): withdrawal is available only in the desktop app with a person present (item 78)', tags: ['control'], security: bearer, responses: { 403: { description: 'consent_ui_only or control_not_available', ...json(err) } } } },
   '/control/policies/apply': { post: { summary: 'Store gate policies (control router, headless only)', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['yaml', 'comment'] }), responses: ok('{saved, warnings}') } },
 };
 
@@ -129,6 +162,7 @@ export const OPENAPI = {
   },
   paths: {
     ...Object.fromEntries(Object.entries(V2_PATHS).map(([p, ops]) => [`/api/v2${p}`, ops])),
+    ...Object.fromEntries(Object.entries(integrationOpenApiPaths(bearer, ok, q, path)).map(([p, ops]) => [`/api/v2${p}`, ops])),
     ...aliases(['/health', '/openapi.json', '/hooks/{adapter}/{event}', '/events', '/agents', '/sessions', '/sessions/{id}', '/detections', '/alerts', '/overview', '/system']),
     '/v1/alerts/{id}/acknowledge': { post: { summary: 'Removed in v2 (410 Gone): control actions are not served over HTTP', deprecated: true, responses: { 410: { description: 'Gone' } } } },
     '/otlp/v1/logs': { post: { summary: 'OTLP/HTTP JSON logs (token-authenticated variant)', description: 'Content-Encoding gzip or deflate accepted. 8 MB on the wire, 32 MB after decompression; 413 beyond either.', tags: ['ingest'], security: bearer, responses: { ...ok('Accepted'), 413: { description: 'Body over 8 MB, or over 32 MB decompressed' }, 415: { description: 'Unsupported Content-Encoding' } } } },
