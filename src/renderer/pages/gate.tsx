@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtDateTime, fmtAgo, agentName } from '../lib.ts';
 import { PolicyBuilder, PolicyTemplates } from './policy-builder.tsx';
-import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage, ApprovalInbox, t, Skeleton, StateView, supportId, type InboxItem } from '../ui.tsx';
+import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage, ApprovalInbox, t, Skeleton, StateView, supportId, STRINGS_EN, type StringKey, type InboxItem } from '../ui.tsx';
 
 export interface ApprovalRow {
   approval_id: string; created_at: number; expires_at: number; status: string; kind: string; severity: any; risk_score: number;
@@ -10,10 +10,7 @@ export interface ApprovalRow {
   request: { kind: string; target: string; arguments: Record<string, unknown>; tool_name: string | null; workspace: string | null };
 }
 
-const KIND_LABEL: Record<string, string> = {
-  command: 'Run a command', file_write: 'Write a file', file_read: 'Read a file', file_delete: 'Delete a file', network: 'Connect to', mcp_call: 'Call an MCP tool',
-  package_install: 'Install a package', secret_request: 'Request a secret', git_push: 'Push to git', browser_action: 'Browser action',
-};
+const kindLabel = (k: string) => { const key = `gate.kind.${k}` as StringKey; return key in STRINGS_EN ? t(key) : k; };
 const isAccess = (a: ApprovalRow) => a.request.arguments.access_request === true;
 const sevRank = (s: string) => ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].indexOf(s);
 
@@ -43,21 +40,21 @@ function DecisionControls({ a, onDone, compact }: { a: ApprovalRow; onDone: () =
   };
   return (
     <div className="gate-controls">
-      <label className="dim" htmlFor={`reason-${a.approval_id}`}>Reason {high || !compact ? <span>(required to deny{high ? ` and to allow a ${a.severity} action` : ''})</span> : null}</label>
+      <label className="dim" htmlFor={`reason-${a.approval_id}`}>{t('gate.reason')} {high || !compact ? <span>({high ? t('gate.reason_required_high', { severity: a.severity }) : t('gate.reason_required')})</span> : null}</label>
       <textarea id={`reason-${a.approval_id}`} data-testid="gate-reason" data-inbox-reason className="input" rows={2} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
       {confirm && (
         <div className="banner warn" role="alert" style={{ margin: '6px 0' }}>
-          <strong>CRITICAL action.</strong> Confirm you want to allow it once. This is recorded in the audit log with your reason.
-          <button className="btn danger sm" data-testid="gate-confirm-critical" disabled={busy || !reason.trim()} onClick={() => void act('allow_once')}>Yes, allow this CRITICAL action</button>
-          <button className="btn sm" onClick={() => setConfirm(false)}>Cancel</button>
+          <strong>{t('gate.critical_title')}</strong> {t('gate.critical_body')}
+          <button className="btn danger sm" data-testid="gate-confirm-critical" disabled={busy || !reason.trim()} onClick={() => void act('allow_once')}>{t('gate.critical_yes')}</button>
+          <button className="btn sm" onClick={() => setConfirm(false)}>{t('confirm.cancel')}</button>
         </div>
       )}
       {error && <div className="banner warn" role="alert" style={{ margin: '6px 0' }}>{error}</div>}
       <div className="gate-buttons">
-        <button className="btn primary" data-testid="gate-allow-once" data-inbox-action="approve" disabled={busy} onClick={() => void act('allow_once')}>Allow once</button>
-        {!isAccess(a) && <button className="btn" data-testid="gate-allow-always" disabled={busy || high} title={high ? 'Not available for HIGH or CRITICAL actions' : 'Allow this exact action for this agent and session'} onClick={() => void act('allow_always')}>Allow always for this agent</button>}
-        <button className="btn danger" data-testid="gate-deny" data-inbox-action="deny" disabled={busy} onClick={() => void act('deny')}>Deny</button>
-        {!isAccess(a) && a.session_id && <button className="btn danger" data-testid="gate-deny-kill" disabled={busy} onClick={() => void act('deny_kill')}>Deny and kill session</button>}
+        <button className="btn primary" data-testid="gate-allow-once" data-inbox-action="approve" disabled={busy} onClick={() => void act('allow_once')}>{t('gate.allow_once')}</button>
+        {!isAccess(a) && <button className="btn" data-testid="gate-allow-always" disabled={busy || high} title={high ? t('gate.always_blocked') : t('gate.always_hint')} onClick={() => void act('allow_always')}>{t('gate.allow_always')}</button>}
+        <button className="btn danger" data-testid="gate-deny" data-inbox-action="deny" disabled={busy} onClick={() => void act('deny')}>{t('inbox.deny')}</button>
+        {!isAccess(a) && a.session_id && <button className="btn danger" data-testid="gate-deny-kill" disabled={busy} onClick={() => void act('deny_kill')}>{t('gate.deny_kill')}</button>}
       </div>
     </div>
   );
@@ -66,7 +63,7 @@ function DecisionControls({ a, onDone, compact }: { a: ApprovalRow; onDone: () =
 function ActionView({ a }: { a: ApprovalRow }) {
   return (
     <>
-      <div className="gate-head"><AgentChip type={a.agent_type} /><SevBadge s={a.severity} /><span className="dim">{KIND_LABEL[a.kind] ?? a.kind}</span></div>
+      <div className="gate-head"><AgentChip type={a.agent_type} /><SevBadge s={a.severity} /><span className="dim">{kindLabel(a.kind)}</span></div>
       <pre className="json gate-target" data-testid="gate-target">{a.request.target}</pre>
       {a.request.workspace && <div className="dim mono" style={{ fontSize: 12 }}>in {a.request.workspace}</div>}
     </>
@@ -78,9 +75,9 @@ function WhyHeld({ a }: { a: ApprovalRow }) {
   const { data: similar } = useQuery<any[]>('gate.similar', { approval_id: a.approval_id }, { enabled: open });
   return (
     <details onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary>Why held?</summary>
-      <ul style={{ margin: '6px 0', paddingLeft: 18 }}>{a.reasons.length ? a.reasons.map((r, i) => <li key={i}>{r}</li>) : <li>Matched a gate policy that asks for approval.</li>}</ul>
-      <div className="dim" style={{ fontSize: 12 }}>Risk {Math.round(a.risk_score)}/100. Similar past actions: {similar?.length ? similar.map((s, i) => <span key={i} className="badge" style={{ marginRight: 4 }}>{s.decision} · {fmtAgo(s.ts)}</span>) : 'none'}</div>
+      <summary>{t('gate.why_held')}</summary>
+      <ul style={{ margin: '6px 0', paddingLeft: 18 }}>{a.reasons.length ? a.reasons.map((r, i) => <li key={i}>{r}</li>) : <li>{t('gate.why_default')}</li>}</ul>
+      <div className="dim" style={{ fontSize: 12 }}>{t('gate.risk_line', { score: Math.round(a.risk_score) })} {similar?.length ? similar.map((s, i) => <span key={i} className="badge" style={{ marginRight: 4 }}>{s.decision} · {fmtAgo(s.ts)}</span>) : t('gate.none')}</div>
     </details>
   );
 }
@@ -105,9 +102,9 @@ export function GateModal() {
     <div className="gate-scrim" role="presentation">
       <section className="gate-modal" role="alertdialog" aria-modal="true" aria-labelledby="gate-title" data-testid="gate-modal">
         <div className="gate-title-row">
-          <h2 id="gate-title">An agent is waiting for your decision</h2>
-          {queue.length > 1 && <span className="badge" aria-label={`${queue.length} actions waiting`}>1 of {queue.length}</span>}
-          <span className="dim" style={{ marginLeft: 'auto' }}>decided automatically in <Countdown until={a.expires_at} /></span>
+          <h2 id="gate-title">{t('gate.modal_title')}</h2>
+          {queue.length > 1 && <span className="badge" aria-label={t('gate.n_waiting', { count: queue.length })}>{t('gate.one_of', { count: queue.length })}</span>}
+          <span className="dim" style={{ marginLeft: 'auto' }}>{t('gate.auto_in')} <Countdown until={a.expires_at} /></span>
         </div>
         <ActionView a={a} />
         <WhyHeld a={a} />
@@ -118,7 +115,7 @@ export function GateModal() {
 }
 
 const toItem = (a: ApprovalRow): InboxItem => ({
-  id: a.approval_id, severity: a.severity, risk_score: a.risk_score, kind: isAccess(a) ? 'Access request' : KIND_LABEL[a.kind] ?? a.kind, target: a.request.target, agent_type: a.agent_type,
+  id: a.approval_id, severity: a.severity, risk_score: a.risk_score, kind: isAccess(a) ? t('gate.access_request') : kindLabel(a.kind), target: a.request.target, agent_type: a.agent_type,
   user: null, device: null, session_id: a.session_id, created_at: a.created_at, expires_at: a.expires_at, status: 'pending', reasons: a.reasons, policy_ids: [], approvers: [], approver: null,
   channel: null, decided_at: null, timeout_outcome: 'denied', mine: true, my_groups: true,
   same_key: `${a.kind}|${a.request.target.trim().replace(/\s+/g, ' ')}|${JSON.stringify(a.request.arguments)}`,
@@ -144,7 +141,7 @@ export function ApprovalsPage({ nav }: PageProps) {
         }}
         renderActions={(i, done) => { const a = byId.get(i.id); return a ? <DecisionControls key={a.approval_id} a={a} onDone={() => { done(); void refetch(); }} /> : null; }}
         onOpenEvents={(i) => i.session_id && nav('sessions', { id: i.session_id })} />
-      {!items.length && <p className="dim">In observe mode nothing is held; switch to "Ask on risky actions" in Settings, Gate.</p>}
+      {!items.length && <p className="dim">{t('gate.observe_hint')}</p>}
     </div>
   );
 }
@@ -386,7 +383,7 @@ export function KillControls({ session }: { session: any }) {
           <div><strong>Kill this session?</strong> Its process tree is terminated, everything it asks from now on is denied, its proxy credential is revoked, and {agentName(session.agent_type)} is blocked for 15 minutes.</div>
           <input className="input" placeholder="Reason (required)" aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} />
           <button className="btn danger sm" disabled={!reason.trim()} onClick={async () => { try { await invoke('session.kill', { session_id: session.session_id, reason, confirm: true }); setOpen(false); } catch (e) { setMsg(ipcMessage(e)); } }}>Kill</button>
-          <button className="btn sm" onClick={() => setOpen(false)}>Cancel</button>
+          <button className="btn sm" onClick={() => setOpen(false)}>{t('confirm.cancel')}</button>
           {msg && <span>{msg}</span>}
         </div>
       )}

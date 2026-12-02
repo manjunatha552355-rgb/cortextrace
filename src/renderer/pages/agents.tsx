@@ -175,7 +175,7 @@ export function SessionDetailPage({ route, nav }: PageProps) {
         </Card>
         <RiskExplanation risk={s.risk} detections={data.detections} />
       </div>
-      <Card title={t('chain.title')} sub="how one action led to the next" right={<button className="btn sm" aria-pressed={replay} onClick={() => setReplay(!replay)}>{replay ? t('chain.title') : t('replay.title')}</button>}>
+      <Card title={t('chain.title')} sub={t('chain.sub')} right={<button className="btn sm" aria-pressed={replay} onClick={() => setReplay(!replay)}>{replay ? t('chain.title') : t('replay.title')}</button>}>
         {!events ? <Skeleton rows={3} /> : replay ? <ReplayPlayer events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} /> : <AttackChainView events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} title={`${t('chain.title')} of session ${id}`} />}
       </Card>
     </div>

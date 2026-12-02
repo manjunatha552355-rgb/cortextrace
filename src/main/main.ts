@@ -11,7 +11,7 @@ import { SEVERITIES, EVENT_TYPES, SOURCES, AUDIT_CATEGORIES } from '../core/sche
 import type { ChangeContext } from '../core/config.ts';
 import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
-import { actionHash } from '../gate/action.ts';
+import { actionHash, actionRequestSchema } from '../gate/action.ts';
 import { isTrustedRendererUrl } from './trust.ts';
 
 const DEV_URL = process.env.CORTEXTRACE_DEV_URL;
@@ -217,6 +217,21 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   for (const sid of ['e2e-gate', 'e2e-kill']) engine.store.touchSession({ session_id: sid, agent_id: 'sdk-agent@e2e', agent_type: 'sdk-agent', process_id: null, workspace: null, user: null, started_at: Date.now(), last_activity: Date.now() }, 1);
   await w.webContents.executeJavaScript(`location.hash = '#/approvals'`);
   await wait(800);
+  // Bulk approval (items 3, 56): two identical LOW access requests, selected with the keyboard (x, j, x), approved from the bulk bar.
+  const bulkReq = { kind: 'network' as const, target: 'https://e2e-bulk.example/x', agent_type: 'sdk-agent', session_id: 'e2e-gate' };
+  const bulkIds = [engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id, engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id];
+  await wait(3500); // the inbox polls every 3 s
+  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))`);
+  await wait(250); // let React re-render between keys, as a person would
+  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }))`);
+  await wait(250); // let React re-render between keys, as a person would
+  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))`);
+  await wait(250); // let React re-render between keys, as a person would
+  const bulkBar = await w.webContents.executeJavaScript(`!!document.querySelector('[data-testid=inbox-bulk-bar]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`);
+  if (bulkBar) await w.webContents.executeJavaScript(`document.querySelector('[data-testid=inbox-bulk-approve]').click()`);
+  for (let i = 0; i < 30 && bulkBar && !bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved'); i++) await wait(100);
+  const bulk = { bar: bulkBar, approved: bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved') };
+  progress(`bulk approve: ${JSON.stringify(bulk)}`);
   const gate: { verdict: string; decision: string; decided_by: string; modal: boolean }[] = [];
   const typeReason = `(() => { const t = document.querySelector('[data-testid=gate-modal] [data-testid=gate-reason]'); if (!t) return false; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'e2e reason'); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`;
   for (const [verdict, testid] of [['allow_once', 'gate-allow-once'], ['allow_always', 'gate-allow-always'], ['deny', 'gate-deny'], ['deny_kill', 'gate-deny-kill']] as const) {
@@ -235,7 +250,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     progress(`gate ${verdict}: modal=${modal} decision=${r.decision}`);
   }
   const killed = engine.store.getSession('e2e-kill')?.status === 'killed';
-  writeFileSync(join(outDir, 'report.json'), JSON.stringify({ errors, results, gate, killed }, null, 2));
+  writeFileSync(join(outDir, 'report.json'), JSON.stringify({ errors, results, gate, killed, bulk }, null, 2));
   progress('report written, quitting');
   quitting = true;
   app.quit();

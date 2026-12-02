@@ -16,6 +16,8 @@ export const OWNED_PAGES = ['home', 'incident', 'live', 'policy-builder', 'repor
 export const OWNED_REGIONS: [file: string, start: string, end: string][] = [
   ['gate', 'function DecisionControls', 'export function DecisionsPage'], // held-action controls and the approval inbox page
   ['settings', 'function Display(', 'const RowLabel'], // display preferences (density, shortcuts, language)
+  ['settings', "<Row label={t('settings.appearance')}", '<Display kind="language" /></Row>'], // appearance, density, shortcuts, language rows
+  ['settings', '{step === 3 &&', '\n      </div>\n    </div>'], // onboarding self-test step
 ];
 const MONO_OK = new Set<string>([]);
 
@@ -53,7 +55,7 @@ for (const p of OWNED_PAGES) {
 }
 for (const [p, a, b] of OWNED_REGIONS) {
   test(`WS-F region of ${p}.tsx has no inline user-visible English`, () => {
-    const src = page(p);
+    const src = page(p).replace(/\r\n/g, '\n');
     const i = src.indexOf(a), j = src.indexOf(b, i);
     assert.ok(i >= 0 && j > i, 'region markers exist');
     const bad = inlineLiterals(src.slice(i, j));

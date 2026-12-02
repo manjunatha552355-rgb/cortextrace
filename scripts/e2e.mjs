@@ -76,6 +76,7 @@ for (const [verdict, decision] of wantGate) {
   const g = (report.gate ?? []).find((x) => x.verdict === verdict);
   if (!g || !g.modal || g.decision !== decision || g.decided_by !== 'user') failures.push(`gate modal ${verdict}: ${JSON.stringify(g)}`);
 }
+if (!report.bulk?.bar || !report.bulk.approved) failures.push('bulk approve of identical low-risk requests failed: ' + JSON.stringify(report.bulk));
 if (!report.killed) failures.push('"Deny and kill session" did not kill the session');
 if (!existsSync(join(shots, '98-gate-modal.png'))) failures.push('gate modal not captured');
 {

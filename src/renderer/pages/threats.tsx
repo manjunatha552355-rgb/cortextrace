@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, DIM_LABEL, SEVERITIES, sevRank, agentName } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer, mutate } from '../ui.tsx';
+import { Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer, mutate, t } from '../ui.tsx';
 import { BarList } from '../charts.tsx';
 import { DetectionDrawer } from './agents.tsx';
 import type { Detection, Severity } from '../../core/schema.ts';
@@ -74,7 +74,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
                   <span className="sub">{fmtAgo(inc.last)}</span>
                   <div className="right">
                     <AgentChip type={inc.top.agent_type} />
-                    <button className="btn sm primary" onClick={() => nav('incident', { id: inc.id })}>Open incident</button>
+                    <button className="btn sm primary" onClick={() => nav('incident', { id: inc.id })}>{t('incident.open')}</button>
                     {inc.top.session_id && <button className="btn sm" onClick={() => nav('sessions', { id: inc.top.session_id })}>Session</button>}
                   </div>
                 </div>

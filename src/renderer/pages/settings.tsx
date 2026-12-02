@@ -10,9 +10,9 @@ function Display({ kind }: { kind: 'density' | 'shortcuts' | 'language' }) {
   const key = `ct.${kind}`;
   const [v, setV] = useState(() => localStorage.getItem(key) ?? (kind === 'density' ? 'comfortable' : kind === 'shortcuts' ? 'on' : 'en'));
   const set = (x: string) => { setV(x); localStorage.setItem(key, x); if (kind === 'density') document.documentElement.dataset.density = x; window.dispatchEvent(new Event('storage')); };
-  if (kind === 'language') return <select className="input" aria-label="Language" value={v} onChange={(e) => set(e.target.value)}>{LOCALES.map((l) => <option key={l} value={l}>{t(`language.${l}` as 'language.en')}</option>)}</select>;
-  if (kind === 'shortcuts') return <Switch label="Keyboard shortcuts" checked={v !== 'off'} onChange={(on) => set(on ? 'on' : 'off')} />;
-  return <Segmented label="Density" value={v} onChange={set} options={[{ id: 'comfortable', label: t('density.comfortable') }, { id: 'compact', label: t('density.compact') }]} />;
+  if (kind === 'language') return <select className="input" aria-label={t('language.label')} value={v} onChange={(e) => set(e.target.value)}>{LOCALES.map((l) => <option key={l} value={l}>{t(`language.${l}` as 'language.en')}</option>)}</select>;
+  if (kind === 'shortcuts') return <Switch label={t('settings.shortcuts')} checked={v !== 'off'} onChange={(on) => set(on ? 'on' : 'off')} />;
+  return <Segmented label={t('density.label')} value={v} onChange={set} options={[{ id: 'comfortable', label: t('density.comfortable') }, { id: 'compact', label: t('density.compact') }]} />;
 }
 
 const RowLabel = createContext('Value');
@@ -54,10 +54,10 @@ export function SettingsPage({ route, nav }: PageProps) {
       {data.error && <div className="banner warn" style={{ margin: '0 0 12px' }}>{data.error}</div>}
       {tab === 'general' && (
         <Card title="General">
-          <Row label="Appearance"><ThemePicker value={c.ui.theme} onChange={(v) => void update({ ui: { theme: v } })} /></Row>
-          <Row label="Density" desc="Compact fits more rows on screen. Stored on this device."><Display kind="density" /></Row>
-          <Row label="Keyboard shortcuts" desc="Command palette (Ctrl or Cmd plus K), g sequences and the approval keys. Press ? to see them."><Display kind="shortcuts" /></Row>
-          <Row label="Language" desc="Hindi and Kannada are planned; until a translation ships, English is shown."><Display kind="language" /></Row>
+          <Row label={t('settings.appearance')}><ThemePicker value={c.ui.theme} onChange={(v) => void update({ ui: { theme: v } })} /></Row>
+          <Row label={t('density.label')} desc={t('settings.density_desc')}><Display kind="density" /></Row>
+          <Row label={t('settings.shortcuts')} desc={t('settings.shortcuts_desc')}><Display kind="shortcuts" /></Row>
+          <Row label={t('language.label')} desc={t('settings.language_desc')}><Display kind="language" /></Row>
           <Row label="Start at login" desc="Launch minimized to the tray so monitoring runs in the background. (Linux: see docs/INSTALL.md.)"><Switch label="Start at login" checked={c.ui.start_on_login} onChange={(v) => void update({ ui: { start_on_login: v } })} /></Row>
           <Row label="Keep running in tray when window closes" desc="Monitoring continues; quit from the tray menu."><Switch label="Minimize to tray" checked={c.ui.minimize_to_tray} onChange={(v) => void update({ ui: { minimize_to_tray: v } })} /></Row>
           <Row label="Monitoring" desc="Pausing stops all collectors and discards incoming hook/OTLP events."><Switch label="Pause monitoring" checked={!c.monitoring.paused} onChange={(v) => void update({ monitoring: { paused: !v } })} /><span className="dim">{c.monitoring.paused ? 'Paused' : 'Active'}</span></Row>
@@ -356,13 +356,13 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
         )}
         {step === 3 && (
           <>
-            <h2>Check that it works</h2>
-            <p>The safe self-test sends synthetic events only, nothing is executed. It creates a demo detection{askOnRisky ? ' and a demo approval you can answer' : ''} so you can see how CorteXtrace reports problems.</p>
+            <h2>{t('settings.check_title')}</h2>
+            <p>{t('settings.check_body')}{askOnRisky ? ` ${t('settings.check_approval')}` : ''} {t('settings.check_tail')}</p>
             {selfTest && <div className={`banner ${selfTest.ok ? '' : 'warn'}`} role="status">{selfTest.text}</div>}
             <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn" onClick={() => setStep(2)}>Back</button>
-              <button className="btn" disabled={selfTest?.ok} onClick={async () => { try { await invoke('selftest.run'); setSelfTest({ ok: true, text: 'Self-test passed: a demo detection was created from synthetic events. Find it under Incidents.' }); } catch (e) { setSelfTest({ ok: false, text: ipcMessage(e) }); } }}>Run the safe self-test</button>
-              <button className="btn primary" onClick={() => void done()}>Open dashboard</button>
+              <button className="btn" onClick={() => setStep(2)}>{t('settings.back')}</button>
+              <button className="btn" disabled={selfTest?.ok} onClick={async () => { try { await invoke('selftest.run'); setSelfTest({ ok: true, text: t('settings.selftest_passed') }); } catch (e) { setSelfTest({ ok: false, text: ipcMessage(e) }); } }}>{t('onboarding.selftest')}</button>
+              <button className="btn primary" onClick={() => void done()}>{t('settings.open_dashboard')}</button>
             </div>
           </>
         )}
