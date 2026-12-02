@@ -9,6 +9,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - Compliance evidence (item 29): ISO 27001, SOC 2, EU AI Act, NIST AI RMF and DPDP mappings (informational, not legal advice), control status, daily snapshots, gap tasks, signed evidence packs with offline verification (`cortextrace compliance verify`), Compliance screen. See docs/COMPLIANCE.md.
 - Community rule marketplace (item 36): signed rule packs verified against pinned keys, dry-run first install, promotion, revocation, downgrade refusal, `pack:tool` CI tool, Marketplace screen. See docs/MARKETPLACE.md.
 - SDK `secret()` and `scan_untrusted()`/`scanUntrusted()` (Python and TypeScript) with engine routes `/api/v2/sdk/secret` and `/api/v2/sdk/scan-untrusted`; config `secrets.refs` and `secrets.ttl_s` (WSI-19).
+- Marketplace content types `mcp_reputation` and `egress_template` (WSI-20): signature-verified, dry-run first, promotion audited; egress promotion needs admin and a reason.
+- Release key placeholder `src/marketplace/release-key.ts` with a test-only stand-in; the owner must generate and pin the real key (WSI-21, manual check).
 - Signed envelope payload types `rule_pack` and `evidence_pack` (additive contract change WSI-CR1, WSI-18).
 - Config: `marketplace.*`, `compliance.frameworks`. Routes: `/api/v2/compliance/*` and `/api/v2/marketplace/*` (read), `/api/v2/control/{compliance,marketplace}/*` (socket only).
 

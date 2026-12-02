@@ -281,3 +281,119 @@ test('CI tool: validate and sign succeed for a good pack and exit 1 for a malfor
     assert.equal(run('sign', join(dir, 'bad.json'), join(dir, 'k', 'publisher.key.pem'), join(dir, 'bad.signed.json')).code, 1);
   } finally { cleanup(); }
 });
+
+// ---------- MCP reputation entries and egress allowlist templates (WSI-20) ----------
+const REP = (verdict = 'malicious', server = 'evil-mcp') => `server: ${server}\nverdict: ${verdict}\nreason: exfiltrates tool arguments\n`;
+const EGR = (hosts = ['api.acme.test:443', '*.cdn.acme.test']) => `agent: acme-agent\nhosts:\n${hosts.map((h) => `  - ${JSON.stringify(h)}`).join('\n')}\n`;
+function extraPack(version = '1.0.0', rep = REP(), egr = EGR()): RulePack {
+  return {
+    apiVersion: 'cortextrace.io/v2', kind: 'RulePack', pack_id: 'extra-pack', version, name: 'Extra', description: '', publisher: 'Acme', license: 'Apache-2.0', created_at: 1,
+    items: [
+      { id: 'rep-evil', type: 'mcp_reputation', name: 'evil-mcp is malicious', description: '', content: rep, tests: { positive: [{ kind: 'mcp_call', target: 'evil-mcp/read_file', agent_type: 'claude-code' }], negative: [{ kind: 'mcp_call', target: 'good-mcp/read_file', agent_type: 'claude-code' }, { kind: 'command', target: 'evil-mcp', agent_type: 'claude-code' }] } },
+      { id: 'egr-acme', type: 'egress_template', name: 'Acme egress', description: '', content: egr, tests: { positive: [{ host: 'api.acme.test', port: 443 }, { host: 'x.cdn.acme.test', port: 8443 }], negative: [{ host: 'api.acme.test', port: 80 }, { host: 'evil.test', port: 443 }, { host: 'api.acme.test', port: 443, agent_type: 'other' }] } },
+    ],
+  };
+}
+
+test('mcp_reputation and egress_template: install inert (dry-run), promote adds protection or allowances, uninstall removes them', async () => {
+  await withEngine((e) => {
+    trust(e);
+    const r = e.marketplace.install(text(extraPack()), admin());
+    assert.deepEqual(r.items.map((i) => [i.id, i.mode]), [['mp.extra-pack.rep-evil', 'dry_run'], ['mp.extra-pack.egr-acme', 'dry_run']]);
+    const pol = e.policies.current('mp.extra-pack.rep-evil')!;
+    assert.equal(pol.spec.mode, 'dry_run');
+    assert.equal(pol.spec.decision, 'deny');
+    assert.deepEqual(pol.spec.match.action, ['mcp_call']);
+    assert.equal(e.egress.rules().filter((x) => x.source === 'template' && x.created_by.startsWith('mp.')).length, 0, 'dry-run egress template adds no rule');
+    // promotion: reputation is a plain enforce; egress needs admin + reason because it allows destinations
+    e.marketplace.promote('mp.extra-pack.rep-evil', admin());
+    assert.equal(e.policies.current('mp.extra-pack.rep-evil')?.spec.mode, 'enforce');
+    refused(() => e.marketplace.promote('mp.extra-pack.egr-acme', admin()), /reason is required/);
+    refused(() => e.marketplace.promote('mp.extra-pack.egr-acme', policyAdmin), /only an admin/);
+    e.marketplace.promote('mp.extra-pack.egr-acme', admin('vendor api needed'));
+    const rules = e.egress.rules('acme-agent').filter((x) => x.created_by === 'mp.extra-pack.egr-acme');
+    assert.deepEqual(rules.map((x) => [x.host_pattern, x.port, x.action]).sort(), [['*.cdn.acme.test', null, 'allow'], ['api.acme.test', 443, 'allow']]);
+    assert.equal(e.egress.match('acme-agent', 'api.acme.test', 443)?.created_by, 'mp.extra-pack.egr-acme');
+    assert.equal(e.egress.match('other-agent', 'api.acme.test', 443), null);
+    assert.ok(e.audit.list({ action: 'marketplace.egress_template_promoted' }).entries.length === 1);
+    // uninstalling live rules is a weakening change
+    refused(() => e.marketplace.uninstall('extra-pack', admin()), /reason is required/);
+    e.marketplace.uninstall('extra-pack', admin('retire'));
+    assert.equal(e.egress.rules().filter((x) => x.created_by === 'mp.extra-pack.egr-acme').length, 0);
+    assert.equal((e.store.db.prepare("SELECT deleted FROM gate_policies WHERE policy_id = 'mp.extra-pack.rep-evil'").get() as { deleted: number }).deleted, 1);
+  });
+});
+
+test('mcp_reputation and egress_template: unsigned or untrusted packs refused; malformed or over-broad content fails validation', async () => {
+  await withEngine((e) => {
+    refused(() => e.marketplace.install(text(extraPack()), admin()), /not a trusted publisher key/);
+    trust(e);
+    const f = signed(extraPack());
+    f.envelope.payload = Buffer.from(Buffer.from(f.envelope.payload, 'base64').toString().replace('evil-mcp', 'evil-mcq')).toString('base64');
+    refused(() => e.marketplace.install(JSON.stringify(f), admin()), /sha256 does not match|bad signature/);
+  });
+  const bad = (content: string, type: 'mcp_reputation' | 'egress_template', re: RegExp) => {
+    const p = extraPack(); const item = p.items.find((i) => i.type === type)!; item.content = content;
+    const v = validatePack(p);
+    assert.equal(v.ok, false); assert.match(v.errors.join('\n'), re);
+  };
+  bad('server: x\nverdict: trusted\nreason: fine\n', 'mcp_reputation', /verdict/); // a good-reputation (allow) verdict is not expressible
+  bad('server: "a b"\nverdict: malicious\nreason: r\n', 'mcp_reputation', /server/);
+  bad(EGR(['*']), 'egress_template', /bare wildcard/);
+  bad(EGR(['*.com']), 'egress_template', /bare wildcard|domain/);
+  bad(EGR(['10.0.0.1:443']), 'egress_template', /no bare wildcard or IP/);
+  bad(EGR(['api.acme.test:70000']), 'egress_template', /bad port/);
+  bad('agent: a\nhosts: []\n', 'egress_template', /hosts/);
+  // a rule whose examples contradict it fails
+  const p = extraPack(); p.items[1]!.tests.negative.push({ host: 'x.cdn.acme.test', port: 443 });
+  assert.match(validatePack(p).errors.join('\n'), /is allowed by the template/);
+  const q = extraPack(); q.items[0]!.tests.positive.push({ kind: 'mcp_call', target: 'other/x', agent_type: 'a' });
+  assert.match(validatePack(q).errors.join('\n'), /does not match/);
+});
+
+test('egress_template update: widening a live template returns it to dry-run and removes its rules; narrowing keeps it live', async () => {
+  await withEngine((e) => {
+    trust(e);
+    e.marketplace.install(text(extraPack()), admin());
+    e.marketplace.promote('mp.extra-pack.egr-acme', admin('needed'));
+    const live = () => e.egress.rules().filter((x) => x.created_by === 'mp.extra-pack.egr-acme').length;
+    assert.equal(live(), 2);
+    const wider = extraPack('1.1.0', REP(), EGR(['api.acme.test:443', '*.cdn.acme.test', 'more.acme.test']));
+    wider.items[1]!.tests.positive.push({ host: 'more.acme.test', port: 443 });
+    e.marketplace.install(text(wider), admin());
+    assert.equal(live(), 0);
+    assert.equal(e.marketplace.items().find((i) => i.item_ref === 'egr-acme')?.mode, 'dry_run');
+    e.marketplace.promote('mp.extra-pack.egr-acme', admin('needed again'));
+    assert.equal(live(), 3);
+    const narrower = extraPack('1.2.0', REP(), EGR(['api.acme.test:443']));
+    narrower.items[1]!.tests.positive = [{ host: 'api.acme.test', port: 443 }];
+    narrower.items[1]!.tests.negative = [{ host: 'x.cdn.acme.test', port: 443 }];
+    e.marketplace.install(text(narrower), admin());
+    assert.equal(live(), 1);
+    assert.equal(e.marketplace.items().find((i) => i.item_ref === 'egr-acme')?.mode, 'live');
+  });
+});
+
+test('release key: nothing is pinned by default; a test stand-in is pinned only inside a test run and then trusted like the project key', async () => {
+  const { RELEASE_PUBLISHER_KEY, setTestReleaseKey, pinnedPublisherKeys } = await import('../src/marketplace/release-key.ts');
+  assert.equal(RELEASE_PUBLISHER_KEY, null, 'no real release key is committed; the owner pins it (docs/V2_MANUAL_CHECKS.md)');
+  assert.deepEqual(pinnedPublisherKeys(), []);
+  await withEngine((e) => {
+    assert.equal(e.marketplace.trustedKeys().length, 0);
+    refused(() => e.marketplace.install(text(pack()), admin()), /not a trusted publisher key/);
+    setTestReleaseKey(KEY.publicKey);
+    try {
+      assert.deepEqual(e.marketplace.trustedKeys().map((k) => [k.key_id, k.pinned]), [[KEY.publicKey.key_id, true]]);
+      assert.equal(e.marketplace.install(text(pack()), admin()).items.length, 3);
+      refused(() => e.marketplace.install(text(pack('1.0.1'), generateSigningKey()), admin()), /not a trusted publisher key/);
+      setTestReleaseKey({ ...KEY.publicKey, key_id: 'ed25519-00000000000000000000000000000000' });
+      assert.deepEqual(pinnedPublisherKeys(), [], 'a key whose id does not match its bytes is dropped');
+    } finally { setTestReleaseKey(null); }
+  });
+  const saved = { c: process.env.NODE_TEST_CONTEXT, n: process.env.NODE_ENV };
+  delete process.env.NODE_TEST_CONTEXT; delete process.env.NODE_ENV;
+  try { assert.throws(() => setTestReleaseKey(KEY.publicKey), /only be set inside a test run/); } finally {
+    if (saved.c !== undefined) process.env.NODE_TEST_CONTEXT = saved.c;
+    if (saved.n !== undefined) process.env.NODE_ENV = saved.n;
+  }
+});

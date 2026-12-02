@@ -9,15 +9,18 @@ import type { Engine } from '../core/engine.ts';
 import { HttpError } from '../core/engine.ts';
 import { checkChange, SYSTEM_CHANGE, type ChangeContext } from '../core/config.ts';
 import { validateMappingText, type Mapping } from '../compliance/frameworks.ts';
+import { pinnedPublisherKeys } from './release-key.ts';
 import { keyIdOf, type PublicKeyRef } from '../core/signed-docs.ts';
-import { installedId, parseSignedFile, semverCmp, verifyIndexFile, verifyPackFile, MAX_PACK_BYTES, type CompiledItem, type PackIndex, type RulePack } from './pack.ts';
+import { parseEgressTemplate, installedId, parseSignedFile, semverCmp, verifyIndexFile, verifyPackFile, MAX_PACK_BYTES, type CompiledItem, type EgressTemplate, type PackIndex, type RulePack } from './pack.ts';
 
 type Row = Record<string, any>;
 /**
- * Keys pinned in the app itself. The project's release key is added here at release time (docs/V2_MANUAL_CHECKS.md);
+ * Keys pinned in the app itself. The project's release key is pinned in src/marketplace/release-key.ts at release time (docs/V2_MANUAL_CHECKS.md);
  * until then only keys an admin pins in `marketplace.trusted_keys` (a weakening change) are trusted.
  */
-export const PINNED_PUBLISHER_KEYS: PublicKeyRef[] = [];
+const GATE_TYPES = ['gate_policy', 'mcp_reputation'];
+const isGate = (t: string) => GATE_TYPES.includes(t);
+
 const FETCH_TIMEOUT_MS = 15_000;
 const POLICY_ROLES = new Set(['owner', 'admin', 'policy_admin']);
 
@@ -34,7 +37,7 @@ export class MarketplaceService {
 
   trustedKeys(): (PublicKeyRef & { label: string; pinned: boolean })[] {
     return [
-      ...PINNED_PUBLISHER_KEYS.map((k) => ({ ...k, label: 'CorteXtrace project', pinned: true })),
+      ...pinnedPublisherKeys().map((k) => ({ ...k, label: 'CorteXtrace project', pinned: true })),
       ...this.engine.cfg().marketplace.trusted_keys.map((k) => ({ key_id: k.key_id, public_key: k.public_key, label: k.label, pinned: false })),
     ].filter((k) => keyIdOf(k.public_key) === k.key_id);
   }
@@ -131,7 +134,7 @@ export class MarketplaceService {
     if (!r) throw new HttpError(404, 'item not found');
     let content: string | null = r.type === 'compliance_mapping' ? r.content : null;
     let tests: unknown = null;
-    if (r.type === 'gate_policy') content = this.engine.policies.version(id)?.yaml ?? null;
+    if (isGate(r.type)) content = this.engine.policies.version(id)?.yaml ?? null;
     if (r.type === 'detection_rule') content = JSON.stringify(this.engine.cfg().policies.find((p) => p.id === id) ?? null, null, 2);
     try { tests = r.type === 'compliance_mapping' ? null : JSON.parse(String(r.content ?? 'null'))?.tests ?? null; } catch { tests = null; }
     return { ...r, content, tests, hits: this.hits(id) };
@@ -196,8 +199,9 @@ export class MarketplaceService {
     const newIds = new Set(chk.items.map((c) => c.installed_id));
     for (const old of current) {
       if (newIds.has(old.item_id)) continue;
-      if (old.type === 'gate_policy' && old.mode === 'enforce') weak.push(`remove enforced policy ${old.item_id}`);
+      if (isGate(old.type) && old.mode === 'enforce') weak.push(`remove enforced policy ${old.item_id}`);
       if (old.type === 'detection_rule' && old.mode !== 'observe') weak.push(`remove active detection rule ${old.item_id}`);
+      if (old.type === 'egress_template' && old.mode === 'live') weak.push(`remove live egress template ${old.item_id}`);
     }
     for (const c of chk.items) if (c.gate) weak.push(...this.engine.policies.weakenings(this.gateFor(c, pack, current)));
     // an active (alert) detection rule whose logic changes is replaced by the new version in dry-run: protection drops until promoted
@@ -237,17 +241,28 @@ export class MarketplaceService {
       // the weakening check for this change was made above with the caller's role and reason; the config write is the same decision
       this.engine.config.update({ policies: [...keep, ...next] }, applyAs(ctx));
     }
+    // egress templates: inert until promoted. A live template stays live only if the new version allows nothing new.
+    const egressMode = new Map<string, string>();
+    for (const c of chk.items) {
+      if (!c.egress) continue;
+      const old = byId.get(c.installed_id);
+      const oldT = old && old.mode === 'live' ? this.egressTemplateOf(old.item_id) : null;
+      const narrower = !!oldT && oldT.scope === c.egress.scope && c.egress.rules.every((n) => oldT.rules.some((o) => o.host_pattern === n.host_pattern && o.port === n.port));
+      this.removeEgressRules(c.installed_id);
+      if (narrower) this.addEgressRules(c.installed_id, c.egress);
+      egressMode.set(c.installed_id, narrower ? 'live' : 'dry_run');
+    }
     this.engine.store.tx(() => {
       const up = this.db.prepare('INSERT INTO ws_i_marketplace_items (item_id,pack_id,item_ref,type,name,version,author,key_id,sha256,mode,status,installed_at,updated_at,content) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(item_id) DO UPDATE SET type=excluded.type,name=excluded.name,version=excluded.version,author=excluded.author,key_id=excluded.key_id,sha256=excluded.sha256,mode=excluded.mode,status=excluded.status,updated_at=excluded.updated_at,content=excluded.content');
       for (const c of chk.items) {
-        const mode = c.item.type === 'compliance_mapping' ? 'active' : c.detection ? (this.engine.cfg().policies.find((p) => p.id === c.installed_id)?.mode ?? 'observe') : (this.engine.policies.current(c.installed_id)?.spec.mode ?? 'dry_run');
+        const mode = c.item.type === 'compliance_mapping' ? 'active' : c.egress ? egressMode.get(c.installed_id)! : c.detection ? (this.engine.cfg().policies.find((p) => p.id === c.installed_id)?.mode ?? 'observe') : (this.engine.policies.current(c.installed_id)?.spec.mode ?? 'dry_run');
         up.run(c.installed_id, pack.pack_id, c.item.id, c.item.type, c.item.name, pack.version, pack.publisher, key.key_id, sha, mode, 'active', byId.get(c.installed_id)?.installed_at ?? now, now,
-          c.item.type === 'compliance_mapping' ? c.item.content : JSON.stringify({ tests: c.item.tests, description: c.item.description }));
+          c.item.type === 'compliance_mapping' ? c.item.content : JSON.stringify({ tests: c.item.tests, description: c.item.description, ...(c.egress ? { source: c.item.content } : {}) }));
       }
       this.db.prepare('INSERT INTO ws_i_pack_seen (pack_id,max_version,key_id,updated_at) VALUES (?,?,?,?) ON CONFLICT(pack_id) DO UPDATE SET max_version = CASE WHEN ? > 0 THEN excluded.max_version ELSE max_version END, updated_at = excluded.updated_at')
         .run(pack.pack_id, pack.version, key.key_id, now, seen ? semverCmp(pack.version, seen.max_version) : 1);
     });
-    return { pack_id: pack.pack_id, version: pack.version, key_id: key.key_id, items: chk.items.map((c) => ({ id: c.installed_id, type: c.item.type, mode: c.gate ? 'dry_run' : c.detection ? 'observe' : 'active' })), updated: current.length > 0 };
+    return { pack_id: pack.pack_id, version: pack.version, key_id: key.key_id, items: chk.items.map((c) => ({ id: c.installed_id, type: c.item.type, mode: c.gate ? 'dry_run' : c.detection ? 'observe' : c.egress ? (egressMode.get(c.installed_id) ?? 'dry_run') : 'active' })), updated: current.length > 0 };
   }
 
   private gateFor(c: CompiledItem, pack: RulePack, current: InstalledItem[]) {
@@ -262,26 +277,46 @@ export class MarketplaceService {
     if (!(ctx.actor.role && POLICY_ROLES.has(ctx.actor.role)) || ctx.actor.type === 'system') throw new HttpError(403, 'promoting rules needs the policy_admin or admin role');
     const r = this.db.prepare("SELECT * FROM ws_i_marketplace_items WHERE item_id = ? AND status = 'active'").get(itemId) as Row | undefined;
     if (!r) throw new HttpError(404, 'item not found or not active');
-    if (r.type === 'gate_policy') { this.engine.promotePolicy(itemId, ctx); }
+    if (r.type === 'egress_template') {
+      if (r.mode === 'live') throw new HttpError(409, 'already live');
+      const t = this.egressTemplateOf(itemId);
+      if (!t) throw new HttpError(422, 'the installed template no longer validates');
+      checkChange(ctx, [`allow ${t.rules.length} egress destination(s) for ${t.scope} (${t.rules.map((x) => x.host_pattern).slice(0, 5).join(', ')})`]);
+      this.engine.audit.append({ actor: ctx.actor, action: 'marketplace.egress_template_promoted', category: 'protection', target: itemId, subject: r.pack_id, after: { scope: t.scope, rules: t.rules }, reason: ctx.reason ?? null });
+      this.addEgressRules(itemId, t);
+      this.db.prepare("UPDATE ws_i_marketplace_items SET mode = 'live', updated_at = ? WHERE item_id = ?").run(Date.now(), itemId);
+      return { item_id: itemId, mode: 'live' };
+    }
+    if (isGate(r.type)) { this.engine.promotePolicy(itemId, ctx); }
     else if (r.type === 'detection_rule') this.engine.config.update({ policies: this.engine.cfg().policies.map((p) => (p.id === itemId ? { ...p, mode: 'alert' as const } : p)) }, applyAs(ctx));
-    else throw new HttpError(422, 'only gate policies and detection rules have a dry-run mode');
-    this.db.prepare('UPDATE ws_i_marketplace_items SET mode = ?, updated_at = ? WHERE item_id = ?').run(r.type === 'gate_policy' ? 'enforce' : 'alert', Date.now(), itemId);
-    return { item_id: itemId, mode: r.type === 'gate_policy' ? 'enforce' : 'alert' };
+    else throw new HttpError(422, 'only gate policies, MCP reputation entries, egress templates and detection rules have a dry-run mode');
+    this.db.prepare('UPDATE ws_i_marketplace_items SET mode = ?, updated_at = ? WHERE item_id = ?').run(isGate(r.type) ? 'enforce' : 'alert', Date.now(), itemId);
+    return { item_id: itemId, mode: isGate(r.type) ? 'enforce' : 'alert' };
   }
 
   /** Removes a whole pack. Taking away enforced rules is a weakening change (admin + reason). */
   uninstall(packId: string, ctx: ChangeContext) {
     const items = this.items().filter((i) => i.pack_id === packId && i.status !== 'removed');
     if (!items.length) throw new HttpError(404, 'pack is not installed');
-    const w = items.filter((i) => i.mode === 'enforce' || i.mode === 'alert').map((i) => `remove active rule ${i.item_id}`);
+    const w = items.filter((i) => i.mode === 'enforce' || i.mode === 'alert' || i.mode === 'live').map((i) => `remove active rule ${i.item_id}`);
     checkChange(ctx, w);
     this.engine.audit.append({ actor: ctx.actor, action: 'marketplace.pack_removed', category: w.length ? 'protection' : 'policy', target: packId, subject: packId, before: { items: items.map((i) => i.item_id), version: items[0]!.version }, reason: ctx.reason ?? null });
     for (const i of items) this.removeItem(i, ctx);
     return { removed: items.length };
   }
 
+  private egressTemplateOf(itemId: string): EgressTemplate | null {
+    const r = this.db.prepare('SELECT content FROM ws_i_marketplace_items WHERE item_id = ?').get(itemId) as Row | undefined;
+    try { return parseEgressTemplate(String(JSON.parse(String(r?.content)).source ?? '')).template; } catch { return null; }
+  }
+  private addEgressRules(itemId: string, t: EgressTemplate) {
+    for (const r of t.rules) this.engine.egress.addRule({ scope: t.scope, host_pattern: r.host_pattern, cidr: null, port: r.port, action: 'allow', expires_at: null, source: 'template', created_by: itemId });
+  }
+  private removeEgressRules(itemId: string) { this.db.prepare("DELETE FROM egress_rules WHERE created_by = ? AND source = 'template'").run(itemId); }
+
   private removeItem(i: InstalledItem, ctx: ChangeContext) {
-    if (i.type === 'gate_policy') { if (this.engine.policies.current(i.item_id)) this.engine.policies.remove(i.item_id, ctx.actor.id); }
+    if (i.type === 'egress_template') this.removeEgressRules(i.item_id);
+    if (isGate(i.type)) { if (this.engine.policies.current(i.item_id)) this.engine.policies.remove(i.item_id, ctx.actor.id); }
     else if (i.type === 'detection_rule') this.engine.config.update({ policies: this.engine.cfg().policies.filter((p) => p.id !== i.item_id) }, applyAs(ctx));
     this.db.prepare('DELETE FROM ws_i_marketplace_items WHERE item_id = ?').run(i.item_id);
   }
@@ -309,7 +344,8 @@ export class MarketplaceService {
   private disablePack(packId: string, version: string, items: InstalledItem[], reason: string) {
     this.engine.audit.append({ actor: SYSTEM_CHANGE.actor, action: 'marketplace.pack_revoked', category: 'protection', target: packId, subject: packId, before: { version, items: items.map((i) => i.item_id) }, reason });
     for (const i of items) {
-      if (i.type === 'gate_policy') {
+      if (i.type === 'egress_template') this.removeEgressRules(i.item_id);
+      else if (isGate(i.type)) {
         const cur = this.engine.policies.current(i.item_id);
         if (cur && cur.spec.mode !== 'disabled') this.engine.policies.save([{ ...cur, spec: { ...cur.spec, mode: 'disabled' as const } }], (p) => yamlStringify(p), `revoked: ${reason}`.slice(0, 500), 'marketplace');
       } else if (i.type === 'detection_rule') {

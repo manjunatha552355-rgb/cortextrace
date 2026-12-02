@@ -1,6 +1,6 @@
 # Community rule marketplace (v2, item 36)
 
-People publish detection rules, gate policy templates and compliance mappings as **signed rule packs**. CorteXtrace installs them as data, after verifying a signature against keys you pinned, into dry-run first.
+People publish detection rules, gate policy templates, compliance mappings, MCP server reputation entries and egress allowlist templates as **signed rule packs**. CorteXtrace installs them as data, after verifying a signature against keys you pinned, into dry-run first.
 
 ## Safety model
 
@@ -35,11 +35,13 @@ A signed file is `{ "format": "cortextrace-rule-pack/1", "publisher_key": {key_i
 ```json
 { "apiVersion": "cortextrace.io/v2", "kind": "RulePack", "pack_id": "acme-pack", "version": "1.0.0", "name": "...", "publisher": "...",
   "license": "Apache-2.0", "created_at": 0,
-  "items": [ { "id": "gate-rm", "type": "gate_policy|detection_rule|compliance_mapping", "name": "...", "content": "<YAML>",
+  "items": [ { "id": "gate-rm", "type": "gate_policy|detection_rule|compliance_mapping|mcp_reputation|egress_template", "name": "...", "content": "<YAML>",
                "tests": { "positive": [ ... ], "negative": [ ... ] } } ] }
 ```
 
 - `gate_policy`: a v2 `Policy` document; examples are ActionRequests.
+- `mcp_reputation`: `server`, `verdict` (`malicious` or `suspicious` only) and `reason`. It compiles to a gate policy on `mcp_call` actions for that server (`malicious` denies, `suspicious` asks), installs in `dry_run` and is promoted like any gate policy. A good-reputation verdict is not expressible, because that would be an allow. Examples are ActionRequests.
+- `egress_template`: `agent` (an agent type or `*`) and `hosts`, a list of `host[:port]` (`"*.example.com"` needs quotes in YAML; no bare `*`, top-level wildcard or IP). It installs inert. Promotion needs the admin role and a reason (it allows destinations), then adds `template` egress rules for that agent; uninstall, revocation, or an update that allows anything new removes them again (a widened update returns to dry-run). Examples are `{host, port, agent_type}` objects.
 - `detection_rule`: a Sigma-like rule: `logsource.category` is the event type, selections map `field|modifier` (`contains`, `startswith`, `endswith`, `re`, or none) to values, and `condition` is one selection or `a and b`. Examples are events.
 - `compliance_mapping`: a `ComplianceMapping` (see [COMPLIANCE.md](COMPLIANCE.md)); it must not replace a built-in framework.
 - Licences accepted: Apache-2.0 or DRL-1.1. Size cap 1 MB. Compliance mappings, adapters and egress/MCP reputation templates beyond these three types are not part of this version (see the decisions log).

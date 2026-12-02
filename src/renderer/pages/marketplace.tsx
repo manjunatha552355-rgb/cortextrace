@@ -6,8 +6,8 @@ import { invoke, useQuery, fmtAgo } from '../lib.ts';
 import { Card, Empty, Drawer, SearchInput, Segmented, mutate, ipcMessage } from '../ui.tsx';
 import { t } from '../ui/strings.ts';
 
-const TYPES = [{ id: 'all', label: 'All' }, { id: 'gate_policy', label: 'Gate policies' }, { id: 'detection_rule', label: 'Detection rules' }, { id: 'compliance_mapping', label: 'Compliance mappings' }] as const;
-const TYPE_LABEL: Record<string, string> = { gate_policy: 'Gate policy', detection_rule: 'Detection rule', compliance_mapping: 'Compliance mapping' };
+const TYPES = [{ id: 'all', label: 'All' }, { id: 'gate_policy', label: 'Gate policies' }, { id: 'detection_rule', label: 'Detection rules' }, { id: 'compliance_mapping', label: 'Compliance mappings' }, { id: 'mcp_reputation', label: 'MCP reputation' }, { id: 'egress_template', label: 'Egress templates' }] as const;
+const TYPE_LABEL: Record<string, string> = { gate_policy: 'Gate policy', detection_rule: 'Detection rule', compliance_mapping: 'Compliance mapping', mcp_reputation: 'MCP reputation', egress_template: 'Egress template' };
 
 function ItemDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const { data, error } = useQuery<any>('marketplace.item', { item_id: id });

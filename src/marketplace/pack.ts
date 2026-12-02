@@ -11,8 +11,9 @@ import { policySchema, type Policy } from '../core/config.ts';
 import { policyApplies } from '../detection/policy.ts';
 import { AGENT_EVENT_TYPES, SEVERITIES, type AgentEvent } from '../core/schema.ts';
 import { validateMappingText } from '../compliance/frameworks.ts';
+import { hostGlob, splitTarget, canonicalHost } from '../egress/egress.ts';
 
-export const PACK_ITEM_TYPES = ['gate_policy', 'detection_rule', 'compliance_mapping'] as const;
+export const PACK_ITEM_TYPES = ['gate_policy', 'detection_rule', 'compliance_mapping', 'mcp_reputation', 'egress_template'] as const;
 export type PackItemType = (typeof PACK_ITEM_TYPES)[number];
 export const PACK_LICENSES = ['Apache-2.0', 'DRL-1.1'] as const;
 export const MAX_PACK_BYTES = 1024 * 1024;
@@ -48,7 +49,7 @@ export const packIndexSchema = z.strictObject({
   generated_at: z.number().int().nonnegative(),
   packs: z.array(z.strictObject({
     pack_id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,23}$/), version: semver, name: z.string().max(200), description: z.string().max(4000),
-    publisher: z.string().max(200), license: z.enum(PACK_LICENSES), types: z.array(z.enum(PACK_ITEM_TYPES)).max(3),
+    publisher: z.string().max(200), license: z.enum(PACK_LICENSES), types: z.array(z.enum(PACK_ITEM_TYPES)).max(PACK_ITEM_TYPES.length),
     /** pack file location, relative to the index or absolute https */
     url: z.string().min(1).max(2048),
     /** envelope sha256 of the pack, so the index pins the exact pack */
@@ -150,12 +151,77 @@ export function sigmaToPolicy(yamlText: string, id: string): { policy: Policy | 
   return p.success ? { policy: p.data, errors: [] } : { policy: null, errors: p.error.issues.map((i) => i.message) };
 }
 
+// ---------- MCP server reputation entries and egress allowlist templates (data only) ----------
+const yamlOne = (text: string): { value: unknown; errors: string[] } => {
+  const docs = parseAllDocuments(text);
+  if (docs.length !== 1) return { value: null, errors: ['expected exactly one YAML document'] };
+  if (docs[0]!.errors.length) return { value: null, errors: docs[0]!.errors.map((e) => e.message) };
+  try { return { value: docs[0]!.toJS({ maxAliasCount: 50 }), errors: [] }; } catch (e) { return { value: null, errors: [(e as Error).message] }; }
+};
+
+const reputationSchema = z.strictObject({
+  server: z.string().regex(/^[A-Za-z0-9@._:-]{1,200}$/),
+  verdict: z.enum(['malicious', 'suspicious']),
+  reason: z.string().min(1).max(500),
+});
+/**
+ * A reputation entry can only add protection: `malicious` becomes a deny and `suspicious` an ask for `mcp_call` actions on
+ * that server (a good-reputation verdict would be an allow, which community content may never carry). Compiled to a
+ * gate policy, so dry-run, promotion, revocation and weakening checks are the existing ones.
+ */
+export function reputationToPolicy(text: string, id: string, name: string): { policy: GatePolicy | null; errors: string[] } {
+  const y = yamlOne(text);
+  if (y.errors.length) return { policy: null, errors: y.errors };
+  const r = reputationSchema.safeParse(y.value);
+  if (!r.success) return { policy: null, errors: r.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`) };
+  return {
+    errors: [],
+    policy: {
+      apiVersion: 'cortextrace.io/v2', kind: 'Policy', metadata: { id, name: name.slice(0, 200) },
+      spec: {
+        mode: 'dry_run', priority: 0, scope: {}, match: { action: ['mcp_call'], target: [r.data.server, `${r.data.server}/*`] }, conditions: [],
+        decision: r.data.verdict === 'malicious' ? 'deny' : 'ask', approvers: [], message: `MCP server ${r.data.server} has a ${r.data.verdict} reputation: ${r.data.reason}`.slice(0, 1000),
+      },
+    },
+  };
+}
+
+const egressSchema = z.strictObject({
+  agent: z.string().regex(/^(\*|[a-z0-9][a-z0-9._-]{0,63})$/).default('*'),
+  hosts: z.array(z.string().min(1).max(260)).min(1).max(100),
+});
+export interface EgressTemplate { scope: string; rules: { host_pattern: string; port: number | null }[] }
+/** Allowlist template: `host[:port]` entries, host a name or `*.domain` (never a bare `*`, an IP, or a top-level wildcard). */
+export function parseEgressTemplate(text: string): { template: EgressTemplate | null; errors: string[] } {
+  const y = yamlOne(text);
+  if (y.errors.length) return { template: null, errors: y.errors };
+  const r = egressSchema.safeParse(y.value);
+  if (!r.success) return { template: null, errors: r.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`) };
+  const errors: string[] = [];
+  const rules: EgressTemplate['rules'] = [];
+  for (const h of r.data.hosts) {
+    const { host, port } = splitTarget(h.trim());
+    const ch = canonicalHost(host);
+    if (!/^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(ch) || /^\d+(\.\d+)*$/.test(ch.replace(/^\*\./, '')) || ch.length > 253) errors.push(`"${h}": must be a host name with a domain (or *.domain), no bare wildcard or IP`);
+    else if (port != null && (port < 1 || port > 65535)) errors.push(`"${h}": bad port`);
+    else rules.push({ host_pattern: ch, port });
+  }
+  return errors.length ? { template: null, errors } : { template: { scope: r.data.agent, rules }, errors: [] };
+}
+const templateAllows = (t: EgressTemplate, ex: Record<string, unknown>) => {
+  const host = canonicalHost(String(ex.host ?? ''));
+  const port = typeof ex.port === 'number' ? ex.port : 443;
+  const agent = String(ex.agent_type ?? t.scope);
+  return (t.scope === '*' || t.scope === agent) && t.rules.some((r) => (r.port == null || r.port === port) && hostGlob(r.host_pattern, host));
+};
+
 // ---------- validation (the same function runs in CI and on install) ----------
 export interface CompiledItem {
   item: RulePack['items'][number];
   installed_id: string;
   gate?: GatePolicy;
   detection?: Policy;
+  egress?: EgressTemplate;
 }
 export interface PackCheck { ok: boolean; errors: string[]; pack: RulePack | null; items: CompiledItem[] }
 
@@ -202,6 +268,24 @@ export function validatePack(inner: unknown): PackCheck {
         }
       }
       items.push({ item, installed_id: id, detection: r.policy });
+    } else if (item.type === 'mcp_reputation') {
+      const r = reputationToPolicy(item.content, id, item.name);
+      if (!r.policy) { errors.push(...r.errors.map((e) => `${where}: ${e}`)); continue; }
+      for (const [kind, list] of [['positive', item.tests.positive], ['negative', item.tests.negative]] as const) {
+        for (const [i, ex] of list.entries()) {
+          const req = actionRequestSchema.safeParse(ex);
+          if (!req.success) { errors.push(`${where}: ${kind} example ${i + 1} is not an ActionRequest`); continue; }
+          if (policyMatches(r.policy, req.data) !== (kind === 'positive')) errors.push(`${where}: ${kind} example ${i + 1} ${kind === 'positive' ? 'does not match' : 'matches'}`);
+        }
+      }
+      items.push({ item, installed_id: id, gate: r.policy });
+    } else if (item.type === 'egress_template') {
+      const r = parseEgressTemplate(item.content);
+      if (!r.template) { errors.push(...r.errors.map((e) => `${where}: ${e}`)); continue; }
+      for (const [kind, list] of [['positive', item.tests.positive], ['negative', item.tests.negative]] as const) {
+        for (const [i, ex] of list.entries()) if (templateAllows(r.template, ex) !== (kind === 'positive')) errors.push(`${where}: ${kind} example ${i + 1} ${kind === 'positive' ? 'is not allowed' : 'is allowed'} by the template`);
+      }
+      items.push({ item, installed_id: id, egress: r.template });
     } else {
       const m = validateMappingText(item.content);
       if (m.errors.length) { errors.push(...m.errors.map((e) => `${where}: ${e}`)); continue; }

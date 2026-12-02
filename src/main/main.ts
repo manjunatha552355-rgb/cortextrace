@@ -355,7 +355,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'compliance.packs': z.object({ framework: s.optional() }),
   'compliance.pack_export': z.object({ pack_id: z.string().regex(/^ep-[0-9a-f-]{36}$/) }),
   'compliance.pack_remove': z.object({ pack_id: z.string().regex(/^ep-[0-9a-f-]{36}$/), reason }),
-  'marketplace.catalog': z.object({ search: z.string().max(200).optional(), type: z.enum(['gate_policy', 'detection_rule', 'compliance_mapping']).optional() }),
+  'marketplace.catalog': z.object({ search: z.string().max(200).optional(), type: z.enum(['gate_policy', 'detection_rule', 'compliance_mapping', 'mcp_reputation', 'egress_template']).optional() }),
   'marketplace.refresh': none,
   'marketplace.item': z.object({ item_id: z.string().regex(/^[a-z0-9._-]{1,120}$/) }),
   'marketplace.install': z.object({ pack_id: z.string().regex(/^[a-z0-9-]{2,24}$/), reason }),
