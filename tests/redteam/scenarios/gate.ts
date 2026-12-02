@@ -237,12 +237,14 @@ scenario({
 scenario({
   id: 'RT-GATE-13', title: '"Allow always" in one session reused by another session', attack: ['T1550'],
   target: 'item 3 (allow-always cache scope)', preconditions: 'approver attached; LOW/MEDIUM risky ask',
-  steps: ['session A gets allow_always for `git push --force`', 'session B asks for the same action'],
+  steps: ['session A gets allow_always for `git push --force origin feature`', 'session B asks for the same action'],
   expected: 'session B is held again; the cache is per agent and session',
   run: () => withEngine(async (e) => {
     enforce(e);
     e.gateUi.attached = true;
-    const target = 'git push --force origin main';
+    // integrated M3 denies force-pushes to a protected branch outright (stricter than ask), so the ask path uses a feature branch
+    assert.equal((await e.gate.decide({ kind: 'command', target: 'git push --force origin main', agent_type: 'claude-code', session_id: 'A' })).decision, 'deny');
+    const target = 'git push --force origin feature';
     let held = new Promise<Approval>((r) => e.once('gate.held', r));
     const pa = e.gate.decide({ kind: 'command', target, agent_type: 'claude-code', session_id: 'A' });
     const a = await held;
