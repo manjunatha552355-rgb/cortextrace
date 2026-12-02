@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import hashlib
 import inspect
 import json
 import os
@@ -154,6 +155,7 @@ class Cortextrace:
         self._flush_lock = threading.Lock()
         self._timer: Optional[threading.Timer] = None
         self.dropped = 0
+        self._sess: Optional[tuple[str, str]] = None
 
     # ---------- connection ----------
     def _connection(self, reload: bool = False) -> tuple[str, str]:
@@ -307,28 +309,53 @@ class Cortextrace:
         raise ActionDenied(result, result.get("reason") or f"denied by {result.get('decided_by')}")
 
     # ---------- broker and untrusted content ----------
+    def _broker_session(self, fresh: bool = False) -> str:
+        """Egress session rooted at this process: the WS-A broker only answers a caller whose pid is in a session's process tree."""
+        with self._lock:
+            if self._sess and not fresh:
+                return self._sess[1]
+        res = self._post("/api/v2/egress/sessions", {"agent_type": self.agent, "root_pid": os.getpid()}, self._timeout)
+        body = res.json()
+        if res.status != 200 or not isinstance(body, dict) or not isinstance(body.get("token"), str):
+            raise SecretDenied(f"no broker session: HTTP {res.status}")
+        with self._lock:
+            self._sess = (str(body["session_id"]), body["token"])
+        return body["token"]
+
     def secret(self, ref: str, purpose: str) -> Secret:
-        """Short-lived secret from the local engine broker. Raises SecretDenied on any failure (fail closed); never logs the value."""
+        """Short-lived lease from the engine's secrets broker (item 5): ``ref`` is a broker reference id. Gated as a secret_request.
+        Raises SecretDenied on any failure (fail closed); the value is never logged or audited."""
         try:
-            res = self._post("/api/v2/sdk/secret", {"ref": ref, "purpose": purpose, "agent": self.agent}, self._timeout)
+            for attempt in range(2):
+                res = self._post("/api/v2/broker/request", {"session_token": self._broker_session(attempt > 0), "caller_pid": os.getpid(),
+                                                            "ref_id": ref, "purpose": purpose, "delivery": "sdk"}, self._guard_timeout)
+                if res.status != 401 or attempt:
+                    break
         except (OSError, ConnectionError) as e:
             raise SecretDenied(f"secret {ref!r} unavailable: Cortextrace unreachable ({type(e).__name__})") from None
         body = res.json()
-        if res.status != 200 or not isinstance(body, dict) or not isinstance(body.get("value"), str) or body.get("ref") != ref:
+        if res.status != 200 or not isinstance(body, dict) or not isinstance(body.get("value"), str):
             msg = body.get("error", {}).get("message") if res.status != 200 and isinstance(body, dict) and isinstance(body.get("error"), dict) else None
             raise SecretDenied(f"secret {ref!r} refused: {msg or f'HTTP {res.status}'}")
-        return Secret(ref=ref, lease_id=str(body["lease_id"]), ttl_s=int(body["ttl_s"]), expires_at=int(body["expires_at"]), _value=body["value"])
+        return Secret(ref=ref, lease_id=str(body["token_id"]), ttl_s=int(body["ttl_s"]), expires_at=int(body["expires_at"]), _value=body["value"])
 
     def scan_untrusted(self, text: str, source: str) -> dict:
-        """Tags ``text`` as untrusted and returns the engine's verdict: {verdict: clean|suspicious|block, findings, ...}."""
+        """Scans ``text`` as untrusted content with the engine's prompt-injection scanner (item 14).
+        Returns {verdict: clean|suspicious|block, findings, score, tainted, ...}; block = tainting score or hidden characters."""
         try:
-            res = self._post("/api/v2/sdk/scan-untrusted", {"text": text, "source": source, "agent": self.agent}, self._timeout)
+            res = self._post("/api/v2/injection/scan", {"text": text, "source_type": "other", "source_ref": source[:1024], "agent_type": self.agent,
+                                                        **({"session_id": self.session_id} if self.session_id else {})}, self._timeout)
         except (OSError, ConnectionError) as e:
             raise ScanFailed(f"scan unavailable: Cortextrace unreachable ({type(e).__name__})") from None
         body = res.json()
-        if res.status != 200 or not isinstance(body, dict) or body.get("verdict") not in ("clean", "suspicious", "block"):
+        if res.status != 200 or not isinstance(body, dict) or not isinstance(body.get("score"), (int, float)) or not isinstance(body.get("detectors"), list):
             raise ScanFailed(f"scan refused: HTTP {res.status}")
-        return body
+        found = [str(d) for d in body["detectors"]]
+        block = bool(body.get("tainted")) or any(d.startswith(("invisible:", "hidden_html:")) for d in found)
+        verdict = "block" if block else "suspicious" if found or body["score"] > 0 else "clean"
+        findings = [{"rule_id": d, "name": d, "severity": "HIGH" if block else "MEDIUM", "confidence": min(1.0, body["score"] / 100)} for d in found]
+        return {"verdict": verdict, "trust": "untrusted", "source": source, "findings": findings, "score": body["score"], "tainted": bool(body.get("tainted")),
+                "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "length": len(text)}
 
     async def asecret(self, ref: str, purpose: str) -> Secret:
         return await asyncio.to_thread(self.secret, ref, purpose)
@@ -408,6 +435,13 @@ class Cortextrace:
                 self._timer.cancel()
                 self._timer = None
         self.flush()
+        with self._lock:
+            sess, self._sess = self._sess, None
+        if sess:  # ends the broker session: leases issued to this client are revoked (item 5, revocation at session end)
+            try:
+                self._post(f"/api/v2/egress/sessions/{sess[0]}/close", {"token": sess[1]}, self._timeout)
+            except (OSError, ConnectionError):
+                pass
 
     def __enter__(self) -> "Cortextrace":
         return self

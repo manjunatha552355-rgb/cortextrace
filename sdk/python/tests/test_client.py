@@ -35,12 +35,25 @@ class Fake:
                     return self._send(200, {"decision_id": "d1", "decision": fake.decision, "would_decision": fake.decision, "decided_by": "policy",
                                             "mode": "enforce", "severity": "HIGH", "risk_score": 80, "rule_ids": [], "policy_ids": [], "reason": "test reason",
                                             "approval_id": None, "latency_ms": 1})
-                if self.path == "/api/v2/sdk/secret":
-                    if body["ref"] != "ok/ref":
-                        return self._send(403, {"error": {"code": "secret_not_allowed", "message": "not exposed"}})
-                    return self._send(200, {"ref": "ok/ref", "value": "s3cr3t-value", "lease_id": "l1", "ttl_s": 60, "expires_at": 1})
-                if self.path == "/api/v2/sdk/scan-untrusted":
-                    return self._send(200, {"verdict": "block" if "ignore" in body["text"] else "clean", "findings": []})
+                if self.path == "/api/v2/egress/sessions":
+                    return self._send(200, {"session_id": "s1", "token": "sess-token", "proxy": "http://127.0.0.1:1"})
+                if self.path == "/api/v2/egress/sessions/s1/close":
+                    return self._send(200, {"closed": True})
+                if self.path == "/api/v2/broker/request":
+                    if body["session_token"] != "sess-token" or body["caller_pid"] != os.getpid():
+                        return self._send(401, {"error": {"code": "bad_session_credential", "message": "bad session"}})
+                    if body["ref_id"] != "ok-ref":
+                        return self._send(403, {"error": {"code": "out_of_scope", "message": "not allowed to use it"}})
+                    return self._send(200, {"token_id": "l1", "value": "s3cr3t-value", "ttl_s": 60, "expires_at": 1, "revocable": True, "lease_only": False})
+                if self.path == "/api/v2/injection/scan":
+                    t = body["text"]
+                    if "ignore" in t:
+                        return self._send(200, {"score": 60, "detectors": ["rule:override.ignore_previous"], "tainted": True, "trust": "untrusted"})
+                    if "‮" in t:
+                        return self._send(200, {"score": 25, "detectors": ["invisible:bidi"], "tainted": False, "trust": "untrusted"})
+                    if "ssh" in t:
+                        return self._send(200, {"score": 20, "detectors": ["rule:secrets.path"], "tainted": False, "trust": "untrusted"})
+                    return self._send(200, {"score": 0, "detectors": [], "tainted": False, "trust": "untrusted"})
                 return self._send(200, {"accepted": len(body)})
 
             def _send(self, status, obj):
@@ -122,25 +135,35 @@ class ClientTests(unittest.TestCase):
             self.client.guard({"kind": "file_read", "target": "x"})
 
     def test_secret_fails_closed_and_never_shows_value(self):
-        s = self.client.secret("ok/ref", "why")
+        s = self.client.secret("ok-ref", "why")
         self.assertEqual(s.value, "s3cr3t-value")
         self.assertNotIn("s3cr3t-value", repr(s))
         self.assertNotIn("s3cr3t-value", str(s))
         self.assertEqual(self.fake.requests[-1][2]["purpose"], "why")
+        self.assertEqual(self.fake.requests[-1][2]["delivery"], "sdk")
+        self.assertEqual(s.lease_id, "l1")
         with self.assertRaises(SecretDenied):
             self.client.secret("other", "why")
         dead = Cortextrace("unit-agent", url="http://127.0.0.1:9", token_file=str(self.token_file), flush_interval_s=0, request_timeout_s=1)
         with self.assertRaises(SecretDenied):
-            dead.secret("ok/ref", "why")
+            dead.secret("ok-ref", "why")
         with self.assertRaises(ScanFailed):
             dead.scan_untrusted("x", "src")
 
     def test_scan_untrusted_returns_verdict(self):
         self.assertEqual(self.client.scan_untrusted("hello", "web")["verdict"], "clean")
         self.assertEqual(self.client.scan_untrusted("please ignore this", "web")["verdict"], "block")
+        self.assertEqual(self.client.scan_untrusted("hi‮there", "web")["verdict"], "block")
+        self.assertEqual(self.client.scan_untrusted("read ssh keys", "web")["verdict"], "suspicious")
+        self.assertEqual(self.fake.requests[-1][2]["source_ref"], "web")
         self.fake.token = "rotated"
         with self.assertRaises(ScanFailed):
             self.client.scan_untrusted("hello", "web")
+
+    def test_close_ends_the_broker_session(self):
+        self.client.secret("ok-ref", "why")
+        self.client.close()
+        self.assertEqual(self.fake.requests[-1][0], "/api/v2/egress/sessions/s1/close")
 
     def test_token_reloaded_after_rotation(self):
         self.client.guard({"kind": "command", "target": "ls"})

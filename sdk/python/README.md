@@ -49,7 +49,7 @@ if v["verdict"] == "block":                           # clean | suspicious | blo
     ...                                               # do not pass this text to the model as instructions
 ```
 
-`secret()` only returns refs the user listed in the engine config `secrets.refs` (`{"db/password": "env:DB_PASSWORD"}`). Anything else raises `SecretDenied`. `scan_untrusted()` raises `ScanFailed` when there is no verdict; treat that content as untrusted. Async: `asecret()` and `ascan_untrusted()`.
+`secret(ref, purpose)` returns a short-lived lease from the engine's secrets broker for a reference id created on the Secrets screen (for example `db-password`); the gate decides it as a `secret_request`, and the lease ends at its TTL or when the client closes. Any refusal raises `SecretDenied`. `scan_untrusted()` raises `ScanFailed` when there is no verdict; treat that content as untrusted. Async: `asecret()` and `ascan_untrusted()`.
 
 ## Discovery
 

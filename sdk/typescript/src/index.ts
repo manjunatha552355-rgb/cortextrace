@@ -84,7 +84,7 @@ export class Secret {
 
 export interface ScanVerdict {
   verdict: 'clean' | 'suspicious' | 'block'; trust: 'untrusted'; source: string;
-  findings: { rule_id: string; name: string; severity: string; confidence: number }[]; sha256: string; length: number;
+  findings: { rule_id: string; name: string; severity: string; confidence: number }[]; score: number; tainted: boolean; sha256: string; length: number;
 }
 
 /** Same mapping as guardOutcome() in src/contracts/gate.ts (C-6). */
@@ -158,6 +158,7 @@ export class Cortextrace {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** events dropped because the buffer was full */
   dropped = 0;
+  private sess: { id: string; token: string } | null = null;
 
   constructor(opts: ClientOptions = {}) {
     const env = typeof process !== 'undefined' ? process.env : ({} as Record<string, string | undefined>);
@@ -279,26 +280,57 @@ export class Cortextrace {
   }
 
   // ---------- broker and untrusted content ----------
-  /** Short-lived secret from the local engine broker. Throws SecretDenied on any failure (fail closed); never logs the value. */
+  /** Egress session rooted at this process: the secrets broker only answers a caller whose pid is in a session's process tree. */
+  private async brokerSession(fresh = false): Promise<string> {
+    if (this.sess && !fresh) return this.sess.token;
+    const res = await this.post('/api/v2/egress/sessions', { agent_type: this.agent, root_pid: process.pid }, this.opts.requestTimeoutMs ?? 5000);
+    const body = await res.json().catch(() => null) as any;
+    if (res.status !== 200 || typeof body?.token !== 'string') throw new SecretDenied(`no broker session: HTTP ${res.status}`);
+    this.sess = { id: String(body.session_id), token: body.token };
+    return body.token;
+  }
+
+  /**
+   * Short-lived lease from the engine's secrets broker (item 5); `ref` is a broker reference id. Gated as a secret_request.
+   * Throws SecretDenied on any failure (fail closed); the value is never logged or audited.
+   */
   async secret(ref: string, purpose: string): Promise<Secret> {
     let res: Response;
-    try { res = await this.post('/api/v2/sdk/secret', { ref, purpose, agent: this.agent }, this.opts.requestTimeoutMs ?? 5000); } catch (e) {
+    try {
+      for (let attempt = 0; ; attempt++) {
+        res = await this.post('/api/v2/broker/request', { session_token: await this.brokerSession(attempt > 0), caller_pid: process.pid, ref_id: ref, purpose, delivery: 'sdk' }, this.opts.guardTimeoutMs ?? 135_000);
+        if (res.status !== 401 || attempt > 0) break;
+      }
+    } catch (e) {
+      if (e instanceof SecretDenied) throw e;
       throw new SecretDenied(`secret ${ref} unavailable: Cortextrace ${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'}`);
     }
     const body = await res.json().catch(() => null) as any;
-    if (res.status !== 200 || !body || typeof body.value !== 'string' || body.ref !== ref) throw new SecretDenied(`secret ${ref} refused: ${(res.status !== 200 && body?.error?.message) || `HTTP ${res.status}`}`);
-    return new Secret(ref, body.value, String(body.lease_id), Number(body.ttl_s), Number(body.expires_at));
+    if (res.status !== 200 || !body || typeof body.value !== 'string') throw new SecretDenied(`secret ${ref} refused: ${(res.status !== 200 && body?.error?.message) || `HTTP ${res.status}`}`);
+    return new Secret(ref, body.value, String(body.token_id), Number(body.ttl_s), Number(body.expires_at));
   }
 
-  /** Tags text as untrusted and returns the engine's verdict (clean, suspicious or block). Throws ScanFailed when there is none. */
+  /**
+   * Scans text as untrusted content with the engine's prompt-injection scanner (item 14) and returns a verdict:
+   * block = tainting score or hidden characters, suspicious = any other finding, clean = none. Throws ScanFailed when there is none.
+   */
   async scanUntrusted(text: string, source: string): Promise<ScanVerdict> {
     let res: Response;
-    try { res = await this.post('/api/v2/sdk/scan-untrusted', { text, source, agent: this.agent }, this.opts.requestTimeoutMs ?? 5000); } catch (e) {
+    try {
+      res = await this.post('/api/v2/injection/scan', { text, source_type: 'other', source_ref: source.slice(0, 1024), agent_type: this.agent, ...(this.opts.sessionId ? { session_id: this.opts.sessionId } : {}) }, this.opts.requestTimeoutMs ?? 5000);
+    } catch (e) {
       throw new ScanFailed(`scan unavailable: Cortextrace ${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'}`);
     }
     const body = await res.json().catch(() => null) as any;
-    if (res.status !== 200 || !body || !['clean', 'suspicious', 'block'].includes(body.verdict)) throw new ScanFailed(`scan refused: HTTP ${res.status}`);
-    return body as ScanVerdict;
+    if (res.status !== 200 || !body || typeof body.score !== 'number' || !Array.isArray(body.detectors)) throw new ScanFailed(`scan refused: HTTP ${res.status}`);
+    const found = body.detectors.map(String) as string[];
+    const block = !!body.tainted || found.some((d) => d.startsWith('invisible:') || d.startsWith('hidden_html:'));
+    const { createHash } = await import('node:crypto');
+    return {
+      verdict: block ? 'block' : found.length || body.score > 0 ? 'suspicious' : 'clean', trust: 'untrusted', source,
+      findings: found.map((d) => ({ rule_id: d, name: d, severity: block ? 'HIGH' : 'MEDIUM', confidence: Math.min(1, body.score / 100) })),
+      score: body.score, tainted: !!body.tainted, sha256: createHash('sha256').update(text).digest('hex'), length: text.length,
+    };
   }
 
   /** Calling code that proceeds despite a denial must say so: this records the override as a policy_violation event. */
@@ -339,6 +371,10 @@ export class Cortextrace {
   async close() {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     await this.flush();
+    const s = this.sess;
+    this.sess = null;
+    // ends the broker session: leases issued to this client are revoked (item 5, revocation at session end)
+    if (s) await this.post(`/api/v2/egress/sessions/${s.id}/close`, { token: s.token }, this.opts.requestTimeoutMs ?? 5000).then((r) => r.body?.cancel(), () => {});
   }
 }
 
