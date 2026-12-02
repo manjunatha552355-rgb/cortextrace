@@ -791,6 +791,7 @@ export class Engine extends EventEmitter {
       const extra = this.supply.onEvent(e);
       const out = this.detector.analyze(e);
       if (extra.length) out.detections.push(...extra);
+      try { out.detections.push(...this.adv.analyze(e, out.detections)); } catch (err) { this.log.error('detection', 'advanced detection failed', { error: (err as Error).message }); }
       this.exposure(e, out.detections);
       if (out.detections.length) {
         const top = out.detections.reduce((a, b) => (severityRank(b.severity) > severityRank(a.severity) ? b : a));
