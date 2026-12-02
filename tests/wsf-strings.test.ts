@@ -68,7 +68,9 @@ test('heuristic catches inline text and attributes, accepts t()', () => {
 
 test('every page is covered', () => {
   assert.ok(OWNED_PAGES.length >= 17, `found ${OWNED_PAGES.join(', ')}`);
-  for (const p of ['home', 'incident', 'live', 'policy-builder', 'reports', 'report-settings', 'health-check', 'help', 'agents', 'gate', 'settings', 'threats', 'audit']) assert.ok(OWNED_PAGES.includes(p), p);
+  for (const p of ['home', 'incident', 'live', 'policy-builder', 'reports', 'report-settings', 'health-check', 'help', 'agents', 'gate', 'settings', 'threats', 'audit',
+    // pages that arrived from M1 to M5 (secrets, MCP and tools, packages, classification, AI providers, threat intel, consent, escalations, rules, posture, identity, AI inventory, notifications, SIEM, connectors)
+    'secrets', 'supply', 'governance', 'integrations']) assert.ok(OWNED_PAGES.includes(p), p);
 });
 
 for (const p of OWNED_PAGES) {

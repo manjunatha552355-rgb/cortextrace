@@ -4,21 +4,13 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, agentName } from '../lib.ts';
-import { Card, Stat, RiskMeter, Segmented, Drawer, Empty, mutate, t, ipcMessage, type StringKey } from '../ui.tsx';
+import { Card, Stat, RiskMeter, Segmented, Drawer, Empty, mutate, t, ipcMessage, useConfirm, queryGate, Skeleton, StateView, supportId, type StringKey } from '../ui.tsx';
 
 // ---------- shared ----------
 /** Loading / error (with retry and permission-denied) / ready. */
 function Screen<T>({ q, children }: { q: { data: T | null; error: string | null; loading: boolean; refetch: () => unknown }; children: (d: T) => ReactNode }) {
-  if (q.error && !q.data) {
-    const denied = /admin_required|permission/i.test(q.error);
-    return (
-      <div className="banner warn" role="alert" style={{ margin: 0 }}>
-        <div>{denied ? t('supply.denied') : t('supply.error', { message: ipcMessage(q.error) })}</div>
-        {!denied && <button className="btn sm" onClick={() => void q.refetch()}>{t('supply.retry')}</button>}
-      </div>
-    );
-  }
-  if (!q.data) return <div className="muted" aria-busy="true" role="status">{t('supply.loading')}</div>;
+  if (q.error && !q.data) return /admin_required|permission/i.test(q.error) ? <StateView state={{ kind: 'permission_denied', required_role: 'admin' }}>{null}</StateView> : <StateView state={{ kind: 'error', message: ipcMessage(q.error), support_id: supportId(ipcMessage(q.error)), onRetry: () => { void q.refetch(); } }}>{null}</StateView>;
+  if (!q.data) return <Skeleton rows={4} />;
   return <>{children(q.data)}</>;
 }
 
@@ -28,7 +20,7 @@ function useAct() {
     try { const r = await fn(); if (r !== null) setMsg({ ok: true, text: ok }); } catch (e) { setMsg({ ok: false, text: /admin_required/.test(String(e)) ? t('supply.denied') : ipcMessage(e) }); }
     if (after) await after();
   };
-  const banner = msg ? <div className={`banner ${msg.ok ? '' : 'warn'}`} role={msg.ok ? 'status' : 'alert'} style={{ margin: 0 }}>{msg.text}<button className="btn ghost sm" style={{ marginLeft: 'auto' }} onClick={() => setMsg(null)} aria-label="Dismiss">×</button></div> : null;
+  const banner = msg ? <div className={`banner ${msg.ok ? '' : 'warn'}`} role={msg.ok ? 'status' : 'alert'} style={{ margin: 0 }}>{msg.text}<button className="btn ghost sm" style={{ marginLeft: 'auto' }} onClick={() => setMsg(null)} aria-label={t('pg.supply.dismiss')}>×</button></div> : null;
   return { act, banner };
 }
 
@@ -40,7 +32,7 @@ export function Visible({ text }: { text: string }) {
   for (const m of text.matchAll(ZW)) {
     const cp = m[0].codePointAt(0)!;
     if (m.index! > last) parts.push(text.slice(last, m.index));
-    parts.push(<span key={i++} className="inv" title="invisible character" aria-label={`invisible character U+${cp.toString(16).toUpperCase()}`}>{`⟦U+${cp.toString(16).toUpperCase()}⟧`}</span>);
+    parts.push(<span key={i++} className="inv" title={t('pg.supply.invisible_character')} aria-label={`invisible character U+${cp.toString(16).toUpperCase()}`}>{`⟦U+${cp.toString(16).toUpperCase()}⟧`}</span>);
     last = m.index! + m[0].length;
   }
   parts.push(text.slice(last));
@@ -68,7 +60,7 @@ const StatusBadge = ({ s }: { s: string }) => {
   return <span className={`badge ${cls}`}><span aria-hidden="true">{icon}</span> {t(`mcp.status.${s}` as StringKey)}</span>;
 };
 
-const permissionOf = (factors: string[]) => (factors.some((f) => /shell/.test(f)) ? 'Shell' : factors.some((f) => /file path/.test(f)) ? 'Files' : factors.some((f) => /network/.test(f)) ? 'Network' : 'Basic');
+const permissionOf = (factors: string[]) => (factors.some((f) => /shell/.test(f)) ? t('pg.supply.shell') : factors.some((f) => /file path/.test(f)) ? t('pg.supply.files') : factors.some((f) => /network/.test(f)) ? t('pg.supply.network') : t('pg.supply.basic'));
 
 // ---------- MCP and Tools (items 9, 10, 11) ----------
 export function McpToolsPage({ nav }: PageProps) {
@@ -84,30 +76,30 @@ export function McpToolsPage({ nav }: PageProps) {
         <div className="grid" style={{ gap: 14 }}>
           {banner}
           <div className="stats">
-            <Stat label="Servers" value={servers.length} />
-            <Stat label="Pending review" value={pending.length} tone={pending.length ? 'MEDIUM' : undefined} />
-            <Stat label="Blocked" value={servers.filter((s) => s.status === 'blocked').length} />
-            <Stat label="Unpinned versions" value={servers.filter((s) => s.unpinned).length} />
+            <Stat label={t('pg.supply.servers')} value={servers.length} />
+            <Stat label={t('pg.supply.pending_review')} value={pending.length} tone={pending.length ? 'MEDIUM' : undefined} />
+            <Stat label={t('pg.supply.blocked')} value={servers.filter((s) => s.status === 'blocked').length} />
+            <Stat label={t('pg.supply.unpinned_versions')} value={servers.filter((s) => s.unpinned).length} />
           </div>
           {pending.length > 0 && (
-            <Card title={t('mcp.pending.title')} sub={managed ? 'Managed mode: these are blocked until approved' : 'Personal mode: these run with a warning until you decide'}>
+            <Card title={t('mcp.pending.title')} sub={managed ? t('pg.supply.managed_mode_these_are_blocked_until') : t('pg.supply.personal_mode_these_run_with_a')}>
               {pending.map((s) => (
                 <div key={s.server_id} className="explain-factor" data-testid="mcp-pending-card">
                   <span><strong>{s.name}</strong> <span className="dim">{s.source}{s.publisher ? ` · ${s.publisher}` : ''}{s.version ? ` · ${s.version}` : ''}</span></span>
-                  <span className="dim">{t('mcp.pending.body')}. Risk {Math.round(s.risk_score)}: {s.risk_factors.join(', ') || 'no risk factors yet'}.</span>
+                  <span className="dim">{t('mcp.pending.body')}{t('pg.supply.risk')} {Math.round(s.risk_score)}: {s.risk_factors.join(', ') || 'no risk factors yet'}.</span>
                   <span>
                     <button className="btn sm primary" onClick={() => void act(() => mutate('mcp.set_status', { server_id: s.server_id, status: 'allowed' }), `${s.name} allowed`, q.refetch)}>{t('mcp.action.allow')}</button>{' '}
                     <button className="btn sm danger" onClick={() => void act(() => mutate('mcp.set_status', { server_id: s.server_id, status: 'blocked' }), `${s.name} blocked`, q.refetch)}>{t('mcp.action.block')}</button>{' '}
-                    <button className="btn sm ghost" onClick={() => setOpen(s.server_id)}>Details</button>
+                    <button className="btn sm ghost" onClick={() => setOpen(s.server_id)}>{t('pg.supply.details')}</button>
                   </span>
                 </div>
               ))}
             </Card>
           )}
-          <Card title={t('mcp.title')} right={<button className="btn sm" onClick={() => void act(() => invoke('mcp.discover'), 'Rescanned agent configs', q.refetch)}>Rescan</button>} flush>
-            {!servers.length ? <Empty title={t('mcp.empty')}><button className="btn primary sm" onClick={() => void act(() => invoke('mcp.discover'), 'Rescanned', q.refetch)}>Scan agent configs</button></Empty> : (
+          <Card title={t('mcp.title')} right={<button className="btn sm" onClick={() => void act(() => invoke('mcp.discover'), t('pg.supply.rescanned_agent_configs'), q.refetch)}>{t('pg.supply.rescan')}</button>} flush>
+            {!servers.length ? <Empty title={t('mcp.empty')}><button className="btn primary sm" onClick={() => void act(() => invoke('mcp.discover'), t('pg.supply.rescanned'), q.refetch)}>{t('pg.supply.scan_agent_configs')}</button></Empty> : (
               <table className="table">
-                <thead><tr><th>Name</th><th>Publisher</th><th>Version</th><th>Source</th><th>Devices</th><th>Permissions</th><th>Status</th><th style={{ width: 120 }}>Risk</th></tr></thead>
+                <thead><tr><th>{t('pg.supply.name')}</th><th>{t('pg.supply.publisher')}</th><th>{t('pg.supply.version')}</th><th>{t('pg.supply.source')}</th><th>{t('pg.supply.devices')}</th><th>{t('pg.supply.permissions')}</th><th>{t('pg.supply.status')}</th><th style={{ width: 120 }}>{t('pg.supply.risk_2')}</th></tr></thead>
                 <tbody>{servers.map((s) => (
                   <tr key={s.server_id} className="clickable" onClick={() => setOpen(s.server_id)} aria-selected={open === s.server_id}>
                     <td><strong>{s.name}</strong><div className="dim mono">{s.transport}</div></td>
@@ -145,35 +137,35 @@ function McpDrawer({ id, onClose, onChanged }: { id: string; onClose: () => void
           <>
             {banner}
             <dl className="kv">
-              <dt>Status</dt><dd><StatusBadge s={s.status} />{s.status === 'pending_review' && <div className="dim">{t('mcp.pending.body')}</div>}</dd>
-              <dt>Identity</dt><dd className="mono">{s.server_id}</dd>
-              <dt>Transport</dt><dd>{s.transport} · {s.source}{s.source_digest ? ` · ${s.source_digest.slice(0, 19)}…` : ''}</dd>
-              <dt>Command or URL</dt><dd className="mono" style={{ wordBreak: 'break-all' }}>{s.command ?? s.url}</dd>
-              <dt>Publisher</dt><dd>{s.publisher ?? 'unknown'}</dd>
-              <dt>Version</dt><dd>{s.version ?? '—'}{s.unpinned ? ` (${t('mcp.unpinned')})` : ''}</dd>
-              <dt>Pinned manifest</dt><dd>{approved ? <span className="badge"><span aria-hidden="true">✓</span> {t('mcp.pinned')} <span className="mono">{approved.sha256.slice(0, 12)}</span> · {approved.approved_at ? fmtDateTime(approved.approved_at) : ''} by {approved.approved_by}</span> : <span className="muted">Not pinned yet: pinned on first use after approval</span>}</dd>
-              <dt>Risk</dt><dd><RiskMeter score={s.risk_score} /><div className="dim">{s.risk_factors.join(' · ') || 'no risk factors'}</div></dd>
-              <dt>Seen in</dt><dd className="dim">{s.configs.map((c: any) => `${agentName(c.client)}${c.wrapped ? ' (via shim)' : ''}`).join(', ')}</dd>
-              <dt>Network destinations</dt><dd className="mono">{s.destinations.join('\n') || '—'}</dd>
+              <dt>{t('pg.supply.status')}</dt><dd><StatusBadge s={s.status} />{s.status === 'pending_review' && <div className="dim">{t('mcp.pending.body')}</div>}</dd>
+              <dt>{t('pg.supply.identity')}</dt><dd className="mono">{s.server_id}</dd>
+              <dt>{t('pg.supply.transport')}</dt><dd>{s.transport} · {s.source}{s.source_digest ? ` · ${s.source_digest.slice(0, 19)}…` : ''}</dd>
+              <dt>{t('pg.supply.command_or_url')}</dt><dd className="mono" style={{ wordBreak: 'break-all' }}>{s.command ?? s.url}</dd>
+              <dt>{t('pg.supply.publisher')}</dt><dd>{s.publisher ?? 'unknown'}</dd>
+              <dt>{t('pg.supply.version')}</dt><dd>{s.version ?? '—'}{s.unpinned ? ` (${t('mcp.unpinned')})` : ''}</dd>
+              <dt>{t('pg.supply.pinned_manifest')}</dt><dd>{approved ? <span className="badge"><span aria-hidden="true">✓</span> {t('mcp.pinned')} <span className="mono">{approved.sha256.slice(0, 12)}</span> · {approved.approved_at ? fmtDateTime(approved.approved_at) : ''} by {approved.approved_by}</span> : <span className="muted">{t('pg.supply.not_pinned_yet_pinned_on_first')}</span>}</dd>
+              <dt>{t('pg.supply.risk_2')}</dt><dd><RiskMeter score={s.risk_score} /><div className="dim">{s.risk_factors.join(' · ') || 'no risk factors'}</div></dd>
+              <dt>{t('pg.supply.seen_in')}</dt><dd className="dim">{s.configs.map((c: any) => `${agentName(c.client)}${c.wrapped ? ' (via shim)' : ''}`).join(', ')}</dd>
+              <dt>{t('pg.supply.network_destinations')}</dt><dd className="mono">{s.destinations.join('\n') || '—'}</dd>
             </dl>
             <div className="toolbar" style={{ marginTop: 10 }}>
-              <button className="btn primary sm" disabled={s.status === 'allowed'} onClick={() => void act(() => mutate('mcp.set_status', { server_id: id, status: 'allowed' }), 'Allowed', refresh)}>{t('mcp.action.allow')}</button>
-              <button className="btn danger sm" disabled={s.status === 'blocked'} onClick={() => void act(() => mutate('mcp.set_status', { server_id: id, status: 'blocked' }), 'Blocked', refresh)}>{t('mcp.action.block')}</button>
-              <input className="input" aria-label="Device id" placeholder={cfg?.device_id ?? 'device id'} value={device} onChange={(e) => setDevice(e.target.value)} style={{ width: 150 }} />
-              <button className="btn sm" onClick={() => void act(() => mutate('mcp.set_status', { server_id: id, status: 'allowed_on_selected', scope: { devices: [device.trim() || cfg?.device_id] } }), 'Allowed on the selected device', refresh)}>{t('mcp.action.selected')}</button>
+              <button className="btn primary sm" disabled={s.status === 'allowed'} onClick={() => void act(() => mutate('mcp.set_status', { server_id: id, status: 'allowed' }), t('pg.supply.allowed'), refresh)}>{t('mcp.action.allow')}</button>
+              <button className="btn danger sm" disabled={s.status === 'blocked'} onClick={() => void act(() => mutate('mcp.set_status', { server_id: id, status: 'blocked' }), t('pg.supply.blocked'), refresh)}>{t('mcp.action.block')}</button>
+              <input className="input" aria-label={t('pg.supply.device_id')} placeholder={cfg?.device_id ?? 'device id'} value={device} onChange={(e) => setDevice(e.target.value)} style={{ width: 150 }} />
+              <button className="btn sm" onClick={() => void act(() => mutate('mcp.set_status', { server_id: id, status: 'allowed_on_selected', scope: { devices: [device.trim() || cfg?.device_id] } }), t('pg.supply.allowed_on_the_selected_device'), refresh)}>{t('mcp.action.selected')}</button>
             </div>
             {pending && approved && <ManifestDiff serverId={id} approved={approved} pending={pending} refresh={refresh} />}
             {pending && !approved && (
-              <div className="banner warn" role="alert" style={{ margin: '10px 0' }}><div>The first manifest is waiting for a decision{pending.poisoning.length ? ` and contains suspicious content (${pending.poisoning.map((p: any) => p.kind).join(', ')})` : ''}.</div>
-                <button className="btn sm primary" onClick={() => void act(() => mutate('mcp.manifest_decide', { server_id: id, sha256: pending.sha256, verdict: 'approve' }), 'Approved', refresh)}>{t('mcp.diff.reapprove')}</button>
-                <button className="btn sm danger" onClick={() => void act(() => mutate('mcp.manifest_decide', { server_id: id, sha256: pending.sha256, verdict: 'block' }), 'Blocked', refresh)}>{t('mcp.diff.block')}</button></div>
+              <div className="banner warn" role="alert" style={{ margin: '10px 0' }}><div>{t('pg.supply.the_first_manifest_is_waiting_for')}{pending.poisoning.length ? ` and contains suspicious content (${pending.poisoning.map((p: any) => p.kind).join(', ')})` : ''}.</div>
+                <button className="btn sm primary" onClick={() => void act(() => mutate('mcp.manifest_decide', { server_id: id, sha256: pending.sha256, verdict: 'approve' }), t('pg.supply.approved'), refresh)}>{t('mcp.diff.reapprove')}</button>
+                <button className="btn sm danger" onClick={() => void act(() => mutate('mcp.manifest_decide', { server_id: id, sha256: pending.sha256, verdict: 'block' }), t('pg.supply.blocked'), refresh)}>{t('mcp.diff.block')}</button></div>
             )}
             <div className="section-title">Tools ({s.tools.length})</div>
-            {!s.tools.length ? <div className="muted">No tools seen yet: they appear when an agent connects through the shim.</div> : s.tools.map((tool: any) => (
+            {!s.tools.length ? <div className="muted">{t('pg.supply.no_tools_seen_yet_they_appear')}</div> : s.tools.map((tool: any) => (
               <div key={tool.tool_name} className="explain-factor"><span className="mono">{tool.tool_name}</span><span className="dim" style={{ whiteSpace: 'pre-wrap' }}><Visible text={tool.description} /></span>
                 <span className="dim mono">{Object.keys(tool.input_schema?.properties ?? {}).join(', ')}{tool.annotations?.destructiveHint ? ' · destructive' : ''}{tool.annotations?.openWorldHint ? ' · open world' : ''}</span></div>
             ))}
-            <div className="section-title">Manifests</div>
+            <div className="section-title">{t('pg.supply.manifests')}</div>
             {s.manifests.map((m: any) => <div key={m.sha256} className="explain-factor"><span className="mono">{m.sha256.slice(0, 16)}</span><span>{m.status}{m.version ? ` · v${m.version}` : ''} · {fmtAgo(m.created_at)}</span>{m.poisoning.length > 0 && <span className="badge decision-deny"><span aria-hidden="true">×</span> {m.poisoning.map((p: any) => p.kind).join(', ')}</span>}</div>)}
             <ConfigFiles server={s} refresh={refresh} />
           </>
@@ -191,7 +183,7 @@ function ManifestDiff({ serverId, approved, pending, refresh }: { serverId: stri
   const changed = (newM.tools as any[]).filter((nt) => { const o = (oldM.tools as any[]).find((x) => x.name === nt.name); return o && JSON.stringify(o) !== JSON.stringify(nt); });
   return (
     <div className="banner warn" role="alert" style={{ margin: '10px 0', display: 'block' }} data-testid="manifest-diff">
-      <strong>{t('mcp.diff.title')}</strong> <span className="dim">Its tools stay blocked until you decide.</span>
+      <strong>{t('mcp.diff.title')}</strong> <span className="dim">{t('pg.supply.its_tools_stay_blocked_until_you')}</span>
       {banner}
       {pending.poisoning.length > 0 && <div style={{ margin: '6px 0' }}>{pending.poisoning.map((p: any, i: number) => <div key={i}><span className="badge decision-deny"><span aria-hidden="true">×</span> {p.kind}</span> {p.tool}: <Visible text={p.excerpt} /></div>)}</div>}
       {changed.map((nt) => { const o = (oldM.tools as any[]).find((x) => x.name === nt.name); return <div key={nt.name} style={{ margin: '8px 0' }}><div className="mono">{nt.name}</div><WordDiff a={String(o.description ?? '')} b={String(nt.description ?? '')} /></div>; })}
@@ -202,8 +194,8 @@ function ManifestDiff({ serverId, approved, pending, refresh }: { serverId: stri
         </div>
       )}
       <div className="toolbar">
-        <button className="btn sm primary" onClick={() => void act(() => mutate('mcp.manifest_decide', { server_id: serverId, sha256: pending.sha256, verdict: 'approve' }), 'Re-approved', refresh)}>{t('mcp.diff.reapprove')}</button>
-        <button className="btn sm danger" onClick={() => void act(() => mutate('mcp.manifest_decide', { server_id: serverId, sha256: pending.sha256, verdict: 'block' }), 'Change blocked', refresh)}>{t('mcp.diff.block')}</button>
+        <button className="btn sm primary" onClick={() => void act(() => mutate('mcp.manifest_decide', { server_id: serverId, sha256: pending.sha256, verdict: 'approve' }), t('pg.supply.re_approved'), refresh)}>{t('mcp.diff.reapprove')}</button>
+        <button className="btn sm danger" onClick={() => void act(() => mutate('mcp.manifest_decide', { server_id: serverId, sha256: pending.sha256, verdict: 'block' }), t('pg.supply.change_blocked'), refresh)}>{t('mcp.diff.block')}</button>
       </div>
     </div>
   );
@@ -221,8 +213,8 @@ function ConfigFiles({ server, refresh }: { server: any; refresh: () => Promise<
       {files.map((c: any) => (
         <div key={c.file} className="explain-factor"><span className="mono ellipsis" title={c.file}>{c.file}</span><span className="dim">{agentName(c.client)} · {c.wrapped ? 'runs through the shim' : 'not routed through the shim'}</span>
           <span>{c.wrapped
-            ? <button className="btn sm" onClick={() => void act(() => mutate('mcp.restore', { file: c.file, names: [c.name] }), 'Original restored', refresh)}>Restore original</button>
-            : <button className="btn sm primary" onClick={() => void act(() => mutate('mcp.rewrite', { file: c.file, names: [c.name] }), 'Config updated (backup kept)', refresh)}>Route through shim</button>}</span></div>
+            ? <button className="btn sm" onClick={() => void act(() => mutate('mcp.restore', { file: c.file, names: [c.name] }), t('pg.supply.original_restored'), refresh)}>{t('pg.supply.restore_original')}</button>
+            : <button className="btn sm primary" onClick={() => void act(() => mutate('mcp.rewrite', { file: c.file, names: [c.name] }), t('pg.supply.config_updated_backup_kept'), refresh)}>{t('pg.supply.route_through_shim')}</button>}</span></div>
       ))}
     </>
   );
@@ -243,23 +235,23 @@ export function PackagesPage(_: PageProps) {
       <div className="grid" style={{ gap: 14 }}>
         {banner}
         <div className="stats">
-          <Stat label="Checked" value={rows.length} />
-          <Stat label="Blocked" value={rows.filter((r) => r.verdict === 'block').length} tone={rows.some((r) => r.verdict === 'block') ? 'CRITICAL' : undefined} />
-          <Stat label="Held" value={rows.filter((r) => r.verdict === 'hold').length} tone={rows.some((r) => r.verdict === 'hold') ? 'HIGH' : undefined} />
-          <Stat label="From cached data" value={rows.filter((r) => r.stale).length} />
+          <Stat label={t('pg.supply.checked')} value={rows.length} />
+          <Stat label={t('pg.supply.blocked')} value={rows.filter((r) => r.verdict === 'block').length} tone={rows.some((r) => r.verdict === 'block') ? 'CRITICAL' : undefined} />
+          <Stat label={t('pg.supply.held')} value={rows.filter((r) => r.verdict === 'hold').length} tone={rows.some((r) => r.verdict === 'hold') ? 'HIGH' : undefined} />
+          <Stat label={t('pg.supply.from_cached_data')} value={rows.filter((r) => r.stale).length} />
         </div>
-        <Card title="Check a package">
+        <Card title={t('pg.supply.check_a_package')}>
           <div className="toolbar">
-            <select className="input" aria-label="Ecosystem" value={eco} onChange={(e) => setEco(e.target.value)}>{['npm', 'pypi', 'cargo', 'go', 'rubygems'].map((x) => <option key={x}>{x}</option>)}</select>
-            <input className="input" aria-label="Package name" placeholder="package name" value={name} onChange={(e) => setName(e.target.value)} />
-            <button className="btn primary sm" disabled={!name.trim()} onClick={() => void act(async () => { const r = await invoke<any[]>('packages.check', { packages: [{ ecosystem: eco, name: name.trim().toLowerCase() }] }); setResult(r[0]); return r; }, 'Checked', q.refetch)}>Check</button>
+            <select className="input" aria-label={t('pg.supply.ecosystem')} value={eco} onChange={(e) => setEco(e.target.value)}>{['npm', 'pypi', 'cargo', 'go', 'rubygems'].map((x) => <option key={x}>{x}</option>)}</select>
+            <input className="input" aria-label={t('pg.supply.package_name')} placeholder={t('pg.supply.package_name_2')} value={name} onChange={(e) => setName(e.target.value)} />
+            <button className="btn primary sm" disabled={!name.trim()} onClick={() => void act(async () => { const r = await invoke<any[]>('packages.check', { packages: [{ ecosystem: eco, name: name.trim().toLowerCase() }] }); setResult(r[0]); return r; }, t('pg.supply.checked'), q.refetch)}>{t('pg.supply.check')}</button>
           </div>
-          {result && <div className="explain-factor" role="status"><span><VerdictBadge v={result.verdict} /> <span className="mono">{result.ecosystem}:{result.name}</span></span><span className="dim">{result.reasons.join('; ') || 'No risk signals.'}</span>{result.suggestion && <span>{t('pkg.suggestion', { name: result.suggestion })}</span>}{result.stale && <span className="dim">{t('supply.stale')}</span>}</div>}
+          {result && <div className="explain-factor" role="status"><span><VerdictBadge v={result.verdict} /> <span className="mono">{result.ecosystem}:{result.name}</span></span><span className="dim">{result.reasons.join('; ') || t('pg.supply.no_risk_signals')}</span>{result.suggestion && <span>{t('pkg.suggestion', { name: result.suggestion })}</span>}{result.stale && <span className="dim">{t('supply.stale')}</span>}</div>}
         </Card>
-        <Card title={t('pkg.title')} right={<Segmented label="Risk filter" value={risk} onChange={setRisk} options={[{ id: 'all', label: 'All' }, { id: 'medium', label: 'Medium+' }, { id: 'high', label: 'High' }]} />} flush>
-          {!rows.length ? <Empty title={t('pkg.empty')} /> : (
+        <Card title={t('pkg.title')} right={<Segmented label={t('pg.supply.risk_filter')} value={risk} onChange={setRisk} options={[{ id: 'all', label: t('pg.supply.all') }, { id: 'medium', label: t('pg.supply.medium') }, { id: 'high', label: t('pg.supply.high') }]} />} flush>
+          {!rows.length ? <Empty title={t('pkg.empty')}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
             <table className="table">
-              <thead><tr><th>Package</th><th>Verdict</th><th style={{ width: 110 }}>Risk</th><th>Why</th><th>Checked</th></tr></thead>
+              <thead><tr><th>{t('pg.supply.package')}</th><th>{t('pg.supply.verdict')}</th><th style={{ width: 110 }}>{t('pg.supply.risk_2')}</th><th>{t('pg.supply.why')}</th><th>{t('pg.supply.checked')}</th></tr></thead>
               <tbody>{rows.map((r) => (
                 <tr key={`${r.ecosystem}:${r.name}:${r.version}`}>
                   <td><span className="mono">{r.ecosystem}:{r.name}{r.version ? `@${r.version}` : ''}</span><div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>{(r.signals ?? []).map((s: string) => <span key={s} className="badge">{s.replace(/_/g, ' ')}</span>)}</div></td>
@@ -272,7 +264,7 @@ export function PackagesPage(_: PageProps) {
             </table>
           )}
         </Card>
-        <div className="dim">Fleet-wide package views need the central server (it aggregates these per-device results).</div>
+        <div className="dim">{t('pg.supply.fleet_wide_package_views_need_the')}</div>
       </div>
     )}</Screen>
   );
@@ -283,6 +275,7 @@ const LABELS = ['public', 'internal', 'confidential', 'restricted'] as const;
 export const LabelChip = ({ label }: { label: string | null | undefined }) => (label ? <span className={`badge label-${label}`}><span aria-hidden="true">{label === 'restricted' ? '■' : label === 'confidential' ? '▲' : label === 'internal' ? '●' : '○'}</span> {t(`cls.label.${label}` as StringKey)}</span> : null);
 
 export function ClassificationPage(_: PageProps) {
+  const confirm = useConfirm();
   const q = useQuery<any[]>('classification.list', null, { interval: 10_000 });
   const { data: cfg } = useQuery<any>('config.get', null);
   const [form, setForm] = useState({ pattern_type: 'path', pattern: '', label: 'confidential', priority: 0 });
@@ -293,33 +286,33 @@ export function ClassificationPage(_: PageProps) {
   return (
     <Screen q={q}>{(rules) => (
       <div className="grid" style={{ gap: 14 }}>
-        {banner}
+        {confirm.dialog}{banner}
         <Card title={t('cls.title')} sub={`Default label: ${def}. The highest matching label wins; a marker file can only raise a label.`}>
           <div className="toolbar">
-            <select className="input" aria-label="Rule type" value={form.pattern_type} onChange={(e) => setForm({ ...form, pattern_type: e.target.value })}>
-              <option value="path">Path</option><option value="repo">Repo remote</option><option value="file_glob">File pattern</option><option value="dlp_label">DLP label</option>
+            <select className="input" aria-label={t('pg.supply.rule_type')} value={form.pattern_type} onChange={(e) => setForm({ ...form, pattern_type: e.target.value })}>
+              <option value="path">{t('pg.supply.path')}</option><option value="repo">{t('pg.supply.repo_remote')}</option><option value="file_glob">{t('pg.supply.file_pattern')}</option><option value="dlp_label">{t('pg.supply.dlp_label')}</option>
             </select>
-            <input className="input" style={{ minWidth: 260 }} aria-label="Pattern" placeholder={form.pattern_type === 'repo' ? 'github.com/acme/payments' : form.pattern_type === 'file_glob' ? '*.pem or customers*.csv' : '/srv/finance/**'} value={form.pattern} onChange={(e) => setForm({ ...form, pattern: e.target.value })} />
-            <select className="input" aria-label="Label" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })}>{LABELS.map((l) => <option key={l} value={l}>{t(`cls.label.${l}` as StringKey)}</option>)}</select>
-            <input className="input num" style={{ width: 70 }} aria-label="Priority" type="number" min={0} max={1000} value={form.priority} onChange={(e) => setForm({ ...form, priority: Number(e.target.value) })} />
-            <button className="btn primary sm" disabled={!form.pattern.trim()} onClick={() => void act(() => mutate('classification.save', form), 'Rule saved', async () => { setForm({ ...form, pattern: '' }); await q.refetch(); })}>Add rule</button>
+            <input className="input" style={{ minWidth: 260 }} aria-label={t('pg.supply.pattern')} placeholder={form.pattern_type === 'repo' ? 'github.com/acme/payments' : form.pattern_type === 'file_glob' ? '*.pem or customers*.csv' : '/srv/finance/**'} value={form.pattern} onChange={(e) => setForm({ ...form, pattern: e.target.value })} />
+            <select className="input" aria-label={t('pg.supply.label')} value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })}>{LABELS.map((l) => <option key={l} value={l}>{t(`cls.label.${l}` as StringKey)}</option>)}</select>
+            <input className="input num" style={{ width: 70 }} aria-label={t('pg.supply.priority')} type="number" min={0} max={1000} value={form.priority} onChange={(e) => setForm({ ...form, priority: Number(e.target.value) })} />
+            <button className="btn primary sm" disabled={!form.pattern.trim()} onClick={() => void act(() => mutate('classification.save', form), t('pg.supply.rule_saved'), async () => { setForm({ ...form, pattern: '' }); await q.refetch(); })}>{t('pg.supply.add_rule')}</button>
           </div>
           <div className="toolbar" style={{ marginTop: 8 }}>
-            <input className="input" style={{ minWidth: 300 }} aria-label="Path or repo to test" placeholder="Test a path or repo remote" value={probe} onChange={(e) => setProbe(e.target.value)} />
-            <button className="btn sm" disabled={!probe.trim()} onClick={() => void act(async () => { const r = await invoke<any>('classification.test', /^[\w.-]+\.[a-z]{2,}\/[\w.-]+/i.test(probe) && !/[\\:]/.test(probe) ? { repo: probe.trim() } : { path: probe.trim() }); setProbed(r); return r; }, 'Tested')}>Test</button>
+            <input className="input" style={{ minWidth: 300 }} aria-label={t('pg.supply.path_or_repo_to_test')} placeholder={t('pg.supply.test_a_path_or_repo_remote')} value={probe} onChange={(e) => setProbe(e.target.value)} />
+            <button className="btn sm" disabled={!probe.trim()} onClick={() => void act(async () => { const r = await invoke<any>('classification.test', /^[\w.-]+\.[a-z]{2,}\/[\w.-]+/i.test(probe) && !/[\\:]/.test(probe) ? { repo: probe.trim() } : { path: probe.trim() }); setProbed(r); return r; }, t('pg.supply.tested'))}>{t('pg.supply.test')}</button>
             {probed && <span role="status"><LabelChip label={probed.label} /> <span className="dim">{probed.source}{probed.rule_id ? ` · rule ${probed.rule_id.slice(0, 8)}` : ''}</span></span>}
           </div>
         </Card>
-        <Card title="Rules" flush>
-          {!rules.length ? <Empty title={t('cls.empty', { label: def })} /> : (
-            <table className="table"><thead><tr><th>Label</th><th>Type</th><th>Pattern</th><th>Priority</th><th>Added by</th><th /></tr></thead>
+        <Card title={t('pg.supply.rules')} flush>
+          {!rules.length ? <Empty title={t('cls.empty', { label: def })}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
+            <table className="table"><thead><tr><th>{t('pg.supply.label')}</th><th>{t('pg.supply.type')}</th><th>{t('pg.supply.pattern')}</th><th>{t('pg.supply.priority')}</th><th>{t('pg.supply.added_by')}</th><th /></tr></thead>
               <tbody>{rules.map((r) => (
                 <tr key={r.rule_id}><td><LabelChip label={r.label} /></td><td>{r.pattern_type}</td><td className="mono">{r.pattern}</td><td className="num">{r.priority}</td><td className="dim">{r.created_by} · {fmtAgo(r.created_at)}</td>
-                  <td style={{ textAlign: 'right' }}><button className="btn sm ghost" aria-label={`Remove rule ${r.pattern}`} onClick={() => void act(() => mutate('classification.remove', { rule_id: r.rule_id }), 'Rule removed', q.refetch)}>Remove</button></td></tr>
+                  <td style={{ textAlign: 'right' }}><button className="btn sm ghost" aria-label={`Remove rule ${r.pattern}`} onClick={async () => { const reason = await confirm.ask({ title: t('confirm.rule_remove_title'), impact: [t('confirm.rule_remove_impact')], reasonRequired: true, destructive: true, confirmLabel: t('confirm.rule_remove_label') }); if (reason != null) void act(() => mutate('classification.remove', { rule_id: r.rule_id, reason }), t('pg.supply.rule_removed'), q.refetch); }}>{t('pg.supply.remove')}</button></td></tr>
               ))}</tbody></table>
           )}
         </Card>
-        <div className="dim">Repositories can also carry <span className="mono">.cortextrace/classification.yaml</span> with <span className="mono">label: restricted</span>. Only file and repo names are matched, never file contents.</div>
+        <div className="dim">{t('pg.supply.repositories_can_also_carry')} <span className="mono">{t('pg.supply.cortextrace_classification_yaml')}</span> {t('pg.supply.with')} <span className="mono">{t('pg.supply.label_restricted')}</span>{t('pg.supply.only_file_and_repo_names_are')}</div>
       </div>
     )}</Screen>
   );
@@ -327,6 +320,7 @@ export function ClassificationPage(_: PageProps) {
 
 // ---------- AI providers (item 42) ----------
 export function AiProvidersPage(_: PageProps) {
+  const confirm = useConfirm();
   const q = useQuery<any>('llm.providers', null, { interval: 8000 });
   const shadow = useQuery<any[]>('llm.shadow', null, { interval: 8000 });
   const [tab, setTab] = useState<'providers' | 'shadow'>('providers');
@@ -336,41 +330,41 @@ export function AiProvidersPage(_: PageProps) {
   return (
     <Screen q={q}>{({ providers, endpoints }) => (
       <div className="grid" style={{ gap: 14 }}>
-        {banner}
-        <Segmented label="AI providers view" value={tab} onChange={setTab} options={[{ id: 'providers', label: t('ai.title') }, { id: 'shadow', label: `${t('ai.shadow.title')}${shadow.data?.length ? ` (${shadow.data.length})` : ''}` }]} />
+        {confirm.dialog}{banner}
+        <Segmented label={t('pg.supply.ai_providers_view')} value={tab} onChange={setTab} options={[{ id: 'providers', label: t('ai.title') }, { id: 'shadow', label: `${t('ai.shadow.title')}${shadow.data?.length ? ` (${shadow.data.length})` : ''}` }]} />
         {tab === 'providers' ? (
           <>
-            <Card title={t('ai.title')} sub="Unlisted providers follow the allowlist in Settings (llm.allowed). Blocking here applies to every agent." flush>
-              <table className="table"><thead><tr><th>Provider</th><th>Data residency</th><th>Status</th><th>Traffic</th><th>Agents</th><th /></tr></thead>
+            <Card title={t('ai.title')} sub={t('pg.supply.unlisted_providers_follow_the_allowlist_in')} flush>
+              <table className="table"><thead><tr><th>{t('pg.supply.provider')}</th><th>{t('pg.supply.data_residency')}</th><th>{t('pg.supply.status')}</th><th>{t('pg.supply.traffic')}</th><th>{t('pg.supply.agents')}</th><th /></tr></thead>
                 <tbody>{providers.map((p: any) => (
-                  <tr key={p.provider}><td><strong>{p.name}</strong>{p.local && <span className="badge" style={{ marginLeft: 6 }}>local</span>}<div className="dim mono">{p.hosts.slice(0, 2).join(', ')}</div></td>
+                  <tr key={p.provider}><td><strong>{p.name}</strong>{p.local && <span className="badge" style={{ marginLeft: 6 }}>{t('pg.supply.local')}</span>}<div className="dim mono">{p.hosts.slice(0, 2).join(', ')}</div></td>
                     <td className="dim">{p.residency}</td>
                     <td><span className={`badge ${p.status === 'blocked' ? 'decision-deny' : p.status === 'under_review' ? 'decision-ask' : ''}`}><span aria-hidden="true">{p.status === 'approved' ? '✓' : p.status === 'blocked' ? '×' : '!'}</span> {t(`ai.status.${p.status}` as StringKey)}</span></td>
                     <td className="num">{p.traffic.count}{p.traffic.last_seen ? <div className="dim">{fmtAgo(p.traffic.last_seen)}</div> : null}</td>
                     <td className="dim">{p.traffic.agents.map(agentName).join(', ') || '—'}</td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <button className="btn sm" disabled={p.status === 'approved'} onClick={() => void setStatus(p, 'approved')}>Approve</button>{' '}
-                      <button className="btn sm" disabled={p.status === 'under_review'} onClick={() => void setStatus(p, 'under_review')}>Review</button>{' '}
-                      <button className="btn sm danger" disabled={p.status === 'blocked'} onClick={() => void setStatus(p, 'blocked')}>Block</button></td></tr>
+                      <button className="btn sm" disabled={p.status === 'approved'} onClick={() => void setStatus(p, 'approved')}>{t('pg.supply.approve')}</button>{' '}
+                      <button className="btn sm" disabled={p.status === 'under_review'} onClick={() => void setStatus(p, 'under_review')}>{t('pg.supply.review')}</button>{' '}
+                      <button className="btn sm danger" disabled={p.status === 'blocked'} onClick={() => void setStatus(p, 'blocked')}>{t('pg.supply.block')}</button></td></tr>
                 ))}</tbody></table>
             </Card>
-            <Card title="Regions" sub="Map an endpoint host to its region so region allowlists can be checked (for example an Azure OpenAI resource in Central India).">
+            <Card title={t('pg.supply.regions')} sub={t('pg.supply.map_an_endpoint_host_to_its')}>
               <div className="toolbar">
-                <select className="input" aria-label="Provider" value={region.provider} onChange={(e) => setRegion({ ...region, provider: e.target.value })}>{providers.map((p: any) => <option key={p.provider} value={p.provider}>{p.name}</option>)}</select>
-                <input className="input" aria-label="Endpoint host" placeholder="myresource.openai.azure.com" value={region.host} onChange={(e) => setRegion({ ...region, host: e.target.value })} />
-                <input className="input" aria-label="Region" placeholder="centralindia" value={region.region} onChange={(e) => setRegion({ ...region, region: e.target.value })} />
-                <button className="btn sm primary" disabled={!region.host.trim() || !region.region.trim()} onClick={() => void act(() => mutate('llm.save', { provider: region.provider, host_pattern: region.host.trim(), region: region.region.trim(), status: 'approved', models: [] }), 'Endpoint saved', q.refetch)}>Save endpoint</button>
+                <select className="input" aria-label={t('pg.supply.provider')} value={region.provider} onChange={(e) => setRegion({ ...region, provider: e.target.value })}>{providers.map((p: any) => <option key={p.provider} value={p.provider}>{p.name}</option>)}</select>
+                <input className="input" aria-label={t('pg.supply.endpoint_host')} placeholder={t('pg.supply.myresource_openai_azure_com')} value={region.host} onChange={(e) => setRegion({ ...region, host: e.target.value })} />
+                <input className="input" aria-label={t('pg.supply.region')} placeholder={t('pg.supply.centralindia')} value={region.region} onChange={(e) => setRegion({ ...region, region: e.target.value })} />
+                <button className="btn sm primary" disabled={!region.host.trim() || !region.region.trim()} onClick={() => void act(() => mutate('llm.save', { provider: region.provider, host_pattern: region.host.trim(), region: region.region.trim(), status: 'approved', models: [] }), t('pg.supply.endpoint_saved'), q.refetch)}>{t('pg.supply.save_endpoint')}</button>
               </div>
-              {endpoints.length > 0 && <table className="table"><tbody>{endpoints.map((e: any) => <tr key={e.endpoint_id}><td className="mono">{e.host_pattern}</td><td>{e.provider}</td><td>{e.region ?? '—'}</td><td>{e.status}</td><td style={{ textAlign: 'right' }}><button className="btn sm ghost" onClick={() => void act(() => mutate('llm.remove', { endpoint_id: e.endpoint_id }), 'Endpoint removed', q.refetch)}>Remove</button></td></tr>)}</tbody></table>}
+              {endpoints.length > 0 && <table className="table"><tbody>{endpoints.map((e: any) => <tr key={e.endpoint_id}><td className="mono">{e.host_pattern}</td><td>{e.provider}</td><td>{e.region ?? '—'}</td><td>{e.status}</td><td style={{ textAlign: 'right' }}><button className="btn sm ghost" onClick={async () => { const reason = await confirm.ask({ title: t('confirm.endpoint_remove_title'), impact: [t('confirm.endpoint_remove_impact')], reasonRequired: true, destructive: true, confirmLabel: t('confirm.endpoint_remove_label') }); if (reason != null) void act(() => mutate('llm.remove', { endpoint_id: e.endpoint_id, reason }), t('pg.supply.endpoint_removed'), q.refetch); }}>{t('pg.supply.remove')}</button></td></tr>)}</tbody></table>}
             </Card>
           </>
         ) : (
-          <Card title={t('ai.shadow.title')} sub="LLM-style requests to hosts that are not a known provider." flush>
-            <Screen q={shadow}>{(rows) => !rows.length ? <Empty title={t('ai.shadow.empty')} /> : (
-              <table className="table"><thead><tr><th>Host</th><th>First seen</th><th>Last seen</th><th>Requests</th><th>Agents</th><th>Shape</th><th /></tr></thead>
+          <Card title={t('ai.shadow.title')} sub={t('pg.supply.llm_style_requests_to_hosts_that')} flush>
+            <Screen q={shadow}>{(rows) => !rows.length ? <Empty title={t('ai.shadow.empty')}><p><button className="btn sm" onClick={() => void shadow.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
+              <table className="table"><thead><tr><th>{t('pg.supply.host')}</th><th>{t('pg.supply.first_seen')}</th><th>{t('pg.supply.last_seen')}</th><th>{t('pg.supply.requests')}</th><th>{t('pg.supply.agents')}</th><th>{t('pg.supply.shape')}</th><th /></tr></thead>
                 <tbody>{rows.map((r) => <tr key={r.host}><td className="mono">{r.host}</td><td className="dim">{fmtDateTime(r.first_seen)}</td><td className="dim">{fmtAgo(r.last_seen)}</td><td className="num">{r.count}</td><td className="dim">{r.agents.map(agentName).join(', ')}</td><td className="dim">{r.shape}</td>
-                  <td style={{ textAlign: 'right' }}><button className="btn sm" onClick={() => void act(() => mutate('llm.save', { provider: 'custom', host_pattern: r.host, status: 'approved', models: [] }), `${r.host} approved`, async () => { await invoke('llm.shadow_dismiss', { host: r.host }); await shadow.refetch(); await q.refetch(); })}>Approve</button>{' '}
-                    <button className="btn sm danger" onClick={() => void act(() => mutate('egress.rule_add', { scope: '*', host_pattern: r.host, cidr: null, port: null, action: 'deny' }), `${r.host} denied for every agent`)}>Block</button></td></tr>)}</tbody></table>
+                  <td style={{ textAlign: 'right' }}><button className="btn sm" onClick={() => void act(() => mutate('llm.save', { provider: 'custom', host_pattern: r.host, status: 'approved', models: [] }), `${r.host} approved`, async () => { await invoke('llm.shadow_dismiss', { host: r.host }); await shadow.refetch(); await q.refetch(); })}>{t('pg.supply.approve')}</button>{' '}
+                    <button className="btn sm danger" onClick={() => void act(() => mutate('egress.rule_add', { scope: '*', host_pattern: r.host, cidr: null, port: null, action: 'deny' }), `${r.host} denied for every agent`)}>{t('pg.supply.block')}</button></td></tr>)}</tbody></table>
             )}</Screen>
           </Card>
         )}
@@ -395,41 +389,41 @@ export function ThreatIntelPage(_: PageProps) {
       <div className="grid" style={{ gap: 14 }}>
         {banner}
         {s.stale > 0 && <div className="banner warn" role="status" style={{ margin: 0 }}>{t('intel.stale')} ({s.stale} feed{s.stale > 1 ? 's' : ''}). Matching uses the last data and this counts against posture.</div>}
-        <div className="stats">{(s.counts as any[]).map((c) => <Stat key={c.type} label={c.type.replace('_', ' ')} value={c.n} />)}{!s.counts.length && <Stat label="Indicators" value={0} />}<Stat label="Matches" value={matches.data?.length ?? 0} tone={matches.data?.length ? 'HIGH' : undefined} /></div>
-        <Card title={t('intel.title')} right={<><button className="btn sm" onClick={() => void act(() => invoke('intel.sync'), 'Sync finished', reload)}>Sync now</button> <button className="btn sm" onClick={() => void act(async () => { const r = await invoke<any>('intel.retrohunt', { days: 30 }); return r; }, 'Retro-hunt over the last 30 days finished', reload)}>Retro-hunt 30 days</button></>} flush>
-          {!s.feeds.length ? <Empty title={t('intel.empty')} /> : (
-            <table className="table"><thead><tr><th>Feed</th><th>Type</th><th>Last sync</th><th>Indicators</th><th>State</th></tr></thead>
+        <div className="stats">{(s.counts as any[]).map((c) => <Stat key={c.type} label={c.type.replace('_', ' ')} value={c.n} />)}{!s.counts.length && <Stat label={t('pg.supply.indicators')} value={0} />}<Stat label={t('pg.supply.matches')} value={matches.data?.length ?? 0} tone={matches.data?.length ? 'HIGH' : undefined} /></div>
+        <Card title={t('intel.title')} right={<><button className="btn sm" onClick={() => void act(() => invoke('intel.sync'), t('pg.supply.sync_finished'), reload)}>{t('pg.supply.sync_now')}</button> <button className="btn sm" onClick={() => void act(async () => { const r = await invoke<any>('intel.retrohunt', { days: 30 }); return r; }, t('pg.supply.retro_hunt_over_the_last_30'), reload)}>{t('pg.supply.retro_hunt_30_days')}</button></>} flush>
+          {!s.feeds.length ? <Empty title={t('intel.empty')}><p><button className="btn sm" onClick={() => void st.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
+            <table className="table"><thead><tr><th>{t('pg.supply.feed')}</th><th>{t('pg.supply.type')}</th><th>{t('pg.supply.last_sync')}</th><th>{t('pg.supply.indicators')}</th><th>{t('pg.supply.state')}</th></tr></thead>
               <tbody>{s.feeds.map((f: any) => (
                 <tr key={f.id}><td><strong>{f.id}</strong><div className="dim mono ellipsis" style={{ maxWidth: 320 }}>{f.url}</div></td><td>{f.type}</td><td className="dim">{f.last_sync ? fmtAgo(f.last_sync) : 'never'}</td><td className="num">{f.count}</td>
-                  <td>{!f.enabled ? <span className="badge">disabled</span> : f.stale ? <span className="badge untrusted"><span aria-hidden="true">!</span> {t('intel.stale')}</span> : <span className="badge"><span aria-hidden="true">✓</span> current</span>}{f.error && <div className="dim">{f.error}</div>}</td></tr>
+                  <td>{!f.enabled ? <span className="badge">{t('pg.supply.disabled')}</span> : f.stale ? <span className="badge untrusted"><span aria-hidden="true">!</span> {t('intel.stale')}</span> : <span className="badge"><span aria-hidden="true">✓</span> {t('pg.supply.current')}</span>}{f.error && <div className="dim">{f.error}</div>}</td></tr>
               ))}</tbody></table>
           )}
           <div className="toolbar" style={{ padding: 10 }}>
-            <input className="input" aria-label="Feed id" placeholder="id (letters, digits, - . _)" value={feed.id} onChange={(e) => setFeed({ ...feed, id: e.target.value })} style={{ width: 150 }} />
-            <select className="input" aria-label="Feed type" value={feed.type} onChange={(e) => setFeed({ ...feed, type: e.target.value })}><option value="stix">STIX 2.1 bundle URL</option><option value="taxii">TAXII 2.1 collection</option><option value="urlhaus">abuse.ch URLhaus</option><option value="cortextrace">Signed community feed</option></select>
-            <input className="input" aria-label="Feed URL" placeholder="https://…" value={feed.url} onChange={(e) => setFeed({ ...feed, url: e.target.value })} style={{ minWidth: 260 }} />
-            {feed.type === 'taxii' && <input className="input" aria-label="Collection id" placeholder="collection id" value={feed.collection} onChange={(e) => setFeed({ ...feed, collection: e.target.value })} style={{ width: 160 }} />}
+            <input className="input" aria-label={t('pg.supply.feed_id')} placeholder={t('pg.supply.id_letters_digits')} value={feed.id} onChange={(e) => setFeed({ ...feed, id: e.target.value })} style={{ width: 150 }} />
+            <select className="input" aria-label={t('pg.supply.feed_type')} value={feed.type} onChange={(e) => setFeed({ ...feed, type: e.target.value })}><option value="stix">{t('pg.supply.stix_2_1_bundle_url')}</option><option value="taxii">{t('pg.supply.taxii_2_1_collection')}</option><option value="urlhaus">{t('pg.supply.abuse_ch_urlhaus')}</option><option value="cortextrace">{t('pg.supply.signed_community_feed')}</option></select>
+            <input className="input" aria-label={t('pg.supply.feed_url')} placeholder="https://…" value={feed.url} onChange={(e) => setFeed({ ...feed, url: e.target.value })} style={{ minWidth: 260 }} />
+            {feed.type === 'taxii' && <input className="input" aria-label={t('pg.supply.collection_id')} placeholder={t('pg.supply.collection_id_2')} value={feed.collection} onChange={(e) => setFeed({ ...feed, collection: e.target.value })} style={{ width: 160 }} />}
             <button className="btn primary sm" disabled={!/^[a-z0-9._-]+$/.test(feed.id) || !feed.url.startsWith('https://')} onClick={() => void act(async () => { const cur = (await invoke<any>('config.get')).config.intel.feeds; return mutate('config.update', { patch: { intel: { feeds: [...cur, { id: feed.id, type: feed.type, url: feed.url, collection: feed.collection || null, enabled: true }] } } }); }, 'Feed added', reload)}>Add feed</button>
           </div>
         </Card>
         <div className="grid cols-2" style={{ alignItems: 'start' }}>
-          <Card title="Matches" sub="Alerts also appear under Threats" flush>
-            <Screen q={matches}>{(rows) => !rows.length ? <Empty title="No matches">Indicators are matched at ingest and in a 30-day retro-hunt when new ones arrive.</Empty> : (
-              <table className="table"><thead><tr><th>When</th><th>Indicator</th><th>Source</th><th>Detail</th></tr></thead>
+          <Card title={t('pg.supply.matches')} sub={t('pg.supply.alerts_also_appear_under_threats')} flush>
+            <Screen q={matches}>{(rows) => !rows.length ? <Empty title={t('pg.supply.no_matches')}>{t('pg.supply.indicators_are_matched_at_ingest_and')}<p><button className="btn sm" onClick={() => void matches.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
+              <table className="table"><thead><tr><th>{t('pg.supply.when')}</th><th>{t('pg.supply.indicator')}</th><th>{t('pg.supply.source')}</th><th>{t('pg.supply.detail')}</th></tr></thead>
                 <tbody>{rows.slice(0, 100).map((m) => <tr key={m.match_id}><td className="dim">{fmtDateTime(m.event_ts ?? m.matched_at)}</td><td className="mono">{m.itype}:{m.value}</td><td className="dim">{m.source} · {m.confidence}</td><td className="dim">{m.detail}</td></tr>)}</tbody></table>
             )}</Screen>
           </Card>
-          <Card title="Import a STIX 2.1 bundle">
-            <textarea className="input" aria-label="STIX bundle JSON" style={{ width: '100%', minHeight: 110, fontFamily: 'ui-monospace, monospace' }} placeholder='{"type":"bundle","objects":[…]}' value={stix} onChange={(e) => setStix(e.target.value)} />
-            <button className="btn primary sm" style={{ marginTop: 6 }} disabled={stix.trim().length < 2} onClick={() => void act(async () => { const r = await mutate<any>('intel.import', { text: stix, source: 'import' }); if (r) setStix(''); return r; }, 'Bundle imported', reload)}>Import</button>
-            <div className="dim" style={{ marginTop: 6 }}>Indicators are data: they are matched, never executed. Feeds must be https; signed feeds need a trusted key in settings.</div>
+          <Card title={t('pg.supply.import_a_stix_2_1_bundle')}>
+            <textarea className="input" aria-label={t('pg.supply.stix_bundle_json')} style={{ width: '100%', minHeight: 110, fontFamily: 'ui-monospace, monospace' }} placeholder='{"type":"bundle","objects":[…]}' value={stix} onChange={(e) => setStix(e.target.value)} />
+            <button className="btn primary sm" style={{ marginTop: 6 }} disabled={stix.trim().length < 2} onClick={() => void act(async () => { const r = await mutate<any>('intel.import', { text: stix, source: 'import' }); if (r) setStix(''); return r; }, t('pg.supply.bundle_imported'), reload)}>{t('pg.supply.import')}</button>
+            <div className="dim" style={{ marginTop: 6 }}>{t('pg.supply.indicators_are_data_they_are_matched')}</div>
           </Card>
         </div>
-        <Card title="Indicators" right={<select className="input" aria-label="Indicator type" value={type} onChange={(e) => setType(e.target.value)}><option value="">All types</option>{['mcp_server', 'package', 'domain', 'ip', 'file_hash', 'agent_version'].map((x) => <option key={x}>{x}</option>)}</select>} flush>
-          <Screen q={ind}>{(rows) => !rows.length ? <Empty title="No indicators" /> : (
-            <table className="table"><thead><tr><th>Type</th><th>Value</th><th>Source</th><th>Confidence</th><th>Seen</th><th /></tr></thead>
+        <Card title={t('pg.supply.indicators')} right={<select className="input" aria-label={t('pg.supply.indicator_type')} value={type} onChange={(e) => setType(e.target.value)}><option value="">{t('pg.supply.all_types')}</option>{['mcp_server', 'package', 'domain', 'ip', 'file_hash', 'agent_version'].map((x) => <option key={x}>{x}</option>)}</select>} flush>
+          <Screen q={ind}>{(rows) => !rows.length ? <Empty title={t('pg.supply.no_indicators')}><p><button className="btn sm" onClick={() => void ind.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
+            <table className="table"><thead><tr><th>{t('pg.supply.type')}</th><th>{t('pg.supply.value')}</th><th>{t('pg.supply.source')}</th><th>{t('pg.supply.confidence')}</th><th>{t('pg.supply.seen')}</th><th /></tr></thead>
               <tbody>{rows.map((i) => <tr key={i.indicator_id}><td>{i.type}</td><td className="mono ellipsis" style={{ maxWidth: 280 }} title={i.value}>{i.value}</td><td className="dim">{i.source}</td><td className="num">{i.confidence}</td><td className="dim">{fmtAgo(i.first_seen)}</td>
-                <td style={{ textAlign: 'right' }}>{i.suppressed ? <span className="badge">suppressed: {i.suppress_reason}</span> : sup?.id === i.indicator_id ? <span style={{ display: 'inline-flex', gap: 4 }}><input className="input" autoFocus aria-label="Suppression reason" placeholder="Reason (required)" value={sup!.reason} onChange={(e) => setSup({ id: i.indicator_id, reason: e.target.value })} /><button className="btn sm" disabled={!sup!.reason.trim()} onClick={() => void act(() => invoke('intel.suppress', { indicator_id: i.indicator_id, reason: sup!.reason.trim() }), 'Indicator suppressed', async () => { setSup(null); await reload(); })}>Confirm</button><button className="btn sm ghost" onClick={() => setSup(null)}>Cancel</button></span> : <button className="btn sm ghost" onClick={() => setSup({ id: i.indicator_id, reason: '' })}>Suppress</button>}</td></tr>)}</tbody></table>
+                <td style={{ textAlign: 'right' }}>{i.suppressed ? <span className="badge">suppressed: {i.suppress_reason}</span> : sup?.id === i.indicator_id ? <span style={{ display: 'inline-flex', gap: 4 }}><input className="input" autoFocus aria-label={t('pg.supply.suppression_reason')} placeholder={t('pg.supply.reason_required')} value={sup!.reason} onChange={(e) => setSup({ id: i.indicator_id, reason: e.target.value })} /><button className="btn sm" disabled={!sup!.reason.trim()} onClick={() => void act(() => invoke('intel.suppress', { indicator_id: i.indicator_id, reason: sup!.reason.trim() }), t('pg.supply.indicator_suppressed'), async () => { setSup(null); await reload(); })}>{t('pg.supply.confirm')}</button><button className="btn sm ghost" onClick={() => setSup(null)}>{t('pg.supply.cancel')}</button></span> : <button className="btn sm ghost" onClick={() => setSup({ id: i.indicator_id, reason: '' })}>{t('pg.supply.suppress')}</button>}</td></tr>)}</tbody></table>
           )}</Screen>
         </Card>
       </div>
@@ -447,14 +441,14 @@ export function InjectionActions({ d, nav }: { d: { session_id: string | null; e
   const host = (() => { try { return src ? new URL(src.source_ref).hostname : null; } catch { return null; } })();
   return (
     <>
-      <div className="section-title">{t('inj.untrusted')} and what followed</div>
+      <div className="section-title">{t('inj.untrusted')} {t('pg.supply.and_what_followed')}</div>
       {banner}
       {chain.data?.sources?.map((s: any) => <div key={s.id} className="explain-factor"><span><span className="badge untrusted"><span aria-hidden="true">!</span> {t('inj.untrusted')}</span> {s.source_type} <span className="mono">{s.source_ref}</span></span><span className="dim">score {s.injection_score} · {s.detectors.join(', ')}</span></div>)}
-      {chain.data?.followed_by?.length ? chain.data.followed_by.map((g: any) => <div key={g.decision_id} className="explain-factor"><span className="mono">{g.action_kind}: {g.target}</span><span className="dim">{g.decision} · {fmtDateTime(g.ts)}</span></div>) : <div className="muted">No tool calls after the injected content yet.</div>}
+      {chain.data?.followed_by?.length ? chain.data.followed_by.map((g: any) => <div key={g.decision_id} className="explain-factor"><span className="mono">{g.action_kind}: {g.target}</span><span className="dim">{g.decision} · {fmtDateTime(g.ts)}</span></div>) : <div className="muted">{t('pg.supply.no_tool_calls_after_the_injected')}</div>}
       <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
         {host && <button className="btn" onClick={() => void act(() => mutate('egress.rule_add', { scope: '*', host_pattern: host, cidr: null, port: null, action: 'deny' }), `${host} blocked for every agent`)}>{t('inj.block_source')} ({host})</button>}
-        {sid && <button className="btn" onClick={() => nav('sessions', { id: sid })}>Open session (kill it there)</button>}
-        {src && <button className="btn" onClick={() => void act(() => invoke('injection.false_positive', { sha256: src.hash, detectors: src.detectors }), 'Marked as a false positive: this content will not score again')}>{t('inj.false_positive')}</button>}
+        {sid && <button className="btn" onClick={() => nav('sessions', { id: sid })}>{t('pg.supply.open_session_kill_it_there')}</button>}
+        {src && <button className="btn" onClick={() => void act(() => invoke('injection.false_positive', { sha256: src.hash, detectors: src.detectors }), t('pg.supply.marked_as_a_false_positive_this'))}>{t('inj.false_positive')}</button>}
       </div>
     </>
   );

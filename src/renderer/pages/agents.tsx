@@ -64,9 +64,9 @@ export function AgentsPage({ nav }: PageProps) {
 
 /** Item 13: verified badge for signed agents, warning for anything else (colour, icon and text). */
 export function IdentityBadge({ ident }: { ident: any | null }) {
-  if (!ident) return <span className="muted" title="Not verified yet: identity is checked when the agent process starts">Not checked</span>;
+  if (!ident) return <span className="muted" title={t('pg.agents.not_verified_yet_identity_is_checked')}>{t('pg.agents.not_checked')}</span>;
   const ok = ident.signature_status === 'valid';
-  const label = ok ? 'Verified' : ident.signature_status === 'unsigned' ? 'Unsigned' : ident.signature_status === 'broken' ? 'Signature broken' : 'Unexpected publisher';
+  const label = ok ? t('pg.agents.verified') : ident.signature_status === 'unsigned' ? t('pg.agents.unsigned') : ident.signature_status === 'broken' ? t('pg.agents.signature_broken') : t('pg.agents.unexpected_publisher');
   return <span className={`badge ${ok ? '' : 'untrusted'}`} title={ident.detail}><span aria-hidden="true">{ok ? '✓' : '!'}</span> {label}</span>;
 }
 
@@ -80,29 +80,29 @@ function IdentityPanel({ agent, ident }: { agent: any; ident: any | null }) {
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); setMsg(null); } catch (e) { setMsg(String((e as Error).message)); } await refetch(); };
   return (
     <>
-      <div className="section-title">Identity</div>
+      <div className="section-title">{t('pg.agents.identity')}</div>
       <dl className="kv">
-        <dt>Status</dt><dd><IdentityBadge ident={ident} /></dd>
-        <dt>Publisher</dt><dd>{ident?.publisher ?? '—'}</dd>
-        <dt>Certificate</dt><dd className="mono">{ident?.cert_sha256 ?? '—'}</dd>
-        <dt>Binary SHA-256</dt><dd className="mono ellipsis" title={ident?.binary_sha256 ?? ''}>{ident?.binary_sha256 ?? '—'}</dd>
-        <dt>Detail</dt><dd>{ident?.detail ?? '—'}</dd>
-        <dt>First seen on</dt><dd className="mono">{history?.at(-1)?.first_seen_device ?? '—'}</dd>
+        <dt>{t('pg.agents.status')}</dt><dd><IdentityBadge ident={ident} /></dd>
+        <dt>{t('pg.agents.publisher')}</dt><dd>{ident?.publisher ?? '—'}</dd>
+        <dt>{t('pg.agents.certificate')}</dt><dd className="mono">{ident?.cert_sha256 ?? '—'}</dd>
+        <dt>{t('pg.agents.binary_sha_256')}</dt><dd className="mono ellipsis" title={ident?.binary_sha256 ?? ''}>{ident?.binary_sha256 ?? '—'}</dd>
+        <dt>{t('pg.agents.detail')}</dt><dd>{ident?.detail ?? '—'}</dd>
+        <dt>{t('pg.agents.first_seen_on')}</dt><dd className="mono">{history?.at(-1)?.first_seen_device ?? '—'}</dd>
       </dl>
       {history && history.length > 1 && <details><summary>Version history ({history.length})</summary>
         <table className="table"><tbody>{history.map((h) => <tr key={h.binary_sha256}><td className="mono">{h.version ?? '—'}</td><td>{h.signature_status}</td><td className="mono ellipsis" style={{ maxWidth: 160 }}>{h.binary_sha256.slice(0, 16)}</td><td className="dim">{fmtAgo(h.last_verified)}</td></tr>)}</tbody></table></details>}
       {ident && ident.signature_status !== 'valid' && (
         <div className="grid" style={{ gap: 6, marginTop: 8 }}>
-          <div className="dim">Exceptions let this agent run while identity.block_unsigned is on. They expire.</div>
-          <input className="input" aria-label="Exception reason" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
-          <div className="toolbar"><select className="input" aria-label="Expiry" value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select>
-            <button className="btn sm" disabled={!reason.trim()} onClick={() => void act(async () => { await invoke('identity.exception_request', { agent_type: agent.agent_type, reason, days }); setReason(''); })}>Request exception</button></div>
+          <div className="dim">{t('pg.agents.exceptions_let_this_agent_run_while')}</div>
+          <input className="input" aria-label={t('pg.agents.exception_reason')} placeholder={t('pg.agents.reason_required')} value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div className="toolbar"><select className="input" aria-label={t('pg.agents.expiry')} value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select>
+            <button className="btn sm" disabled={!reason.trim()} onClick={() => void act(async () => { await invoke('identity.exception_request', { agent_type: agent.agent_type, reason, days }); setReason(''); })}>{t('pg.agents.request_exception')}</button></div>
           {msg && <div className="banner warn" role="alert" style={{ margin: 0 }}>{msg}</div>}
         </div>
       )}
       {mine.map((x) => (
-        <div key={x.exception_id} className="explain-factor"><span>{x.status} · expires {fmtDateTime(x.expires_at)}</span><span className="dim">{x.reason}</span>
-          {x.status === 'pending' && <span><button className="btn sm" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: true }))}>Approve</button> <button className="btn sm ghost" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: false }))}>Deny</button></span>}</div>
+        <div key={x.exception_id} className="explain-factor"><span>{x.status} {t('pg.agents.expires')} {fmtDateTime(x.expires_at)}</span><span className="dim">{x.reason}</span>
+          {x.status === 'pending' && <span><button className="btn sm" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: true }))}>{t('pg.agents.approve')}</button> <button className="btn sm ghost" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: false }))}>{t('pg.agents.deny')}</button></span>}</div>
       ))}
     </>
   );
@@ -347,7 +347,7 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
                   <div className="tl-head">
                     <span className="type">{TYPE_LABEL[e.event_type] ?? e.event_type}</span>
                     {e.severity !== 'INFO' && <SevBadge s={e.severity} />}
-                    {e.security_labels?.includes('untrusted_input') && <span className="badge untrusted"><span aria-hidden="true">!</span> Untrusted input</span>}
+                    {e.security_labels?.includes('untrusted_input') && <span className="badge untrusted"><span aria-hidden="true">!</span> {t('pg.agents.untrusted_input')}</span>}
                     {e.security_labels?.filter((l) => l.startsWith('package:')).map((l) => <span key={l} className={`badge pkg-${l.slice(8)}`}><span aria-hidden="true">{l === 'package:block' ? '×' : '!'}</span> Package {l.slice(8)}</span>)}
                     <span className="sum mono ellipsis">{e.summary}</span>
                     <span className="muted" style={{ marginLeft: 'auto', whiteSpace: 'nowrap', fontSize: 11.5 }}>{e.duration_ms != null ? `${fmtDuration(e.duration_ms)} · ` : ''}{e.source}{e.fidelity === 'inferred' ? ' (inferred)' : ''}</span>

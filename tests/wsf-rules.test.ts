@@ -13,6 +13,9 @@ const pages = readdirSync(PAGES).filter((f) => f.endsWith('.tsx')).map((f) => [f
 // channel -> typed phrase required (null: reason and confirmation only)
 const DESTRUCTIVE: Record<string, boolean> = {
   'session.kill': true, 'policy.remove': true, 'policy.promote': true, 'policy.rollback': false, 'egress.enforce': true, 'egress.rule_remove': false, 'maintenance.retention': true,
+  // pages from M1 to M5: removals and revocations of secrets, connectors, destinations and rules
+  'broker.vault_remove': true, 'redaction.ca_remove': true, 'connector.remove': true, 'siem.remove': true, 'identity.revoke': true,
+  'labels.remove': false, 'classification.remove': false, 'llm.remove': false,
 };
 
 test('destructive IPC calls sit behind the confirmation dialog with a reason (and a typed phrase for the critical ones)', () => {
@@ -31,7 +34,7 @@ test('destructive IPC calls sit behind the confirmation dialog with a reason (an
       }
     }
   }
-  assert.ok(seen >= 9, `expected the known call sites, found ${seen}`);
+  assert.ok(seen >= 17, `expected the known call sites, found ${seen}`);
 });
 
 test('integration removal asks for confirmation, reason and typed phrase', () => {
