@@ -1,7 +1,7 @@
 // Identity: health, OIDC sign-in (authorization code + PKCE), sessions, API keys, role bindings, tenants (items 19, 20).
-// SAML and SCIM are not implemented (decision WSC-6): they need an XML-signature library; OIDC covers the listed IdPs.
+// SAML is in saml.ts, SCIM in scim.ts; both end in finishSignIn() below.
 import { createHash, createPublicKey, randomBytes, verify as edVerify, constants } from 'node:crypto';
-import { FLEET_ROUTES } from '../../src/contracts/fleet.ts';
+import { FLEET_ROUTES, type Role } from '../../src/contracts/fleet.ts';
 import { ApiError, notFound, reply, type Ctx, type Handler } from '../app.ts';
 import { argon2idHash, randomId, randomToken, sha256 } from '../crypto.ts';
 import type { Tenancy } from '../tenancy.ts';
@@ -61,6 +61,32 @@ export function verifyIdToken(token: string, jwks: { keys: Record<string, any>[]
   return c;
 }
 
+/**
+ * Shared tail of every single sign-on flow (OIDC, SAML): find the account, bind IdP groups to roles from the config
+ * (idempotent), open a session and hand the token to the console in the URL fragment (never sent to servers, never logged).
+ */
+export async function finishSignIn(ctx: Ctx, o: { issuer: string; subject: string; email: string; groups: string[]; group_roles: Record<string, Role>; tenant: string | null; return_to: string; via: string }) {
+  const now = ctx.app.now();
+  const found = await ctx.q<{ tenant_id: string; user_id: string }>('SELECT * FROM ct_user_tenants($1,$2,$3)', [o.issuer, o.subject, o.email]);
+  const hit = (o.tenant ? found.find((f) => f.tenant_id === o.tenant) : found[0]);
+  if (!hit) throw new ApiError(403, 'forbidden', 'no account for this identity; ask an owner to add you');
+  const token = await ctx.tx(hit.tenant_id, async (q, store) => {
+    await q('UPDATE users SET idp_issuer = $2, idp_subject = $3, updated_at = $4 WHERE user_id = $1 AND idp_subject IS NULL', [hit.user_id, o.issuer, o.subject, now]);
+    // group -> role mapping from config becomes group bindings (idempotent)
+    for (const g of o.groups) {
+      const role = o.group_roles[g];
+      if (!role) continue;
+      const ex = await q('SELECT 1 FROM role_bindings WHERE subject = $1 AND role = $2 AND scope_type = $3', [`group:${g}`, role, 'tenant']);
+      if (!ex.length) await q('INSERT INTO role_bindings (binding_id, subject, role, scope_type, scope_id, created_by, created_at) VALUES ($1,$2,$3,$4,NULL,$5,$6)', [randomId('rb_'), `group:${g}`, role, 'tenant', `${o.via}_group_mapping`, now]);
+    }
+    const s = await createSession(q, { user_id: hit.user_id, groups: o.groups, now, lifetime_s: ctx.app.config.session.lifetime_s, step_up: true });
+    await store.appendAudit({ actor: { type: 'user', id: hit.user_id, role: null, via: o.via }, action: 'auth.signed_in', category: 'identity', target: hit.user_id, subject: hit.user_id, request_id: ctx.request_id, tenant_id: hit.tenant_id, after: { groups: o.groups } });
+    return s.token;
+  });
+  ctx.raw = { status: 302, headers: { location: `${ctx.app.config.public_url}${o.return_to}#token=${token}`, 'cache-control': 'no-store' }, body: '' };
+  return null;
+}
+
 export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Record<string, boolean>> }): Record<string, Handler> {
   return {
     async healthz() { return { ok: true }; },
@@ -108,25 +134,7 @@ export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Rec
       const email = String(claims.email ?? '').toLowerCase();
       if (!email || claims.email_verified === false) throw new ApiError(403, 'forbidden', 'the identity provider did not give a verified email');
       const groups: string[] = Array.isArray(claims[cfg.groups_claim]) ? claims[cfg.groups_claim].map(String).slice(0, 200) : [];
-      const found = await ctx.q<{ tenant_id: string; user_id: string }>('SELECT * FROM ct_user_tenants($1,$2,$3)', [cfg.issuer, String(claims.sub), email]);
-      const hit = (st.data.tenant ? found.find((f) => f.tenant_id === st.data.tenant) : found[0]);
-      if (!hit) throw new ApiError(403, 'forbidden', 'no account for this identity; ask an owner to add you');
-      const token = await ctx.tx(hit.tenant_id, async (q, store) => {
-        await q('UPDATE users SET idp_issuer = $2, idp_subject = $3, updated_at = $4 WHERE user_id = $1 AND idp_subject IS NULL', [hit.user_id, cfg.issuer, String(claims.sub), now]);
-        // group -> role mapping from config becomes group bindings (idempotent)
-        for (const g of groups) {
-          const role = cfg.group_roles[g];
-          if (!role) continue;
-          const ex = await q('SELECT 1 FROM role_bindings WHERE subject = $1 AND role = $2 AND scope_type = $3', [`group:${g}`, role, 'tenant']);
-          if (!ex.length) await q('INSERT INTO role_bindings (binding_id, subject, role, scope_type, scope_id, created_by, created_at) VALUES ($1,$2,$3,$4,NULL,$5,$6)', [randomId('rb_'), `group:${g}`, role, 'tenant', 'oidc_group_mapping', now]);
-        }
-        const s = await createSession(q, { user_id: hit.user_id, groups, now, lifetime_s: ctx.app.config.session.lifetime_s, step_up: true });
-        await store.appendAudit({ actor: { type: 'user', id: hit.user_id, role: null, via: 'oidc' }, action: 'auth.signed_in', category: 'identity', target: hit.user_id, subject: hit.user_id, request_id: ctx.request_id, tenant_id: hit.tenant_id, after: { groups } });
-        return s.token;
-      });
-      // the token travels in the URL fragment: never sent to servers, never logged
-      ctx.raw = { status: 302, headers: { location: `${ctx.app.config.public_url}${st.data.return_to}#token=${token}`, 'cache-control': 'no-store' }, body: '' };
-      return null;
+      return finishSignIn(ctx, { issuer: cfg.issuer, subject: String(claims.sub), email, groups, group_roles: cfg.group_roles, tenant: st.data.tenant, return_to: st.data.return_to, via: 'oidc' });
     },
 
     async getMe(ctx) {

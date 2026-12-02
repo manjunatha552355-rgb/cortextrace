@@ -38,7 +38,8 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 | Helm chart | not written | n/a |
 | 1 billion events on ClickHouse (item 21) | ClickHouse adapter (not built) on 3 nodes | 30-day filtered query p95 < 500 ms (PGlite, 30,000 rows: about 22 ms) |
 | OIDC against Keycloak and Okta/Entra | configure `oidc:` in config.yaml, open `/v2/auth/oidc/login` | session issued, groups mapped, unknown identity refused |
-| SAML, SCIM, break-glass WebAuthn | not implemented (WSC-6) | n/a |
+| SAML against Okta, Entra ID and ADFS (WSC-20) | set `saml:` in config.yaml (IdP entity id, SSO URL, signing certificate PEM, SP entity id), register `<public_url>/v2/auth/saml/acs` as the ACS URL and the SP entity id as audience, open `/v2/auth/saml/login` | session issued; the IdP's group attribute maps to roles; an assertion signed only at the Response level is refused (the assertion must be signed) |
+| SCIM against a real IdP, break-glass with a hardware WebAuthn key | provisioning and sign-in with a physical security key (tested with a software key) | users and groups sync; the break-glass login raises a CRITICAL alert |
 | gRPC `EventStream.Push` / `Watch` | not served (WSC-5) | n/a |
 | KMS / HSM signing key | replace `Tenancy.signingKey` with a KMS signer | bundles verify on endpoints unchanged |
 | TPM / Secure Enclave device keys | enrol on a TPM machine and a Mac | key not exportable, enrolment succeeds |

@@ -13,6 +13,7 @@ import { Tenancy } from './tenancy.ts';
 import { deviceHandlers, type Pki } from './routes/devices.ts';
 import { identityHandlers } from './routes/identity.ts';
 import { policyHandlers, registerBundleLongPoll } from './routes/policy.ts';
+import { samlHandlers } from './routes/saml.ts';
 import { roleHandlers } from './custom-roles.ts';
 import { commandHandlers } from './routes/commands.ts';
 import { ingest } from './routes/ingest.ts';
@@ -68,6 +69,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     ...identityHandlers({ tenancy, ready: async () => { try { await o.db.tx('', (q) => q('SELECT 1')); return { database: true }; } catch { return { database: false }; } } }),
     ...policyHandlers({ tenancy }),
     ...roleHandlers(),
+    ...samlHandlers(),
     ...commandHandlers(),
     ...ingest,
     ...auditHandlers({ tenancy }),
@@ -108,7 +110,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         await sweepArchive(blobs(), t, now);
       }
     }
-    await o.db.tx('', (q) => q('DELETE FROM auth_states WHERE created_at < $1', [now - 600_000]));
+    await o.db.tx('', async (q) => { await q('DELETE FROM auth_states WHERE created_at < $1', [now - 600_000]); await q('DELETE FROM saml_replay WHERE expires_at < $1', [now]); });
   };
   let timer: NodeJS.Timeout | null = null;
   let busy = false;

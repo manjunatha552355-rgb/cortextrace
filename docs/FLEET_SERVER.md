@@ -44,6 +44,22 @@ First start creates the root and issuing CA (keys sealed with the KEK under `dat
 
 `POST /v2/commands` with `type: kill` and a selector. Above 10 devices it needs `typed_confirmation` (the number of devices) and a second approver (`kill.fleet_requires_second_approver`); the approver calls `POST /v2/commands/{id}/approve`. Devices stop the matching sessions through the same code as the local kill switch and report a result per device.
 
+## SAML 2.0 sign-in
+
+```yaml
+saml:
+  idp_entity_id: https://idp.example.com/entity
+  idp_sso_url: https://idp.example.com/sso
+  idp_cert_pem: |            # the IdP's signing certificate
+    -----BEGIN CERTIFICATE-----
+    ...
+  sp_entity_id: https://fleet.example.com/sp      # also the audience the assertion must name
+  groups_attribute: groups
+  group_roles: { sec-admins: admin }
+```
+
+Register `https://fleet.example.com:8443/v2/auth/saml/acs` as the assertion consumer URL (HTTP-POST binding) and open `/v2/auth/saml/login`. The server sends an AuthnRequest and only accepts a response that answers it: the assertion must be signed, name this server as audience, be inside its validity window, answer a request this server sent (once) and not have been seen before; one assertion per response. IdP-initiated login is refused. Decision WSC-20.
+
 ## Uninstall tokens, bundle long-poll, custom roles
 
 - `POST /v2/devices/{id}/uninstall-token` (owner or admin, recent re-authentication, `reason` required) returns a one-time token valid 30 minutes; the device presents it with `POST /v2/devices/self/uninstall-token/consume`. Both calls are audited. Decision WSC-17.
