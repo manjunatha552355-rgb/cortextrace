@@ -70,7 +70,7 @@ export function IncidentPage({ route, nav }: PageProps) {
   };
   const kill = async () => {
     if (!sessionId) return;
-    const reason = await confirm.ask({ title: t('incident.kill_title'), impact: [t('incident.kill_impact1', { id: sessionId }), t('incident.kill_impact2')], reasonRequired: true, confirmLabel: t('incident.kill'), destructive: true });
+    const reason = await confirm.ask({ title: t('incident.kill_title'), impact: [t('incident.kill_impact1', { id: sessionId }), t('incident.kill_impact2')], typedConfirmation: 'KILL', reasonRequired: true, confirmLabel: t('incident.kill'), destructive: true });
     if (reason == null) return;
     try { await invoke('session.kill', { session_id: sessionId, reason, confirm: true }); setActions((x) => [...x, { ts: Date.now(), action: 'session.kill', by: 'you', reason }]); setMsg(t('incident.killed')); }
     catch (e) { setMsg(ipcMessage(e)); }

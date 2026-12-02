@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtDateTime, fmtAgo, agentName } from '../lib.ts';
 import { PolicyBuilder, PolicyTemplates } from './policy-builder.tsx';
-import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage, ApprovalInbox, t, Skeleton, StateView, supportId, STRINGS_EN, type StringKey, type InboxItem } from '../ui.tsx';
+import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage, ApprovalInbox, t, queryGate, useConfirm, Skeleton, StateView, supportId, STRINGS_EN, type StringKey, type InboxItem } from '../ui.tsx';
 
 export interface ApprovalRow {
   approval_id: string; created_at: number; expires_at: number; status: string; kind: string; severity: any; risk_score: number;
@@ -146,7 +146,7 @@ export function ApprovalsPage({ nav }: PageProps) {
   );
 }
 
-export function DecisionsPage(_: PageProps) {
+export function DecisionsPage({ nav }: PageProps) {
   const [decision, setDecision] = useState<'all' | 'allow' | 'ask' | 'deny'>('all');
   const { data, error, refetch } = useQuery<{ items: any[] }>('gate.decisions', { limit: 500, ...(decision === 'all' ? {} : { decision }) }, { interval: 5000 });
   return (
@@ -155,7 +155,7 @@ export function DecisionsPage(_: PageProps) {
       <Card flush>
         {error ? <Empty title={t('pg.gate.could_not_load_decisions')}>{error} <button className="btn sm" onClick={() => void refetch()}>{t('pg.gate.retry')}</button></Empty>
           : !data ? <div className="empty" aria-busy="true">{t('pg.gate.loading')}</div>
-            : !data.items.length ? <Empty title={t('pg.gate.no_gate_decisions_yet')}>{t('pg.gate.every_pre_execution_decision_hooks')}</Empty> : (
+            : !data.items.length ? <Empty title={t('pg.gate.no_gate_decisions_yet')}>{t('pg.gate.every_pre_execution_decision_hooks')}<p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'gate' })}>{t('cta.gate_settings')}</button></p></Empty> : (
               <table className="table">
                 <thead><tr><th>{t('pg.gate.time')}</th><th>{t('pg.gate.agent')}</th><th>{t('pg.gate.action')}</th><th>{t('pg.gate.rule_policy')}</th><th>{t('pg.gate.decision')}</th><th>{t('pg.gate.would')}</th><th>{t('pg.gate.decided_by')}</th><th>{t('pg.gate.latency')}</th></tr></thead>
                 <tbody>{data.items.map((d) => (
@@ -191,8 +191,9 @@ spec:
   message: Production secrets need approval.
 `;
 
-export function GatePoliciesPage(_: PageProps) {
-  const { data, refetch } = useQuery<any>('policy.list', null);
+export function GatePoliciesPage({ nav }: PageProps) {
+  const pq = useQuery<any>('policy.list', null);
+  const { data, refetch } = pq;
   const [text, setText] = useState(POLICY_TEMPLATE);
   const [lint, setLint] = useState<any>(null);
   const [test, setTest] = useState<any>(null);
@@ -201,15 +202,18 @@ export function GatePoliciesPage(_: PageProps) {
   const [msg, setMsg] = useState<string | null>(null);
   const [versions, setVersions] = useState<{ id: string; list: any[] } | null>(null);
   const [report, setReport] = useState<any>(null);
+  const confirm = useConfirm();
   useEffect(() => { const t = setTimeout(() => void invoke('policy.lint', { yaml: text }).then(setLint).catch(() => {}), 400); return () => clearTimeout(t); }, [text]);
   const run = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); setMsg(ok); await refetch(); } catch (e) { setMsg(ipcMessage(e)); } };
-  if (!data) return <div className="muted" aria-busy="true">{t('pg.gate.loading')}</div>;
+  const gate = queryGate(pq);
+  if (gate || !data) return gate;
   return (
     <div className="grid" style={{ gap: 14 }}>
+      {confirm.dialog}
       {data.integrity.length > 0 && <div className="banner warn" role="alert">{data.integrity.map((p: string) => <div key={p}>{p}</div>)}</div>}
       {msg && <div className="banner">{msg}</div>}
       <Card title={t('pg.gate.gate_policies')} sub={<>{t('pg.gate.loaded_from_the_database_only')} <span className="mono">{data.dir}</span></>} flush>
-        {!data.policies.length ? <Empty title={t('pg.gate.no_gate_policies_yet')}>{t('pg.gate.write_one_below_test_it')}</Empty> : (
+        {!data.policies.length ? <Empty title={t('pg.gate.no_gate_policies_yet')}>{t('pg.gate.write_one_below_test_it')}<p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'gate' })}>{t('cta.gate_settings')}</button></p></Empty> : (
           <table className="table">
             <thead><tr><th>{t('pg.gate.policy')}</th><th>{t('pg.gate.mode')}</th><th>{t('pg.gate.decision')}</th><th>{t('pg.gate.priority')}</th><th>{t('pg.gate.version')}</th><th>{t('pg.gate.edited')}</th><th /></tr></thead>
             <tbody>{data.policies.map((p: any) => (
@@ -220,9 +224,9 @@ export function GatePoliciesPage(_: PageProps) {
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <button className="btn sm" onClick={() => void invoke('policy.get', { policy_id: p.policy_id }).then((v: any) => setText(v.yaml))}>{t('pg.gate.edit')}</button>
                   {p.mode === 'dry_run' && !p.deleted && <button className="btn sm" onClick={() => void invoke('policy.dryrun', { policy_id: p.policy_id }).then(setReport)}>{t('pg.gate.dry_run_report')}</button>}
-                  {p.mode === 'dry_run' && !p.deleted && <button className="btn sm primary" onClick={() => void run(() => mutate('policy.promote', { policy_id: p.policy_id }), `${p.policy_id} promoted to enforce`)}>{t('pg.gate.promote_to_enforce')}</button>}
+                  {p.mode === 'dry_run' && !p.deleted && <button className="btn sm primary" onClick={async () => { const reason = await confirm.ask({ title: t('confirm.promote_title', { id: p.policy_id }), impact: [t('confirm.promote_impact')], typedConfirmation: 'ENFORCE', reasonRequired: true, destructive: false, confirmLabel: t('confirm.promote') }); if (reason != null) void run(() => mutate('policy.promote', { policy_id: p.policy_id, reason }), `${p.policy_id} promoted to enforce`); }}>{t('pg.gate.promote_to_enforce')}</button>}
                   <button className="btn sm" onClick={() => void invoke<any[]>('policy.versions', { policy_id: p.policy_id }).then((list) => setVersions({ id: p.policy_id, list }))}>{t('pg.gate.history')}</button>
-                  {!p.deleted && <button className="btn sm danger" onClick={() => void run(() => mutate('policy.remove', { policy_id: p.policy_id }), `${p.policy_id} removed`)}>{t('pg.gate.remove')}</button>}
+                  {!p.deleted && <button className="btn sm danger" onClick={async () => { const reason = await confirm.ask({ title: t('confirm.remove_policy_title', { id: p.policy_id }), impact: [t('confirm.remove_policy_impact')], typedConfirmation: p.policy_id, reasonRequired: true, destructive: true, confirmLabel: t('confirm.remove') }); if (reason != null) void run(() => mutate('policy.remove', { policy_id: p.policy_id, reason }), `${p.policy_id} removed`); }}>{t('pg.gate.remove')}</button>}
                 </td>
               </tr>
             ))}</tbody>
@@ -231,7 +235,7 @@ export function GatePoliciesPage(_: PageProps) {
       </Card>
       {report && (
         <Card title={`Dry-run report: last ${report.days} days`} right={<button className="btn sm ghost" onClick={() => setReport(null)}>{t('pg.gate.close')}</button>}>
-          <p>{t('pg.gate.would_have_decided')} <strong>{report.would_decision}</strong> {t('pg.gate.for')} <strong>{report.matched}</strong> of {report.scanned} recorded actions.</p>
+          <p>{t('pg.gate.would_have_decided')} <strong>{report.would_decision}</strong> {t('pg.gate.for')} <strong>{report.matched}</strong> {t('pg.gate.of_scanned', { scanned: report.scanned })}</p>
           <div className="mini-bars" aria-label={t('pg.gate.would_be_decisions_per_day')}>{report.by_day.map(([d, n]: [string, number]) => <div key={d} title={`${d}: ${n}`}><span style={{ height: `${Math.min(100, n * 10)}%` }} /><em>{d.slice(5)}</em></div>)}</div>
           <div className="dim">Affected agents: {report.agents.map(([a, n]: [string, number]) => `${agentName(a)} (${n})`).join(', ') || 'none'}</div>
         </Card>
@@ -242,7 +246,7 @@ export function GatePoliciesPage(_: PageProps) {
             <tbody>{versions.list.map((v) => (
               <tr key={v.version}><td className="num">v{v.version}</td><td>{v.mode}</td><td>{v.change_comment}</td><td>{v.author}</td><td className="dim">{fmtDateTime(v.created_at)}</td>
                 <td style={{ textAlign: 'right' }}><button className="btn sm" onClick={() => setText(v.yaml)}>{t('pg.gate.view')}</button>
-                  <button className="btn sm" onClick={() => { const c = comment.trim() || `restore v${v.version}`; void run(() => mutate('policy.rollback', { policy_id: versions.id, version: v.version, comment: c }), `rolled back to v${v.version}`); }}>{t('pg.gate.roll_back')}</button></td></tr>
+                  <button className="btn sm" onClick={async () => { const c = comment.trim() || `restore v${v.version}`; const reason = await confirm.ask({ title: t('confirm.rollback_title', { id: versions.id, version: v.version }), impact: [t('confirm.rollback_impact')], reasonRequired: true, destructive: true, confirmLabel: t('confirm.roll_back') }); if (reason != null) void run(() => mutate('policy.rollback', { policy_id: versions.id, version: v.version, comment: c, reason }), `rolled back to v${v.version}`); }}>{t('pg.gate.roll_back')}</button></td></tr>
             ))}</tbody></table>
         </Card>
       )}
@@ -253,7 +257,7 @@ export function GatePoliciesPage(_: PageProps) {
       <div className="grid cols-2" style={{ alignItems: 'start' }}>
         <Card title={t('pg.gate.editor')} sub={t('pg.gate.yaml_cortextrace_io_v2')}>
           <textarea className="input policy-editor" spellCheck={false} aria-label={t('pg.gate.policy_yaml')} value={text} onChange={(e) => setText(e.target.value)} />
-          {lint?.errors?.length ? <ul className="lint errors">{lint.errors.map((e: string) => <li key={e}>{e}</li>)}</ul> : <div className="dim" style={{ marginTop: 6 }}>✓ valid{lint?.backtest?.[0] ? ` · would have matched ${lint.backtest[0].matched} actions in the last 7 days` : ''}</div>}
+          {lint?.errors?.length ? <ul className="lint errors">{lint.errors.map((e: string) => <li key={e}>{e}</li>)}</ul> : <div className="dim" style={{ marginTop: 6 }}>{t('pg.gate.valid')}{lint?.backtest?.[0] ? ` · ${t('pg.gate.would_have_matched', { n: lint.backtest[0].matched })}` : ''}</div>}
           {lint?.warnings?.length > 0 && <ul className="lint warnings">{lint.warnings.map((w: string) => <li key={w}>{w}</li>)}</ul>}
           <div className="toolbar" style={{ marginTop: 8 }}>
             <input className="input" style={{ flex: 1 }} placeholder={t('pg.gate.change_comment_required')} value={comment} onChange={(e) => setComment(e.target.value)} aria-label={t('pg.gate.change_comment')} />
@@ -275,8 +279,10 @@ export function GatePoliciesPage(_: PageProps) {
   );
 }
 
-export function NetworkControlPage(_: PageProps) {
-  const { data: status, refetch: refetchStatus } = useQuery<any>('egress.status', null, { interval: 5000 });
+export function NetworkControlPage({ nav }: PageProps) {
+  const statusQ = useQuery<any>('egress.status', null, { interval: 5000 });
+  const { data: status, refetch: refetchStatus } = statusQ;
+  const confirm = useConfirm();
   const { data: rules, refetch: refetchRules } = useQuery<any[]>('egress.rules', {}, { interval: 10_000 });
   const { data: blocked, refetch: refetchBlocked } = useQuery<any[]>('egress.blocked', null, { interval: 3000 });
   const [agent, setAgent] = useState('claude-code');
@@ -287,23 +293,24 @@ export function NetworkControlPage(_: PageProps) {
   const [port, setPort] = useState('443');
   useEffect(() => { if (proposal) setPicked(new Set([...proposal.learned, ...proposal.template].map((d: any) => `${d.host}:${d.port}`))); }, [proposal]);
   const act = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); setMsg(ok); } catch (e) { setMsg(ipcMessage(e)); } await Promise.all([refetchStatus(), refetchRules(), refetchBlocked()]); };
-  if (!status) return <div className="muted" aria-busy="true">{t('pg.gate.loading')}</div>;
+  if (!status) return queryGate(statusQ);
   const row = (d: any, source: string): ReactNode => {
     const k = `${d.host}:${d.port}`;
     return <label key={`${source}-${k}`} className="check-row"><input type="checkbox" checked={picked.has(k)} onChange={(e) => setPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(k); else n.delete(k); return n; })} /> <span className="mono">{k}</span> <span className="dim">{source}{d.count ? ` · ${d.count}×` : ''}</span></label>;
   };
   return (
     <div className="grid" style={{ gap: 14 }}>
+      {confirm.dialog}
       {msg && <div className="banner">{msg}</div>}
       {status.mode === 'learn' && status.learn_started_at && Date.now() - status.learn_started_at > status.learn_days * 86400_000 && (
         <div className="banner warn" data-testid="egress-learn-done"><strong>{t('pg.gate.learning_period_finished')}</strong> {t('pg.gate.review_the_proposed_allowlist_below')}</div>
       )}
       <Card title={t('pg.gate.egress_proxy')} sub={status.listening ? `listening on 127.0.0.1:${status.port}` : 'not listening'}>
         <p className="dim" style={{ marginTop: 0 }}>{t('pg.gate.agents_started_with')} <span className="mono">cortextrace run --agent &lt;type&gt; -- &lt;command&gt;</span> {t('pg.gate.send_their_traffic_through_this')}</p>
-        <div>{t('pg.gate.mode_2')} <strong>{status.mode === 'learn' ? t('pg.gate.learning') : t('pg.gate.enforcing_allowlists')}</strong> · {status.sessions.length} proxied session{status.sessions.length === 1 ? '' : 's'}</div>
+        <div>{t('pg.gate.mode_2')} <strong>{status.mode === 'learn' ? t('pg.gate.learning') : t('pg.gate.enforcing_allowlists')}</strong> · {t(status.sessions.length === 1 ? 'pg.gate.proxied_one' : 'pg.gate.proxied_many', { n: status.sessions.length })}</div>
       </Card>
       <Card title={t('pg.gate.blocked_connections')} flush>
-        {!blocked?.length ? <Empty title={t('pg.gate.nothing_blocked')}>{t('pg.gate.in_enforce_mode_connections_to')}</Empty> : (
+        {!blocked?.length ? <Empty title={t('pg.gate.nothing_blocked')}>{t('pg.gate.in_enforce_mode_connections_to')}<p><button className="btn sm primary" onClick={() => nav('health')}>{t('cta.health_check')}</button></p></Empty> : (
           <table className="table"><thead><tr><th>{t('pg.gate.time')}</th><th>{t('pg.gate.agent')}</th><th>{t('pg.gate.destination')}</th><th>{t('pg.gate.why')}</th><th /></tr></thead>
             <tbody>{blocked.map((b) => (
               <tr key={b.id}><td>{fmtDateTime(b.ts)}</td><td><AgentChip type={b.agent_type} /></td><td className="mono">{b.host}:{b.port}</td><td className="dim">{b.reason}</td>
@@ -315,24 +322,24 @@ export function NetworkControlPage(_: PageProps) {
         <Card title={t('pg.gate.learning_and_allowlist_proposal')} right={<input className="input" style={{ width: 150 }} aria-label={t('pg.gate.agent_type')} value={agent} onChange={(e) => setAgent(e.target.value)} />}>
           {!proposal ? <div className="muted">{t('pg.gate.loading')}</div> : <>
             <div className="section-title">{t('pg.gate.seen_in_learning_mode')}</div>
-            {proposal.learned.length ? proposal.learned.map((d: any) => row(d, 'learned')) : <div className="dim">No destinations recorded for {agentName(agent)} yet.</div>}
+            {proposal.learned.length ? proposal.learned.map((d: any) => row(d, 'learned')) : <div className="dim">{t('pg.gate.no_destinations_for', { agent: agentName(agent) })}</div>}
             <div className="section-title">{t('pg.gate.template')}</div>
             {proposal.template.map((d: any) => row(d, 'template'))}
-            {status.mode === 'learn' && <button className="btn primary" style={{ marginTop: 10 }} onClick={() => void act(() => mutate('egress.enforce', { accept: [...picked].map((k) => { const i = k.lastIndexOf(':'); return { scope: agent, host: k.slice(0, i), port: Number(k.slice(i + 1)), source: proposal.learned.some((l: any) => `${l.host}:${l.port}` === k) ? 'learned' : 'template' }; }) }), 'enforcing: selected destinations are allowed')}>Switch to Enforce with {picked.size} destinations</button>}
+            {status.mode === 'learn' && <button className="btn primary" style={{ marginTop: 10 }} onClick={async () => { const reason = await confirm.ask({ title: t('confirm.enforce_title'), impact: [t('confirm.enforce_impact')], typedConfirmation: 'ENFORCE', reasonRequired: true, destructive: true, confirmLabel: t('confirm.enforce') }); if (reason == null) return; void act(() => mutate('egress.enforce', { reason, accept: [...picked].map((k) => { const i = k.lastIndexOf(':'); return { scope: agent, host: k.slice(0, i), port: Number(k.slice(i + 1)), source: proposal.learned.some((l: any) => `${l.host}:${l.port}` === k) ? 'learned' : 'template' }; }) }), 'enforcing: selected destinations are allowed'); }}>{t('pg.gate.switch_to_enforce_with', { n: picked.size })}</button>}
           </>}
         </Card>
         <Card title={t('pg.gate.rules')} flush>
           <div className="toolbar" style={{ padding: 10 }}>
             <input className="input" placeholder={t('pg.gate.host_or_domain')} aria-label={t('pg.gate.host')} value={host} onChange={(e) => setHost(e.target.value)} />
             <input className="input num" style={{ width: 80 }} aria-label={t('pg.gate.port')} value={port} onChange={(e) => setPort(e.target.value)} />
-            <button className="btn sm" onClick={() => void act(() => mutate('egress.rule_add', { scope: agent, host_pattern: host.trim(), cidr: null, port: Number(port) || null, action: 'allow' }), 'rule added')}>Allow for {agentName(agent)}</button>
+            <button className="btn sm" onClick={() => void act(() => mutate('egress.rule_add', { scope: agent, host_pattern: host.trim(), cidr: null, port: Number(port) || null, action: 'allow' }), 'rule added')}>{t('pg.gate.allow_for', { agent: agentName(agent) })}</button>
             <button className="btn sm danger" onClick={() => void act(() => mutate('egress.rule_add', { scope: agent, host_pattern: host.trim(), cidr: null, port: Number(port) || null, action: 'deny' }), 'rule added')}>{t('pg.gate.deny')}</button>
           </div>
-          {!rules?.length ? <Empty title={t('pg.gate.no_rules')}>{t('pg.gate.rules_come_from_templates_learning')}</Empty> : (
+          {!rules?.length ? <Empty title={t('pg.gate.no_rules')}>{t('pg.gate.rules_come_from_templates_learning')}<p><button className="btn sm primary" onClick={() => nav('health')}>{t('cta.health_check')}</button></p></Empty> : (
             <table className="table"><thead><tr><th>{t('pg.gate.scope')}</th><th>{t('pg.gate.destination')}</th><th>{t('pg.gate.action')}</th><th>{t('pg.gate.source')}</th><th /></tr></thead>
               <tbody>{rules.map((r) => (
                 <tr key={r.rule_id}><td>{r.scope === '*' ? 'all agents' : agentName(r.scope)}</td><td className="mono">{r.host_pattern ?? r.cidr}:{r.port ?? '*'}</td><td>{r.action}</td><td className="dim">{r.source}</td>
-                  <td style={{ textAlign: 'right' }}><button className="btn sm ghost" aria-label={t('pg.gate.remove_rule')} onClick={() => void act(() => mutate('egress.rule_remove', { rule_id: r.rule_id }), 'rule removed')}>{t('pg.gate.remove')}</button></td></tr>
+                  <td style={{ textAlign: 'right' }}><button className="btn sm ghost" aria-label={t('pg.gate.remove_rule')} onClick={async () => { const reason = await confirm.ask({ title: t('confirm.rule_remove_title'), impact: [t('confirm.rule_remove_impact', { target: `${r.host_pattern ?? r.cidr}:${r.port ?? '*'}` })], reasonRequired: true, destructive: true, confirmLabel: t('confirm.remove') }); if (reason != null) void act(() => mutate('egress.rule_remove', { rule_id: r.rule_id, reason }), 'rule removed'); }}>{t('pg.gate.remove')}</button></td></tr>
               ))}</tbody></table>
           )}
         </Card>
@@ -363,30 +370,27 @@ export function GateSettings({ c, update }: { c: any; update: (p: unknown) => Pr
         <select className="input" value={c.gate.timeout_s} onChange={(e) => void update({ gate: { timeout_s: Number(e.target.value) } })} aria-label={t('pg.gate.timeout')}>{[30, 60, 120, 300].map((s) => <option key={s} value={s}>{s} seconds</option>)}</select></div>
       <div className="form-row"><div><div>{t('pg.gate.when_nobody_answers')}</div><div className="desc">{t('pg.gate.allowing_unanswered_actions_weakens_protection')}</div></div>
         <Segmented label={t('pg.gate.default_on_timeout')} value={c.gate.default_on_timeout} onChange={(v) => void update({ gate: { default_on_timeout: v } })} options={[{ id: 'deny', label: t('pg.gate.deny_2') }, { id: 'allow', label: t('pg.gate.allow') }]} /></div>
-      <div className="form-row"><div><div>{t('pg.gate.if_cortextrace_is_not_running')}</div><div className="desc">In ask and enforce modes, risky actions are blocked when the gate cannot be reached; read-only actions continue.</div></div>
+      <div className="form-row"><div><div>{t('pg.gate.if_cortextrace_is_not_running')}</div><div className="desc">{t('pg.gate.in_ask_and_enforce_modes_risky')}</div></div>
         <Segmented label={t('pg.gate.fail_mode')} value={c.gate.fail_mode} onChange={(v) => void update({ gate: { fail_mode: v } })} options={[{ id: 'closed_for_risky', label: t('pg.gate.block_risky_actions') }, { id: 'open', label: t('pg.gate.allow_everything') }]} /></div>
     </Card>
   );
 }
 
-/** Kill button + banner for the session page (item 4). */
+/** Kill button for the session page (item 4): impact, typed confirmation and a mandatory reason, then the audited kill. */
 export function KillControls({ session }: { session: any }) {
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
+  const confirm = useConfirm();
   if (session.status === 'killed') return <div className="banner warn" role="status">{t('pg.gate.this_session_was_killed_its')}</div>;
+  const kill = async () => {
+    const reason = await confirm.ask({ title: t('incident.kill_title'), impact: [t('incident.kill_impact1', { id: session.session_id }), t('incident.kill_impact2')], typedConfirmation: 'KILL', reasonRequired: true, destructive: true, confirmLabel: t('incident.kill') });
+    if (reason == null) return;
+    try { await invoke('session.kill', { session_id: session.session_id, reason, confirm: true }); setMsg(t('incident.killed')); } catch (e) { setMsg(ipcMessage(e)); }
+  };
   return (
     <>
-      <button className="btn danger sm" data-testid="kill-session" onClick={() => setOpen(true)}>{t('pg.gate.kill_session')}</button>
-      {open && (
-        <div className="banner warn" role="alertdialog" aria-label={t('pg.gate.kill_session')}>
-          <div><strong>{t('pg.gate.kill_this_session')}</strong> Its process tree is terminated, everything it asks from now on is denied, its proxy credential is revoked, and {agentName(session.agent_type)} is blocked for 15 minutes.</div>
-          <input className="input" placeholder={t('pg.gate.reason_required')} aria-label={t('pg.gate.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />
-          <button className="btn danger sm" disabled={!reason.trim()} onClick={async () => { try { await invoke('session.kill', { session_id: session.session_id, reason, confirm: true }); setOpen(false); } catch (e) { setMsg(ipcMessage(e)); } }}>{t('pg.gate.kill')}</button>
-          <button className="btn sm" onClick={() => setOpen(false)}>{t('confirm.cancel')}</button>
-          {msg && <span>{msg}</span>}
-        </div>
-      )}
+      {confirm.dialog}
+      <button className="btn danger sm" data-testid="kill-session" onClick={() => void kill()}>{t('pg.gate.kill_session')}</button>
+      {msg && <span role="status">{msg}</span>}
     </>
   );
 }

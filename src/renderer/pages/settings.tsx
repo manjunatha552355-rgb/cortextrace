@@ -3,7 +3,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, SEVERITIES, agentName, fmtAgo, fmtDateTime } from '../lib.ts';
 import { VerifyBadge } from './audit.tsx';
 import { GateSettings } from './gate.tsx';
-import { Card, Switch, Segmented, AgentChip, Logo, Empty, mutate, ipcMessage, ThemePicker, LOCALES, t } from '../ui.tsx';
+import { Card, Switch, Segmented, AgentChip, Logo, Empty, mutate, ipcMessage, ThemePicker, LOCALES, t, queryGate, useConfirm } from '../ui.tsx';
 
 /** Per-user display preferences kept on this device (item 59). */
 function Display({ kind }: { kind: 'density' | 'shortcuts' | 'language' }) {
@@ -38,9 +38,10 @@ const TABS = [
 
 export function SettingsPage({ route, nav }: PageProps) {
   const tab = route.params.tab ?? 'general';
-  const { data, refetch } = useQuery<any>('config.get', null);
+  const cq = useQuery<any>('config.get', null);
+  const { data, refetch } = cq;
   const [error, setError] = useState<string | null>(null);
-  if (!data) return <div className="muted">{t('pg.settings.loading')}</div>;
+  if (!data) return queryGate(cq);
   const c = data.config;
   const update = async (patch: unknown) => {
     try { await mutate('config.update', { patch: patch as Record<string, unknown> }); setError(null); } catch (e) { setError(ipcMessage(e)); }
@@ -133,7 +134,7 @@ export function SettingsPage({ route, nav }: PageProps) {
       {tab === 'custom' && <CustomAgentsTab agents={c.custom_agents} update={update} />}
       {tab === 'about' && (
         <Card title={t('pg.settings.about')}>
-          <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 12 }}><Logo size={48} /><div><div style={{ fontSize: 17, fontWeight: 650 }}>{t('pg.settings.cortextrace')}</div><div className="dim">Version {data.version} · {data.platform} · Apache-2.0</div><div className="dim">{t('pg.settings.device_id')} <span className="mono">{data.device_id}</span></div></div></div>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginBottom: 12 }}><Logo size={48} /><div><div style={{ fontSize: 17, fontWeight: 650 }}>{t('pg.settings.cortextrace')}</div><div className="dim">{t('pg.settings.version_line', { version: data.version, platform: data.platform })}</div><div className="dim">{t('pg.settings.device_id')} <span className="mono">{data.device_id}</span></div></div></div>
           <p className="dim">{t('pg.settings.local_first_observability_and_threat')}</p>
           <p className="dim">{t('pg.settings.third_party_components_and_their')}</p>
         </Card>
@@ -143,9 +144,9 @@ export function SettingsPage({ route, nav }: PageProps) {
 }
 
 function SecurityTab({ data, update, nav }: { data: any; update: (p: unknown) => Promise<void>; nav: PageProps['nav'] }) {
-  const { data: sec, error, refetch } = useQuery<any>('security.status', null, { interval: 10_000 });
-  if (error) return <Card title={t('pg.settings.security')}><Empty title={t('pg.settings.could_not_load_security_status')}>{error} <button className="btn sm" onClick={() => void refetch()}>{t('pg.settings.retry')}</button></Empty></Card>;
-  if (!sec) return <div className="muted" aria-busy="true">{t('pg.settings.loading')}</div>;
+  const secQ = useQuery<any>('security.status', null, { interval: 10_000 });
+  const { data: sec, refetch } = secQ;
+  if (!sec) return queryGate(secQ);
   const c = data.config;
   const i = sec.interfaces;
   const state = (enabled: boolean, listening: boolean) => !enabled
@@ -153,7 +154,7 @@ function SecurityTab({ data, update, nav }: { data: any; update: (p: unknown) =>
     : listening ? <span className="chip"><span className="dot" />{t('pg.settings.listening')}</span>
       : <span className="chip" style={{ color: 'var(--sev-high-text)' }}><span aria-hidden="true">!</span> {t('pg.settings.not_listening')}</span>;
   const remote = sec.audit.remote;
-  const delivery = remote?.status ? `${remote.status.status}, ${remote.status.sent} sent ${fmtAgo(remote.status.at)}${remote.status.detail ? ` (${remote.status.detail})` : ''}` : t('pg.settings.nothing_sent_yet');
+  const delivery = remote?.status ? t('pg.settings.delivery_line', { status: remote.status.status, sent: remote.status.sent, ago: fmtAgo(remote.status.at), detail: remote.status.detail ? ` (${remote.status.detail})` : '' }) : t('pg.settings.nothing_sent_yet');
   return (
     <>
       <Card title={t('pg.settings.interfaces')} sub={t('pg.settings.how_local_programs_can_reach')}>
@@ -173,7 +174,7 @@ function SecurityTab({ data, update, nav }: { data: any; update: (p: unknown) =>
       </Card>
       <div style={{ height: 14 }} />
       <Card title={t('pg.settings.audit_log')} right={<button className="btn sm" onClick={() => nav('audit')}>{t('pg.settings.open_audit_log')}</button>}>
-        <Row label={t('pg.settings.verification')}><VerifyBadge v={sec.audit.last_verify} /><span className="dim">head entry {sec.audit.head.seq}</span></Row>
+        <Row label={t('pg.settings.verification')}><VerifyBadge v={sec.audit.last_verify} /><span className="dim">{t('pg.settings.head_entry', { seq: sec.audit.head.seq })}</span></Row>
         <Row label={t('pg.settings.anchor_interval')} desc={t('pg.settings.how_often_the_chain_head')}>
           <NumberField value={c.audit.anchor_interval_s} min={10} max={3600} onCommit={(v) => void update({ audit: { anchor_interval_s: v } })} suffix="seconds · applies after restart" />
         </Row>
@@ -195,7 +196,7 @@ function SecurityTab({ data, update, nav }: { data: any; update: (p: unknown) =>
       </Card>
       <div style={{ height: 14 }} />
       <Card title={t('pg.settings.recent_rejected_requests')} sub={t('pg.settings.last_50_since_launch_tokens')} flush>
-        {!sec.rejected.length ? <Empty title={t('pg.settings.no_rejected_requests')}>{t('pg.settings.requests_refused_for_a_bad')}</Empty> : (
+        {!sec.rejected.length ? <Empty title={t('pg.settings.no_rejected_requests')}>{t('pg.settings.requests_refused_for_a_bad')}<p><button className="btn sm primary" onClick={() => nav('health')}>{t('cta.health_check')}</button></p></Empty> : (
           <table className="table">
             <thead><tr><th>{t('pg.settings.time')}</th><th>{t('pg.settings.via')}</th><th>{t('pg.settings.request')}</th><th>{t('pg.settings.status')}</th><th>{t('pg.settings.reason')}</th></tr></thead>
             <tbody>{sec.rejected.map((r: any, n: number) => (
@@ -216,9 +217,12 @@ function WebhookField({ value, onCommit, placeholder = 'https://…' }: { value:
 function IntegrationsTab({ data, update }: { data: any; update: (p: unknown) => Promise<void> }) {
   const { data: integrations, refetch } = useQuery<any[]>('integrations', null);
   const [msg, setMsg] = useState<string | null>(null);
+  const confirm = useConfirm();
   const toggle = async (i: any) => {
     try {
-      const r = await mutate<any>('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed });
+      const reason = i.installed ? await confirm.ask({ title: t('confirm.integration_remove_title', { name: i.adapter }), impact: [t('confirm.integration_remove_impact')], typedConfirmation: 'REMOVE', reasonRequired: true, destructive: true, confirmLabel: t('confirm.remove') }) : undefined;
+      if (reason === null) return;
+      const r = await mutate<any>('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed, ...(reason ? { reason } : {}) });
       if (r) setMsg(`${i.label}: ${r.message}${r.backup ? ` (backup: ${r.backup})` : ''}`);
     } catch (e) {
       setMsg((e as Error).message);
@@ -227,6 +231,7 @@ function IntegrationsTab({ data, update }: { data: any; update: (p: unknown) => 
   };
   return (
     <>
+      {confirm.dialog}
       <Card title={t('pg.settings.agent_integrations')} sub={t('pg.settings.hooks_and_opentelemetry_give_full')}>
         <div className="dim" style={{ fontSize: 12.5, marginBottom: 8 }}>
           Enabling an integration edits that agent's own configuration file, after saving a backup next to it. Hooks call the local API with a write-only token and time out after 3 seconds; if Cortextrace is not running the agent continues normally. Restart the agent after changing integrations.
@@ -273,9 +278,9 @@ function CustomAgentsTab({ agents, update }: { agents: any[]; update: (p: unknow
   return (
     <Card title={t('pg.settings.custom_agents')} sub={t('pg.settings.identify_in_house_or_unlisted')} right={<button className="btn sm" onClick={() => setText(JSON.stringify(CUSTOM_TEMPLATE, null, 2))}>{t('pg.settings.insert_example')}</button>}>
       <div className="dim" style={{ fontSize: 12.5, marginBottom: 8 }}>
-        Each entry becomes an adapter with id <span className="mono">custom.&lt;id&gt;</span>{t('pg.settings.processes_matching_a_name_or')} <span className="mono">POST /v1/hooks/custom.&lt;id&gt;/&lt;event&gt;</span>; <span className="mono">{t('pg.settings.event_mappings')}</span> translates your event names into Cortextrace event types. Policies listed here apply only to this agent. See docs/ADAPTERS.md.
+        {t('pg.settings.each_entry_becomes_an_adapter')} <span className="mono">custom.&lt;id&gt;</span>{t('pg.settings.processes_matching_a_name_or')} <span className="mono">POST /v1/hooks/custom.&lt;id&gt;/&lt;event&gt;</span>; <span className="mono">{t('pg.settings.event_mappings')}</span> {t('pg.settings.translates_your_event_names_into')}
       </div>
-      {agents.length === 0 && text === '[]' && <Empty title={t('pg.settings.no_custom_agents')} />}
+      {agents.length === 0 && text === '[]' && <Empty title={t('pg.settings.no_custom_agents')}><p><button className="btn sm primary" onClick={() => setText(JSON.stringify(CUSTOM_TEMPLATE, null, 2))}>{t('cta.use_template')}</button></p></Empty>}
       <textarea className="input" style={{ width: '100%', minHeight: 360 }} value={text} onChange={(e) => { setText(e.target.value); setErr(null); }} spellCheck={false} aria-label={t('pg.settings.custom_agents_json')} />
       {err && <div className="banner warn" style={{ margin: '8px 0 0' }}>{err}</div>}
       <div style={{ marginTop: 8 }}><button className="btn primary" onClick={async () => { try { await update({ custom_agents: JSON.parse(text) }); } catch (e) { setErr((e as Error).message); } }}>{t('pg.settings.save_custom_agents')}</button></div>
@@ -287,6 +292,7 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
   const [step, setStep] = useState(0);
   const { data: agents } = useQuery<any[]>('agents', null, { interval: 4000 });
   const { data: integrations, refetch } = useQuery<any[]>('integrations', null);
+  const confirm = useConfirm();
   const [startOnLogin, setStartOnLogin] = useState(cfg.config.ui.start_on_login);
   // Personal default stays observe; asking before risky actions is recommended and one click away.
   const [askOnRisky, setAskOnRisky] = useState(false);
@@ -296,6 +302,7 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
 
   return (
     <div className="content" style={{ height: '100%' }}>
+      {confirm.dialog}
       <div className="onboard">
         <div className="steps">{[0, 1, 2, 3].map((i) => <span key={i} className={i <= step ? 'on' : ''} />)}</div>
         {step === 0 && (
@@ -318,16 +325,16 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
         {step === 1 && (
           <>
             <h2>{t('pg.settings.agents_found_on_this_machine')}</h2>
-            <p>Detected from running processes and known configuration locations. Connect integrations for full detail; each one edits that agent's config after making a backup.</p>
+            <p>{t('pg.settings.detected_from_running_processes_and')}</p>
             <div className="check-list">
-              {found.length === 0 && <div className="check-item"><div className="dim">No known agents detected yet. Discovery keeps running; you can connect integrations later in Settings.</div></div>}
+              {found.length === 0 && <div className="check-item"><div className="dim">{t('pg.settings.no_known_agents_detected_yet')}</div></div>}
               {found.map((a) => (
                 <div key={a.agent_id} className="check-item" style={{ alignItems: 'center' }}>
                   <AgentChip type={a.agent_type} />
                   <span className="muted">{a.running ? 'running' : 'installed'}</span>
                   <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
                     {relevant.filter((i) => i.adapter_id === a.agent_type).map((i) => (
-                      <button key={i.id} className={`btn sm ${i.installed ? '' : 'primary'}`} onClick={async () => { await mutate('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed }); await refetch(); }}>
+                      <button key={i.id} className={`btn sm ${i.installed ? '' : 'primary'}`} onClick={async () => { const reason = i.installed ? await confirm.ask({ title: t('confirm.integration_remove_title', { name: i.adapter }), impact: [t('confirm.integration_remove_impact')], typedConfirmation: 'REMOVE', reasonRequired: true, destructive: true, confirmLabel: t('confirm.remove') }) : undefined; if (reason === null) return; await mutate('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed, ...(reason ? { reason } : {}) }); await refetch(); }}>
                         {i.installed ? `✓ ${i.kind === 'hooks' ? t('pg.settings.hooks') : t('pg.settings.telemetry')} connected` : `Connect ${i.kind === 'hooks' ? 'hooks' : 'telemetry'}`}
                       </button>
                     ))}
@@ -341,7 +348,7 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
         {step === 2 && (
           <>
             <h2>{t('pg.settings.background_monitoring')}</h2>
-            <p>Closing the window keeps Cortextrace running in the {navigator.platform.startsWith('Mac') ? 'menu bar' : 'system tray'}, with desktop notifications for high and critical alerts.</p>
+            <p>{t('pg.settings.closing_keeps_running', { place: t(navigator.platform.startsWith('Mac') ? 'pg.settings.menu_bar' : 'pg.settings.system_tray') })}</p>
             <div className="check-item" style={{ alignItems: 'center', marginBottom: 16 }}>
               <Switch label={t('pg.settings.start_at_login')} checked={startOnLogin} onChange={setStartOnLogin} /><div><strong>{t('pg.settings.start_at_login')}</strong><div className="dim">{t('pg.settings.recommended_so_agent_activity_is')}</div></div>
             </div>

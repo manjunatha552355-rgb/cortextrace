@@ -42,6 +42,14 @@ export function App() {
   const [route, setRoute] = useState<Route>(parseHash);
   const [range, setRange] = useState<RangeId>(() => (localStorage.getItem('range') as RangeId) || '24h');
   const [now, setNow] = useState(Date.now());
+  // offline state (global UI rules): this app is local-first, so only remote anchoring, webhooks and exports need the network
+  const [online, setOnline] = useState(navigator.onLine);
+  const lastOnline = useRef(Date.now());
+  useEffect(() => {
+    const up = () => { lastOnline.current = Date.now(); setOnline(true); }, down = () => { lastOnline.current = Date.now(); setOnline(false); };
+    window.addEventListener('online', up); window.addEventListener('offline', down);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
+  }, []);
   const [view, setViewState] = useState<View>(() => { const v = pref('ct.view', 'admin') as View; return VIEWS.includes(v) ? v : 'admin'; });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -191,6 +199,7 @@ export function App() {
           <button className="btn sm" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K Meta+K">Search and actions <kbd>Ctrl K</kbd></button>
           {showRange && <Segmented label="Time range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={changeRange} />}
         </header>
+        {!online && <><StateView state={{ kind: 'offline', last_sync_at: lastOnline.current }}>{null}</StateView><div className="banner" role="status">{t('state.offline.local')}</div></>}
         {paused && <div className="banner warn" role="status">Monitoring is paused. Collectors, hooks and OTLP ingestion are discarding events until you resume.</div>}
         {!paused && cfg?.startup_errors?.map((e: string) => <div key={e} className="banner warn" role="status">{e}</div>)}
         {sys && !sys.database.ok && <div className="banner warn" role="alert">Database integrity problem detected ({sys.database.detail}). A fresh database is in use; the damaged file was preserved at {sys.database.recovered_from ?? 'its original location'}.</div>}

@@ -57,11 +57,25 @@ export function StateView({ state, children }: StateViewProps) {
   }
 }
 
-/** Support log id for an error state: the request id when the server sent one, else a random local one. */
+/** Support log id for an error state: the request id when the server sent one, else a stable local id derived from the message (the same error keeps the same id across polls). */
 export const supportId = (e: unknown) => {
-  const m = /request[_ ]id[":\s]+([A-Za-z0-9._:-]{6,128})/.exec(String((e as Error)?.message ?? e));
-  return m ? m[1]! : `local-${Math.random().toString(36).slice(2, 10)}`;
+  const msg = String((e as Error)?.message ?? e);
+  const m = /request[_ ]id[":\s]+([A-Za-z0-9._:-]{6,128})/.exec(msg);
+  if (m) return m[1]!;
+  let h = 5381;
+  for (let i = 0; i < msg.length; i++) h = ((h * 33) ^ msg.charCodeAt(i)) >>> 0;
+  return `local-${h.toString(36)}`;
 };
+
+/**
+ * Page gate for a polled query: null once there is data, the error state (message, support log id, Retry) when the first
+ * load failed, a skeleton while loading. Stale data stays on screen during a failed refresh.
+ */
+export function queryGate(q: { data: unknown; error: string | null; refetch: () => unknown }, rows = 4): ReactNode | null {
+  if (q.data != null) return null;
+  if (q.error) return <StateView state={{ kind: 'error', message: q.error, support_id: supportId(q.error), onRetry: () => { void q.refetch(); } }}>{null}</StateView>;
+  return <Skeleton rows={rows} />;
+}
 
 // ---------- live indicator ----------
 export function LiveIndicator({ connected, paused, onTogglePause, buffered = 0 }: { connected: boolean; paused: boolean; onTogglePause: () => void; buffered?: number }) {

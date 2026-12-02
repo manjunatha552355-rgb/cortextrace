@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, useStream, fmtTimeMs, fmtAgo, fmtDateTime, fmtNum, TYPE_LABEL, SEVERITIES, agentName, seriesColor, type EventRow } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, VirtualList, EventInspector, SearchInput, Empty, Segmented, t } from '../ui.tsx';
+import { Card, Stat, SevBadge, AgentChip, VirtualList, EventInspector, SearchInput, Empty, Segmented, t, queryGate } from '../ui.tsx';
 import { BarList, StackedColumns } from '../charts.tsx';
 import type { Severity } from '../../core/schema.ts';
 
@@ -63,7 +63,7 @@ export function TimelinePage({ route, nav, from, to }: PageProps) {
         <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'csv' })}>{t('pg.explore.csv')}</button>
       </div>
       <div className="card" style={{ height: 'calc(100vh - 150px)', overflow: 'hidden' }}>
-        {filtered.length === 0 && !loading ? <Empty title={t('pg.explore.no_events_match')} /> : (
+        {filtered.length === 0 && !loading ? <Empty title={t('pg.explore.no_events_match')}><p><button className="btn sm primary" onClick={() => { setSearch(''); setMinSev('INFO'); }}>{t('cta.clear_filters')}</button></p></Empty> : (
           <VirtualList items={filtered} height="100%" columns="118px 140px 140px 80px minmax(0,1fr) 170px 76px" getKey={(e) => e.event_id}
             selectedKey={selected?.event_id} onSelect={setSelected}
             header={<><span>{t('pg.explore.time')}</span><span>{t('pg.explore.agent')}</span><span>{t('pg.explore.type')}</span><span>{t('pg.explore.severity')}</span><span>{t('pg.explore.summary')}</span><span>{t('pg.explore.session')}</span><span>{t('pg.explore.source')}</span></>}
@@ -127,7 +127,7 @@ export function ExplorerPage({ kind, route, nav, from, to }: PageProps & { kind:
           <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'csv' })}>{t('pg.explore.export_csv')}</button>
         </div>
         <div className="card" style={{ height: 520, overflow: 'hidden' }}>
-          {rows.length === 0 ? <Empty title={`No ${kind} activity in range`}>{kind === 'network' ? t('pg.explore.network_metadata_comes_from_connection') : t('pg.explore.connect_agent_hooks_in_settings')}</Empty> : (
+          {rows.length === 0 ? <Empty title={t('pg.explore.no_activity_in_range', { kind })}>{kind === 'network' ? t('pg.explore.network_metadata_comes_from_connection') : t('pg.explore.connect_agent_hooks_in_settings')}<p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'integrations' })}>{t('cta.connect_agent')}</button></p></Empty> : (
             <VirtualList items={rows} height="100%" columns="118px 140px 120px 80px minmax(0,1fr) 90px" getKey={(e) => e.event_id} selectedKey={selected?.event_id} onSelect={setSelected}
               header={<><span>{t('pg.explore.time')}</span><span>{t('pg.explore.agent')}</span><span>{t('pg.explore.type')}</span><span>{t('pg.explore.severity')}</span><span>{def.column}</span><span>{t('pg.explore.fidelity')}</span></>}
               row={(e) => (
@@ -189,10 +189,11 @@ function NetworkInventory() {
 }
 
 export function ProcessesPage({ nav }: PageProps) {
-  const { data: tree } = useQuery<any[]>('processes', null, { interval: 5000 });
+  const tq = useQuery<any[]>('processes', null, { interval: 5000 });
+  const tree = tq.data;
   const [filter, setFilter] = useState('');
   const [view, setView] = useState<'tree' | 'flat'>('tree');
-  if (!tree) return <div className="muted">{t('pg.explore.loading')}</div>;
+  if (!tree) return queryGate(tq);
   const f = filter.toLowerCase();
   const total = tree.reduce((a, r) => a + r.children.length + 1, 0);
   return (
@@ -206,9 +207,9 @@ export function ProcessesPage({ nav }: PageProps) {
         <SearchInput value={filter} onChange={setFilter} placeholder={t('pg.explore.filter_by_name_or_command')} />
         <Segmented label={t('pg.explore.view')} value={view} onChange={setView} options={[{ id: 'tree', label: t('pg.explore.tree') }, { id: 'flat', label: t('pg.explore.flat') }]} />
         <div className="grow" />
-        <span className="muted">Snapshot refreshes every 5 s. Very short-lived processes can be missed between snapshots; hook integrations capture those.</span>
+        <span className="muted">{t('pg.explore.snapshot_refreshes_every_5_s')}</span>
       </div>
-      {tree.length === 0 && <div className="card"><Empty title={t('pg.explore.no_agent_processes_running')}>{t('pg.explore.when_a_known_agent_starts')}</Empty></div>}
+      {tree.length === 0 && <div className="card"><Empty title={t('pg.explore.no_agent_processes_running')}>{t('pg.explore.when_a_known_agent_starts')}<p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'integrations' })}>{t('cta.connect_agent')}</button></p></Empty></div>}
       {tree.map((r) => {
         const kids = r.children.filter((c: any) => !f || c.name.toLowerCase().includes(f) || c.cmd.toLowerCase().includes(f));
         if (f && !kids.length && !r.name.toLowerCase().includes(f)) return null;

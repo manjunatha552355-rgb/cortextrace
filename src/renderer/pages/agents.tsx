@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
-import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t } from '../ui.tsx';
+import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t, queryGate } from '../ui.tsx';
 import { KillControls } from './gate.tsx';
 import type { Detection } from '../../core/schema.ts';
 
 export function AgentsPage({ nav }: PageProps) {
-  const { data: agents, refetch } = useQuery<any[]>('agents', null, { interval: 5000 });
+  const aq = useQuery<any[]>('agents', null, { interval: 5000 });
+  const { data: agents, refetch } = aq;
   const { data: sys } = useQuery<any>('system', null, { interval: 5000 });
   const [filter, setFilter] = useState<'all' | 'running' | 'installed' | 'history'>('all');
   const [selected, setSelected] = useState<any | null>(null);
-  if (!agents) return <div className="muted">{t('pg.agents.loading')}</div>;
+  if (!agents) return queryGate(aq);
   const rows = agents.filter((a) => filter === 'all' || (filter === 'running' ? a.running : filter === 'installed' ? a.installed : a.last_seen > 0));
   const roots = (type: string) => (sys?.tracked_roots ?? []).filter((r: any) => r.adapter_id === type);
 
@@ -28,7 +29,7 @@ export function AgentsPage({ nav }: PageProps) {
         <button className="btn" onClick={async () => { await invoke('maintenance.rediscover'); await refetch(); }}>{t('pg.agents.rescan_installed_agents')}</button>
       </div>
       <div className="card">
-        {rows.length === 0 ? <Empty title={t('pg.agents.no_agents_match')}>Installed agents are discovered from known config locations; running agents from the process list.</Empty> : (
+        {rows.length === 0 ? <Empty title={t('pg.agents.no_agents_match')}>{t('pg.agents.installed_agents_are_discovered_from')}<p><button className="btn sm primary" onClick={() => setFilter('all')}>{t('cta.show_all')}</button></p></Empty> : (
           <table className="table">
             <thead><tr><th>{t('pg.agents.agent')}</th><th>{t('pg.agents.status')}</th><th>{t('pg.agents.runtime')}</th><th>{t('pg.agents.version')}</th><th>{t('pg.agents.processes')}</th><th>{t('pg.agents.sessions')}</th><th>{t('pg.agents.last_activity')}</th><th style={{ width: 140 }}>{t('pg.agents.risk_24h')}</th><th>{t('pg.agents.trust')}</th></tr></thead>
             <tbody>
@@ -73,7 +74,7 @@ function AgentDrawer({ agent, roots, onClose, nav }: { agent: any; roots: any[];
       </dl>
       <div className="section-title">{t('pg.agents.live_processes')}</div>
       {roots.length ? roots.map((r) => (
-        <div key={r.pid} className="dim" style={{ marginBottom: 4 }}><span className="mono">pid {r.pid}</span> · {r.name} · {r.descendants} child processes {r.cwd && <>· <span className="mono">{r.cwd}</span></>}</div>
+        <div key={r.pid} className="dim" style={{ marginBottom: 4 }}><span className="mono">pid {r.pid}</span> · {r.name} · {t('pg.agents.child_processes', { n: r.descendants })} {r.cwd && <>· <span className="mono">{r.cwd}</span></>}</div>
       )) : <div className="muted">{t('pg.agents.not_running')}</div>}
       <div className="section-title">{t('pg.agents.recent_sessions')}</div>
       <table className="table">
@@ -117,7 +118,7 @@ export function SessionsPage({ nav, from, route }: PageProps) {
         <Segmented label={t('pg.agents.sort')} value={sort} onChange={setSort} options={[{ id: 'activity', label: t('pg.agents.recent') }, { id: 'risk', label: t('pg.agents.risk_2') }, { id: 'events', label: t('pg.agents.events_2') }]} />
       </div>
       <div className="card" style={{ overflow: 'auto', maxHeight: 'calc(100vh - 150px)' }}>
-        {rows.length === 0 ? <Empty title={t('pg.agents.no_sessions_in_range')} /> : (
+        {rows.length === 0 ? <Empty title={t('pg.agents.no_sessions_in_range')}><p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'integrations' })}>{t('cta.connect_agent')}</button></p></Empty> : (
           <table className="table">
             <thead><tr><th>{t('pg.agents.agent')}</th><th>{t('pg.agents.session')}</th><th>{t('pg.agents.workspace')}</th><th>{t('pg.agents.started')}</th><th>{t('pg.agents.duration')}</th><th>{t('pg.agents.events')}</th><th>{t('pg.agents.status')}</th><th style={{ width: 150 }}>{t('pg.agents.risk')}</th></tr></thead>
             <tbody>
@@ -151,11 +152,12 @@ const TYPE_GROUPS: Record<string, string[]> = {
 
 export function SessionDetailPage({ route, nav }: PageProps) {
   const id = route.params.id!;
-  const { data } = useQuery<{ session: any; detections: Detection[] }>('session', { id }, { interval: 5000 });
+  const sq = useQuery<{ session: any; detections: Detection[] }>('session', { id }, { interval: 5000 });
+  const data = sq.data;
   const { data: events } = useQuery<EventRow[]>('events', { session_id: id, order: 'asc', limit: 5000 }, { interval: 5000 });
   const [replay, setReplay] = useState(route.params.replay === '1');
-  if (!data) return <div className="muted">{t('pg.agents.loading')}</div>;
-  if (!data.session) return <Empty title={t('pg.agents.session_not_found')}>{t('pg.agents.it_may_have_been_removed')}</Empty>;
+  if (!data) return queryGate(sq);
+  if (!data.session) return <Empty title={t('pg.agents.session_not_found')}>{t('pg.agents.it_may_have_been_removed')}<p><button className="btn sm primary" onClick={() => nav('sessions')}>{t('cta.back_sessions')}</button></p></Empty>;
   const s = data.session;
   return (
     <div className="grid" style={{ gap: 14 }}>
@@ -176,7 +178,7 @@ export function SessionDetailPage({ route, nav }: PageProps) {
         <RiskExplanation risk={s.risk} detections={data.detections} />
       </div>
       <Card title={t('chain.title')} sub={t('chain.sub')} right={<button className="btn sm" aria-pressed={replay} onClick={() => setReplay(!replay)}>{replay ? t('chain.title') : t('replay.title')}</button>}>
-        {!events ? <Skeleton rows={3} /> : replay ? <ReplayPlayer events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} /> : <AttackChainView events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} title={`${t('chain.title')} of session ${id}`} />}
+        {!events ? <Skeleton rows={3} /> : replay ? <ReplayPlayer events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} /> : <AttackChainView events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} title={t('pg.agents.chain_of_session', { title: t('chain.title'), id })} />}
       </Card>
     </div>
   );
@@ -198,7 +200,7 @@ export function RiskExplanation({ risk, detections }: { risk: any; detections: D
           <div key={f.detection_id} className="explain-factor" role="button" tabIndex={0} onClick={() => det && setOpen(det)} onKeyDown={(e) => e.key === 'Enter' && det && setOpen(det)} style={{ cursor: 'default' }}>
             <span style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}><SevBadge s={f.severity} /><span className="ellipsis">{f.rule_name}</span></span>
             <span className="num" title={t('pg.agents.points_contributed_before_rank_decay')}>+{f.points}</span>
-            <span className="muted" style={{ gridColumn: '1 / -1', fontSize: 11.5 }}>{f.classification.replace('_', ' ')} · confidence {Math.round(f.confidence * 100)}% · {DIM_LABEL[f.dimension]}</span>
+            <span className="muted" style={{ gridColumn: '1 / -1', fontSize: 11.5 }}>{t('pg.agents.factor_line', { kind: f.classification.replace('_', ' '), pct: Math.round(f.confidence * 100), dimension: DIM_LABEL[f.dimension] ?? f.dimension })}</span>
             {f.evidence?.[0] && <span className="mono muted ellipsis" style={{ gridColumn: '1 / -1' }} title={f.evidence[0]}>{f.evidence[0]}</span>}
           </div>
         );
@@ -279,7 +281,7 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
         {cursor != null && <button className="btn ghost sm" onClick={() => { setCursor(null); setPlaying(false); }}>{t('pg.agents.show_all')}</button>}
       </div>
       <div className="tl" ref={listRef} style={{ maxHeight: 'calc(100vh - 360px)', overflow: 'auto', paddingRight: 4 }}>
-        {shown.length === 0 && <Empty title={t('pg.agents.no_events')} />}
+        {shown.length === 0 && <Empty title={t('pg.agents.no_events')}><p><button className="btn sm primary" onClick={() => { setGroup('all'); setSearch(''); }}>{t('cta.show_all')}</button></p></Empty>}
         {shown.map((e, i) => {
           const isOpen = expanded.has(e.event_id);
           const alert = e.event_type === 'security_detection' || e.event_type === 'policy_violation';
@@ -312,7 +314,7 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
             </div>
           );
         })}
-        {filtered.length > shown.length && <div className="muted" style={{ padding: 10 }}>Showing first {shown.length} of {filtered.length}; use search or export for the rest.</div>}
+        {filtered.length > shown.length && <div className="muted" style={{ padding: 10 }}>{t('pg.agents.showing_first', { shown: shown.length, total: filtered.length })}</div>}
       </div>
       {inspect && <EventInspector event={inspect} onClose={() => setInspect(null)} onOpenSession={(sid) => nav('sessions', { id: sid })} onFilterCorrelation={(c) => nav('timeline', { correlation_id: c })} />}
     </>

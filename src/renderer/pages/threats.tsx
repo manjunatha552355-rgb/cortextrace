@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, DIM_LABEL, SEVERITIES, sevRank, agentName } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer, mutate, t } from '../ui.tsx';
+import { Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer, mutate, t, queryGate } from '../ui.tsx';
 import { BarList } from '../charts.tsx';
 import { DetectionDrawer } from './agents.tsx';
 import type { Detection, Severity } from '../../core/schema.ts';
@@ -66,7 +66,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
             <SearchInput value={search} onChange={setSearch} placeholder={t('pg.threats.rule_agent_or_evidence')} />
           </div>
           {view === 'alerts' ? (
-            incidents.length === 0 ? <div className="card"><Empty title={t('pg.threats.no_incidents')}>{t('pg.threats.alerts_at_or_above_the')}</Empty></div> : incidents.map((inc) => (
+            incidents.length === 0 ? <div className="card"><Empty title={t('pg.threats.no_incidents')}>{t('pg.threats.alerts_at_or_above_the')}<p><button className="btn sm primary" onClick={() => { setStatus('all'); setMinSev('LOW'); setSearch(''); }}>{t('cta.clear_filters')}</button></p></Empty></div> : incidents.map((inc) => (
               <div className="card" key={inc.id} style={{ marginBottom: 10 }}>
                 <div className="card-h">
                   <SevBadge s={inc.top.severity} />
@@ -100,7 +100,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
             ))
           ) : (
             <div className="card" style={{ maxHeight: 'calc(100vh - 290px)', overflow: 'auto' }}>
-              {filteredDets.length === 0 ? <Empty title={t('pg.threats.no_detections')} /> : (
+              {filteredDets.length === 0 ? <Empty title={t('pg.threats.no_detections')}><p><button className="btn sm primary" onClick={() => { setClassFilter('all'); setMinSev('LOW'); setSearch(''); }}>{t('cta.clear_filters')}</button></p></Empty> : (
                 <table className="table">
                   <thead><tr><th>{t('pg.threats.severity')}</th><th>{t('pg.threats.rule')}</th><th>{t('pg.threats.class')}</th><th>{t('pg.threats.agent')}</th><th>{t('pg.threats.evidence')}</th><th>{t('pg.threats.confidence')}</th><th>{t('pg.threats.when')}</th></tr></thead>
                   <tbody>
@@ -139,7 +139,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
             const cfg = (await invoke<any>('config.get')).config;
             await mutate('config.update', { patch: { alerts: { suppressions: [...cfg.alerts.suppressions, { rule_id: openDet.rule_id, agent_type: openDet.agent_type }] } } });
             setOpenDet(null);
-          }}>Suppress rule for {agentName(openDet.agent_type)}</button>
+          }}>{t('pg.threats.suppress_rule_for', { agent: agentName(openDet.agent_type) })}</button>
         </div>
       } />}
     </div>
@@ -153,11 +153,13 @@ const EMPTY_POLICY = { // i18n-ok: sample policy data
 };
 
 export function PoliciesPage(_: PageProps) {
-  const { data: cfg, refetch } = useQuery<any>('config.get', null);
-  const { data: rules } = useQuery<any>('rules', null);
+  const cq = useQuery<any>('config.get', null);
+  const rq = useQuery<any>('rules', null);
+  const { data: cfg, refetch } = cq;
+  const rules = rq.data;
   const [editing, setEditing] = useState<{ index: number | null; text: string; error?: string } | null>(null);
   const [ruleSearch, setRuleSearch] = useState('');
-  if (!cfg || !rules) return <div className="muted">{t('pg.threats.loading')}</div>;
+  if (!cfg || !rules) return queryGate(cq.data ? rq : cq);
   const policies: any[] = cfg.config.policies;
   const disabled: string[] = cfg.config.detection.disabled_rules;
 
@@ -187,7 +189,7 @@ export function PoliciesPage(_: PageProps) {
         <div className="dim" style={{ marginBottom: 10, fontSize: 12.5 }}>
           <strong>{t('pg.threats.observe')}</strong> {t('pg.threats.records_matches_without_alerting')} <strong>{t('pg.threats.alert')}</strong> {t('pg.threats.raises_a_confirmed_policy_violation')} <strong>{t('pg.threats.require_approval')}</strong> additionally asks the agent to get human approval before acting; this works where the runtime supports blocking hooks (Claude Code PreToolUse, Codex, Cursor before-hooks). Elsewhere it behaves like Alert.
         </div>
-        {policies.length === 0 ? <Empty title={t('pg.threats.no_policies')} /> : (
+        {policies.length === 0 ? <Empty title={t('pg.threats.no_policies')}><p><button className="btn sm primary" onClick={() => setEditing({ index: null, text: JSON.stringify(EMPTY_POLICY, null, 2) })}>{t('cta.new_policy')}</button></p></Empty> : (
           <table className="table">
             <thead><tr><th>{t('pg.threats.enabled')}</th><th>{t('pg.threats.policy')}</th><th>{t('pg.threats.mode')}</th><th>{t('pg.threats.severity')}</th><th>{t('pg.threats.applies_to')}</th><th /></tr></thead>
             <tbody>
@@ -212,7 +214,7 @@ export function PoliciesPage(_: PageProps) {
           </table>
         )}
       </Card>
-      <Card title={t('pg.threats.detection_rules')} sub={`${rules.rules.length} built-in rules · ${disabled.length} disabled`} right={<SearchInput value={ruleSearch} onChange={setRuleSearch} placeholder={t('pg.threats.search_rules')} />}>
+      <Card title={t('pg.threats.detection_rules')} sub={t('pg.threats.rules_sub', { total: rules.rules.length, off: disabled.length })} right={<SearchInput value={ruleSearch} onChange={setRuleSearch} placeholder={t('pg.threats.search_rules')} />}>
         <table className="table">
           <thead><tr><th>{t('pg.threats.on')}</th><th>{t('pg.threats.rule')}</th><th>{t('pg.threats.severity')}</th><th>{t('pg.threats.dimension')}</th><th>{t('pg.threats.class')}</th><th>{t('pg.threats.applies_to')}</th></tr></thead>
           <tbody>

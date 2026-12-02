@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { useQuery, useStream, seriesColor, agentName, fmtNum, fmtTimeMs, TYPE_LABEL, SEVERITIES, sevRank, type EventRow } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, EventInspector, VirtualList, SearchInput, Segmented, Empty, t } from '../ui.tsx';
+import { Card, Stat, SevBadge, AgentChip, EventInspector, VirtualList, SearchInput, Segmented, Empty, t, queryGate } from '../ui.tsx';
 import { StackedColumns, BarList } from '../charts.tsx';
 import type { Severity } from '../../core/schema.ts';
 
 export function OverviewPage({ nav, from, to }: PageProps) {
-  const { data: o, error } = useQuery<any>('overview', { from, to });
-  if (error) return <Empty title={t('pg.overview.could_not_load_overview')}>{error}</Empty>;
-  if (!o) return <div className="muted">{t('pg.overview.loading')}</div>;
+  const oq = useQuery<any>('overview', { from, to });
+  const o = oq.data;
+  const gate = queryGate(oq, 6);
+  if (gate || !o) return gate;
   const k = o.kpis;
   const riskOrder = ['critical', 'high', 'medium', 'low', 'none'];
   const riskItems = riskOrder.map((r) => ({ key: r, n: o.risk_distribution[r] ?? 0 })).filter((x) => x.n > 0);

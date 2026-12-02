@@ -89,7 +89,7 @@ export function LivePage({ nav, route }: PageProps) {
   };
   const kill = async (e: EventRow) => {
     if (!e.session_id) return;
-    const reason = await confirm.ask({ title: t('incident.kill_title'), impact: [t('incident.kill_impact1', { id: e.session_id })], reasonRequired: true, confirmLabel: t('incident.kill'), destructive: true });
+    const reason = await confirm.ask({ title: t('incident.kill_title'), impact: [t('incident.kill_impact1', { id: e.session_id })], typedConfirmation: 'KILL', reasonRequired: true, confirmLabel: t('incident.kill'), destructive: true });
     if (reason == null) return;
     try { await invoke('session.kill', { session_id: e.session_id, reason, confirm: true }); setMsg(t('incident.killed')); setSelected(null); } catch (err) { setMsg(ipcMessage(err)); }
   };

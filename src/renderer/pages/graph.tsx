@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, type SimulationNodeDatum, type SimulationLinkDatum } from 'd3-force';
 import type { PageProps } from '../App.tsx';
 import { useQuery, agentName } from '../lib.ts';
-import { Empty, Segmented, t } from '../ui.tsx';
+import { Empty, Segmented, t, queryGate } from '../ui.tsx';
 
 interface GNode extends SimulationNodeDatum { id: string; kind: string; label: string; weight: number; risk: number }
 interface GLink extends SimulationLinkDatum<GNode> { kind: string; count: number }
@@ -20,7 +20,8 @@ export function GraphPage({ route, from, nav }: PageProps) {
   const [kinds, setKinds] = useState<Set<string>>(new Set(Object.keys(KIND_COLOR).filter((k) => k !== 'process')));
   const [scope, setScope] = useState<'range' | 'hour'>('range');
   const q = { from: scope === 'hour' ? Date.now() - 3600_000 : from, session_id: route.params.session_id, agent_id: route.params.agent_id };
-  const { data } = useQuery<{ nodes: GNode[]; edges: { source: string; target: string; kind: string; count: number }[] }>('graph', q);
+  const gq = useQuery<{ nodes: GNode[]; edges: { source: string; target: string; kind: string; count: number }[] }>('graph', q);
+  const data = gq.data;
   const [selected, setSelected] = useState<GNode | null>(null);
 
   const graph = useMemo(() => {
@@ -45,7 +46,7 @@ export function GraphPage({ route, from, nav }: PageProps) {
         <Segmented label={t('pg.graph.scope')} value={scope} onChange={setScope} options={[{ id: 'range', label: t('pg.graph.time_range') }, { id: 'hour', label: t('pg.graph.last_hour') }]} />
       </div>
       <div className="card graph-wrap">
-        {!graph ? <div className="muted" style={{ padding: 20 }}>{t('pg.graph.loading')}</div> : graph.nodes.length === 0 ? <Empty title={t('pg.graph.nothing_to_graph')}>{t('pg.graph.no_relationships_in_this_scope')}</Empty> : <ForceGraph nodes={graph.nodes} links={graph.links} onSelect={setSelected} selected={selected} />}
+        {!graph ? queryGate(gq) : graph.nodes.length === 0 ? <Empty title={t('pg.graph.nothing_to_graph')}>{t('pg.graph.no_relationships_in_this_scope')}<p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'integrations' })}>{t('cta.connect_agent')}</button></p></Empty> : <ForceGraph nodes={graph.nodes} links={graph.links} onSelect={setSelected} selected={selected} />}
         {selected && (
           <div className="card graph-detail">
             <div className="card-h"><span className="swatch" style={{ background: KIND_COLOR[selected.kind] }} /><h3 className="ellipsis">{KIND_LABEL[selected.kind]}</h3><div className="right"><button className="btn ghost sm" onClick={() => setSelected(null)}>{t('pg.graph.close')}</button></div></div>

@@ -756,12 +756,13 @@ export class Engine extends EventEmitter {
     this.detector.setKnownMcpServers(servers.map((s) => s.name));
   }
 
-  retention() {
+  /** Applies the retention settings. A person asking for it (desktop button) is recorded with their reason, even when nothing was old enough to delete. */
+  retention(ctx: ChangeContext = SYSTEM_CHANGE) {
     const r = this.cfg().retention;
     const deleted = this.store.applyRetention(r.days, r.max_events);
-    if (deleted) {
+    if (deleted || ctx !== SYSTEM_CHANGE) {
       this.log.info('storage', 'retention applied', { deleted });
-      this.audit.append({ actor: SYSTEM_CHANGE.actor, action: 'retention.applied', category: 'data_lifecycle', target: 'events', after: { deleted, days: r.days, max_events: r.max_events } });
+      this.audit.append({ actor: ctx.actor, action: 'retention.applied', category: 'data_lifecycle', target: 'events', after: { deleted, days: r.days, max_events: r.max_events }, reason: ctx.reason ?? null });
     }
   }
 

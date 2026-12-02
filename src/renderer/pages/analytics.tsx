@@ -2,7 +2,7 @@ import { HealthCheck } from './health-check.tsx';
 import { useMemo } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, seriesColor, agentName, fmtDuration, fmtNum, fmtAgo, DIM_LABEL, TYPE_LABEL, SEVERITIES } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, RiskMeter, t } from '../ui.tsx';
+import { Card, Stat, SevBadge, AgentChip, RiskMeter, t, queryGate, useConfirm } from '../ui.tsx';
 import { StackedColumns, BarList, Heatmap, Histogram } from '../charts.tsx';
 import type { Severity } from '../../core/schema.ts';
 
@@ -21,7 +21,8 @@ function categorize(cmd: string) {
 }
 
 export function AnalyticsPage({ from, to, nav }: PageProps) {
-  const { data: a } = useQuery<any>('analytics', { from, to });
+  const aq = useQuery<any>('analytics', { from, to });
+  const a = aq.data;
   const offsetHours = -new Date().getTimezoneOffset() / 60;
   const heat = useMemo(() => {
     const m = new Map<string, number>();
@@ -40,7 +41,7 @@ export function AnalyticsPage({ from, to, nav }: PageProps) {
     for (const c of a?.command_binaries ?? []) m.set(categorize(c.key ?? ''), (m.get(categorize(c.key ?? '')) ?? 0) + c.n);
     return [...m.entries()].map(([key, n]) => ({ key, n })).sort((x, y) => y.n - x.n);
   }, [a]);
-  if (!a) return <div className="muted">{t('pg.analytics.loading')}</div>;
+  if (!a) return queryGate(aq, 6);
   const durations = a.session_durations.map((s: any) => s.d).filter((d: number) => d > 0);
   const totalEvents = a.agent_compare.reduce((s: number, r: any) => s + r.events, 0);
 
@@ -103,8 +104,10 @@ export function AnalyticsPage({ from, to, nav }: PageProps) {
 }
 
 export function HealthPage({ nav }: PageProps) {
-  const { data: s, refetch } = useQuery<any>('system', null, { interval: 3000 });
-  if (!s) return <div className="muted">{t('pg.analytics.loading')}</div>;
+  const sq = useQuery<any>('system', null, { interval: 3000 });
+  const confirm = useConfirm();
+  const { data: s, refetch } = sq;
+  if (!s) return queryGate(sq, 6);
   const c = s.metrics.counters;
   const lat = s.metrics.latency;
   const samples = s.samples as any[];
@@ -116,6 +119,7 @@ export function HealthPage({ nav }: PageProps) {
 
   return (
     <div className="grid" style={{ gap: 14 }}>
+      {confirm.dialog}
       <HealthCheck nav={nav} />
       <div className="stats">
         <Stat label={t('pg.analytics.events_stored')} value={fmtNum(c['events.stored'] ?? 0)} hint={`${fmtNum(c['events.received'] ?? 0)} received`} />
@@ -170,7 +174,7 @@ export function HealthPage({ nav }: PageProps) {
                   <td>{ad.display_name}{ad.custom && <span className="badge" style={{ marginLeft: 6 }}>{t('pg.analytics.custom')}</span>}</td>
                   <td className="dim" style={{ fontSize: 11.5 }}>{ad.capabilities.join(', ')}</td>
                   <td className="num">{ad.events}</td>
-                  <td className="num" title={ad.last_error ?? ''}>{ad.errors ? <span className="badge sev sev-HIGH">{ad.errors}</span> : 0}</td>
+                  <td className="num" title={ad.last_error ?? ''}>{ad.errors ? <span className="badge sev sev-HIGH">{t('pg.analytics.errors_badge', { n: ad.errors })}</span> : 0}</td>
                   <td className="dim">{fmtAgo(ad.last_event_at)}</td>
                 </tr>
               ))}
@@ -179,14 +183,14 @@ export function HealthPage({ nav }: PageProps) {
         </Card>
         <Card title={t('pg.analytics.database_maintenance')} right={<>
           <button className="btn sm" onClick={async () => { await invoke('maintenance.integrity'); await refetch(); }}>{t('pg.analytics.check_integrity')}</button>
-          <button className="btn sm" onClick={async () => { await invoke('maintenance.retention'); await refetch(); }}>{t('pg.analytics.apply_retention')}</button>
+          <button className="btn sm" onClick={async () => { const reason = await confirm.ask({ title: t('confirm.retention_title'), impact: [t('confirm.retention_impact')], typedConfirmation: 'DELETE', reasonRequired: true, destructive: true, confirmLabel: t('confirm.delete_now') }); if (reason == null) return; await invoke('maintenance.retention', { reason }); await refetch(); }}>{t('pg.analytics.apply_retention')}</button>
           <button className="btn sm" onClick={() => void invoke('export.diagnostics')}>{t('pg.analytics.export_diagnostics')}</button>
         </>}>
           <dl className="kv">
             <dt>{t('pg.analytics.integrity')}</dt><dd>{s.database.ok ? 'OK' : <span className="badge sev sev-CRITICAL">{s.database.detail}</span>}</dd>
-            <dt>{t('pg.analytics.rows')}</dt><dd className="num">{fmtNum(s.database.events)} events · {fmtNum(s.database.sessions)} sessions · {fmtNum(s.database.detections)} detections · {fmtNum(s.database.alerts)} alerts</dd>
+            <dt>{t('pg.analytics.rows')}</dt><dd className="num">{t('pg.analytics.rows_line', { events: fmtNum(s.database.events), sessions: fmtNum(s.database.sessions), detections: fmtNum(s.database.detections), alerts: fmtNum(s.database.alerts) })}</dd>
             <dt>{t('pg.analytics.data_directory')}</dt><dd className="mono">{s.data_dir} <button className="btn sm" onClick={() => void invoke('open.dataDir')}>{t('pg.analytics.open')}</button></dd>
-            <dt>{t('pg.analytics.platform')}</dt><dd>{s.platform} · Node {s.node}{s.electron ? ` · Electron ${s.electron}` : ''} · {s.host.cpus} CPUs · {s.host.memory_gb} GB</dd>
+            <dt>{t('pg.analytics.platform')}</dt><dd>{t('pg.analytics.platform_line', { platform: s.platform, node: s.node, electron: s.electron ? ` · Electron ${s.electron}` : '', cpus: s.host.cpus, memory: s.host.memory_gb })}</dd>
             <dt>{t('pg.analytics.api_requests')}</dt><dd className="num">{fmtNum(c['api.requests'] ?? 0)} ({c['api.status_401'] ?? 0} unauthorized, {c['api.status_429'] ?? 0} rate limited)</dd>
           </dl>
         </Card>

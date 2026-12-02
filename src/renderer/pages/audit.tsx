@@ -17,7 +17,7 @@ export function VerifyBadge({ v }: { v: VerifyResult | null }) {
     return (
       <span className="verify-badge ok" role="status" title={exact}>
         <span className="sym" aria-hidden="true">✓</span>
-        Chain verified {fmtAgo(v.verified_at)} · {v.checked.toLocaleString()} entries · 0 gaps{warnings ? ` · ${warnings} warning${warnings > 1 ? 's' : ''}` : ''}
+        {t('pg.audit.chain_verified', { ago: fmtAgo(v.verified_at), entries: v.checked.toLocaleString(), warnings: warnings ? ` · ${t(warnings > 1 ? 'pg.audit.warnings_many' : 'pg.audit.warnings_one', { n: warnings })}` : '' })}
       </span>
     );
   }
@@ -61,7 +61,7 @@ export function AuditPage({ route, nav }: PageProps) {
     setBusy('export');
     try {
       const r = await invoke<any>('audit.export');
-      if (r) setMsg(`Exported ${r.count} entries to ${r.file}`);
+      if (r) setMsg(t('pg.audit.exported', { count: r.count, file: r.file }));
       await first.refetch();
     } catch (e) { setMsg(ipcMessage(e)); } finally { setBusy(null); }
   };
@@ -101,7 +101,7 @@ export function AuditPage({ route, nav }: PageProps) {
       <Card flush>
         {first.loading && !first.data ? <div className="empty" aria-busy="true">{t('pg.audit.loading_audit_log')}</div>
           : first.error ? <Empty title={t('pg.audit.could_not_load_the_audit')}>{first.error} <button className="btn sm" onClick={() => void first.refetch()}>{t('pg.audit.retry')}</button></Empty>
-            : !entries.length ? <Empty title={category || subject || actor ? t('pg.audit.no_entries_match_these_filters') : t('pg.audit.no_audit_entries_yet')}>{t('pg.audit.settings_changes_alert_triage_integrations')}</Empty>
+            : !entries.length ? <Empty title={category || subject || actor ? t('pg.audit.no_entries_match_these_filters') : t('pg.audit.no_audit_entries_yet')}>{t('pg.audit.settings_changes_alert_triage_integrations')}<p><button className="btn sm primary" onClick={() => { setCategory(''); setSubject(''); setActor(''); }}>{t('cta.clear_filters')}</button></p></Empty>
               : (
                 <table className="table">
                   <thead><tr><th>#</th><th>{t('pg.audit.time')}</th><th>{t('pg.audit.actor')}</th><th>{t('pg.audit.action')}</th><th>{t('pg.audit.category')}</th><th>{t('pg.audit.target')}</th><th>{t('pg.audit.reason')}</th></tr></thead>
@@ -140,7 +140,7 @@ export function AuditPage({ route, nav }: PageProps) {
           <pre className="json">{JSON.stringify(selected.after, null, 2)}</pre>
           {Object.keys(selected.links).length > 0 && <><div className="section-title">{t('pg.audit.links')}</div><pre className="json">{JSON.stringify(selected.links, null, 2)}</pre></>}
           <div className="section-title">{t('pg.audit.chain')}</div>
-          <pre className="json">{`prev_hash ${selected.prev_hash}\nhash      ${selected.hash}`}</pre>
+          <pre className="json">{t('pg.audit.hashes', { prev: selected.prev_hash, hash: selected.hash })}</pre>
         </Drawer>
       )}
     </div>
