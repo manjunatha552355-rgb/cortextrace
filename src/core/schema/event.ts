@@ -148,7 +148,8 @@ export interface Detection {
   evidence: string[];
   recommended_action: string;
   related_event_ids: string[];
-  /** v2: typed detection (DETECTION_TYPES) and its details (DETECTION_DETAIL_SCHEMAS); absent means 'rule' */
+  /** v2 (WS-E, optional): ATT&CK/ATLAS ids carried by imported Sigma rules; detection type (DETECTION_TYPES; absent means rule) and typed details (DETECTION_DETAIL_SCHEMAS) */
+  attack?: string[];
   detection_type?: string;
   details?: Record<string, unknown>;
 }
