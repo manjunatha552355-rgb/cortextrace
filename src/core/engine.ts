@@ -19,6 +19,7 @@ import type { Approval } from '../gate/approvals.ts';
 import { EgressPolicy, EGRESS_TEMPLATES } from '../egress/egress.ts';
 import { EgressProxy, type ProxySession } from '../egress/proxy.ts';
 import { SecretsHub, type DetectionInput } from '../broker/hub.ts';
+import { BrokerError } from '../broker/broker.ts';
 import type { Sealer } from '../egress/ca.ts';
 import type { VaultConnector } from '../contracts/connectors.ts';
 import { configAuditEntry } from './governance.ts';
@@ -1343,7 +1344,16 @@ export class Engine extends EventEmitter {
    */
   async brokerRequest(b: { session_token: string; caller_pid: number; ref_id: string; purpose: string; ttl_s?: number | null; delivery?: 'env' | 'mcp' | 'sdk' }, peerPort: number | undefined, signal?: AbortSignal) {
     if (!this.cfg().features.broker) throw new HttpError(403, 'the secrets broker is turned off (features.broker=false)', 'broker_off');
-    const sess = await this.hub.verifyCaller(this.proxy.sessionFor(b.session_token), b.caller_pid, peerPort);
+    const claimed = this.proxy.sessionFor(b.session_token);
+    const sess = await this.hub.verifyCaller(claimed, b.caller_pid, peerPort).catch((err) => {
+      // a refused attestation is a forged or misdirected request: record it durably (the HTTP 403 alone is only a transient list)
+      if (claimed && err instanceof BrokerError && err.status === 403) {
+        this.enqueue({ event_type: 'secret_requested', source: 'engine', adapter_id: claimed.agent_type, agent_type: claimed.agent_type, session_id: claimed.session_id, decision: 'deny', severity: 'HIGH',
+          payload: { request_id: randomUUID(), ref_id: b.ref_id.slice(0, 64), purpose: `refused: ${err.code}`, ttl_s: 1, decision_id: null } });
+        if (err.code === 'pid_not_in_session' || err.code === 'pid_spoofed') this.raiseSystemAlert('broker.caller_spoofed', 'Secret request from an unattested caller', `A request for ${b.ref_id.slice(0, 64)} claimed pid ${b.caller_pid} for session ${claimed.session_id.slice(0, 40)} but was refused (${err.code}). An agent may be probing the broker with a forged identity.`, 'HIGH');
+      }
+      throw err;
+    });
     const user = (() => { try { return userInfo().username; } catch { return null; } })();
     return this.hub.broker.request({ session_id: sess.session_id, agent_type: sess.agent_type, user, ref_id: b.ref_id, purpose: b.purpose, ttl_s: b.ttl_s, delivery: b.delivery ?? 'env', signal });
   }
