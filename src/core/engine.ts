@@ -44,7 +44,7 @@ import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.
 import { SupplyService } from '../supply/service.ts';
 import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 
-export const VERSION = '0.1.0';
+export const VERSION = '2.0.0-beta.1';
 const QUEUE_LIMIT = 50_000;
 const BATCH = 1000;
 
