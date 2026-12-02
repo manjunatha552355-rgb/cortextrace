@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, type SimulationNodeDatum, type SimulationLinkDatum } from 'd3-force';
 import type { PageProps } from '../App.tsx';
 import { useQuery, agentName } from '../lib.ts';
-import { Empty, Segmented } from '../ui.tsx';
+import { Empty, Segmented, t } from '../ui.tsx';
 
 interface GNode extends SimulationNodeDatum { id: string; kind: string; label: string; weight: number; risk: number }
 interface GLink extends SimulationLinkDatum<GNode> { kind: string; count: number }
@@ -12,8 +12,8 @@ const KIND_COLOR: Record<string, string> = {
   tool: 'var(--s4)', mcp_server: 'var(--s5)', network_endpoint: 'var(--s6)', security_event: 'var(--sev-critical)',
 };
 const KIND_LABEL: Record<string, string> = {
-  agent: 'Agent', session: 'Session', process: 'Process', command: 'Command', file: 'File', directory: 'Directory', tool: 'Tool',
-  mcp_server: 'MCP server', network_endpoint: 'Network endpoint', security_event: 'Security event',
+  agent: t('pg.graph.agent'), session: t('pg.graph.session'), process: t('pg.graph.process'), command: t('pg.graph.command'), file: t('pg.graph.file'), directory: t('pg.graph.directory'), tool: t('pg.graph.tool'),
+  mcp_server: 'MCP server', network_endpoint: t('pg.graph.network_endpoint'), security_event: t('pg.graph.security_event'),
 };
 
 export function GraphPage({ route, from, nav }: PageProps) {
@@ -41,26 +41,26 @@ export function GraphPage({ route, from, nav }: PageProps) {
           </button>
         ))}
         <div className="grow" />
-        {(route.params.session_id || route.params.agent_id) && <button className="btn sm" onClick={() => nav('graph')}>Clear scope</button>}
-        <Segmented label="Scope" value={scope} onChange={setScope} options={[{ id: 'range', label: 'Time range' }, { id: 'hour', label: 'Last hour' }]} />
+        {(route.params.session_id || route.params.agent_id) && <button className="btn sm" onClick={() => nav('graph')}>{t('pg.graph.clear_scope')}</button>}
+        <Segmented label={t('pg.graph.scope')} value={scope} onChange={setScope} options={[{ id: 'range', label: t('pg.graph.time_range') }, { id: 'hour', label: t('pg.graph.last_hour') }]} />
       </div>
       <div className="card graph-wrap">
-        {!graph ? <div className="muted" style={{ padding: 20 }}>Loading…</div> : graph.nodes.length === 0 ? <Empty title="Nothing to graph">No relationships in this scope.</Empty> : <ForceGraph nodes={graph.nodes} links={graph.links} onSelect={setSelected} selected={selected} />}
+        {!graph ? <div className="muted" style={{ padding: 20 }}>{t('pg.graph.loading')}</div> : graph.nodes.length === 0 ? <Empty title={t('pg.graph.nothing_to_graph')}>{t('pg.graph.no_relationships_in_this_scope')}</Empty> : <ForceGraph nodes={graph.nodes} links={graph.links} onSelect={setSelected} selected={selected} />}
         {selected && (
           <div className="card graph-detail">
-            <div className="card-h"><span className="swatch" style={{ background: KIND_COLOR[selected.kind] }} /><h3 className="ellipsis">{KIND_LABEL[selected.kind]}</h3><div className="right"><button className="btn ghost sm" onClick={() => setSelected(null)}>Close</button></div></div>
+            <div className="card-h"><span className="swatch" style={{ background: KIND_COLOR[selected.kind] }} /><h3 className="ellipsis">{KIND_LABEL[selected.kind]}</h3><div className="right"><button className="btn ghost sm" onClick={() => setSelected(null)}>{t('pg.graph.close')}</button></div></div>
             <div className="card-b">
               <div className="mono" style={{ overflowWrap: 'anywhere', marginBottom: 8 }}>{selected.kind === 'agent' ? agentName(selected.label) : selected.id.replace(/^[a-z_]+:/, '')}</div>
               <dl className="kv" style={{ gridTemplateColumns: '90px 1fr' }}>
-                <dt>Occurrences</dt><dd className="num">{selected.weight}</dd>
-                <dt>Max risk</dt><dd className="num">{Math.round(selected.risk)}</dd>
-                <dt>Connections</dt><dd className="num">{graph?.links.filter((l) => (l.source as GNode).id === selected.id || (l.target as GNode).id === selected.id).length}</dd>
+                <dt>{t('pg.graph.occurrences')}</dt><dd className="num">{selected.weight}</dd>
+                <dt>{t('pg.graph.max_risk')}</dt><dd className="num">{Math.round(selected.risk)}</dd>
+                <dt>{t('pg.graph.connections')}</dt><dd className="num">{graph?.links.filter((l) => (l.source as GNode).id === selected.id || (l.target as GNode).id === selected.id).length}</dd>
               </dl>
               <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
-                {selected.kind === 'session' && <button className="btn sm" onClick={() => nav('sessions', { id: selected.id.slice(8) })}>Open session</button>}
-                {selected.kind === 'session' && <button className="btn sm" onClick={() => nav('graph', { session_id: selected.id.slice(8) })}>Focus</button>}
-                {selected.kind === 'agent' && <button className="btn sm" onClick={() => nav('graph', { agent_id: selected.id.slice(6) })}>Focus agent</button>}
-                {selected.kind === 'command' && <button className="btn sm" onClick={() => nav('commands', { search: selected.id.slice(8) })}>Find commands</button>}
+                {selected.kind === 'session' && <button className="btn sm" onClick={() => nav('sessions', { id: selected.id.slice(8) })}>{t('pg.graph.open_session')}</button>}
+                {selected.kind === 'session' && <button className="btn sm" onClick={() => nav('graph', { session_id: selected.id.slice(8) })}>{t('pg.graph.focus')}</button>}
+                {selected.kind === 'agent' && <button className="btn sm" onClick={() => nav('graph', { agent_id: selected.id.slice(6) })}>{t('pg.graph.focus_agent')}</button>}
+                {selected.kind === 'command' && <button className="btn sm" onClick={() => nav('commands', { search: selected.id.slice(8) })}>{t('pg.graph.find_commands')}</button>}
               </div>
             </div>
           </div>
@@ -111,7 +111,7 @@ function ForceGraph({ nodes, links, onSelect, selected }: { nodes: GNode[]; link
   };
 
   return (
-    <svg ref={svgRef} role="img" aria-label="Agent relationship graph"
+    <svg ref={svgRef} role="img" aria-label={t('pg.graph.agent_relationship_graph')}
       onWheel={(e) => {
         const r = svgRef.current!.getBoundingClientRect();
         const k = Math.min(4, Math.max(0.2, view.k * Math.exp(-e.deltaY * 0.0015)));

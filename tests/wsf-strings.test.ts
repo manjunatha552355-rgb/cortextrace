@@ -1,38 +1,40 @@
-// WS-F strings rule: every user-visible string in the pages WS-F owns goes through t() (src/renderer/ui/strings.ts).
-// Heuristic (documented, deliberately simple, line based; no JSX parser):
+// WS-F strings rule: every user-visible string in every desktop page (src/renderer/pages/*.tsx) goes through t()
+// (src/renderer/ui/strings.ts and strings-pages.ts). Heuristic (documented, deliberately simple, line based; no JSX parser):
 //   1. JSX text: a run of text between `>` and `<` on one line that contains a word of 2+ letters.
 //   2. Attributes aria-label, title, placeholder, alt, aria-description, sub, label, hint, desc given a literal ("..." or {'...'}) containing a letter.
-//      Text that starts with : ? ) & | , ; or ends with ` ?`, `&&`, `||` is JS between two elements, not copy.
-//      Text that starts with : ? ) & | , ; or ends with ` ?`, `&&`, `||` is JS between two elements, not copy.
-//   3. `|| '...'`-style literals are NOT checked, nor are data tables (labels in objects): those need review.
-// Text inside {...} expressions is skipped, as are comments. Allow-list: single-word technical tokens in MONO_OK.
+//   3. Quoted literals that start like a sentence or a label ('Running', 'Verify now'), anywhere in the line: option labels, ternaries,
+//      object tables, return values. Not flagged: the right side of ===, !== and case, string-method arguments, IPC channel names.
+//   Text that starts with : ? ) & | , ; or ends with ` ?`, `&&`, `||` is JS between two elements, not copy.
+//   Escape hatch for text that is data, not UI (sample config or policy content): put `// i18n-ok: <why>` on the same line.
+// Not checked: template literals with English words, and text inside {...} expressions other than quoted literals (review those).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-// Pages WS-F added are checked whole. Pages it only edited are checked in the region it owns: [start, end) markers.
-export const OWNED_PAGES = ['home', 'incident', 'live', 'policy-builder', 'reports', 'health-check', 'help'];
-export const OWNED_REGIONS: [file: string, start: string, end: string][] = [
-  ['gate', 'function DecisionControls', 'export function DecisionsPage'], // held-action controls and the approval inbox page
-  ['settings', 'function Display(', 'const RowLabel'], // display preferences (density, shortcuts, language)
-  ['settings', "<Row label={t('settings.appearance')}", '<Display kind="language" /></Row>'], // appearance, density, shortcuts, language rows
-  ['settings', '{step === 3 &&', '\n      </div>\n    </div>'], // onboarding self-test step
-];
-const MONO_OK = new Set<string>([]);
+const PAGES = join(import.meta.dirname, '..', 'src', 'renderer', 'pages');
+export const OWNED_PAGES = readdirSync(PAGES).filter((f) => f.endsWith('.tsx')).map((f) => f.replace('.tsx', '')).sort();
+const SKIP_BEFORE = /(===|!==|==|!=|\bcase|\.includes\(|\.startsWith\(|\.endsWith\(|\.split\(|\.replace\(|\.indexOf\(|\.getItem\(|\.setItem\(|\.removeItem\(|\.querySelector\(|\.localeCompare\(|\bkey:|\binvoke\(|\buseQuery\(|\bmutate\(|\bnav\(|\bset\w+\(|\bcreateElement\()\s*$/;
 
 export function inlineLiterals(src: string): string[] {
   const out: string[] = [];
   src.split(/\r?\n/).forEach((raw, i) => {
-    const line = raw.replace(/\/\/.*$/, '').replace(/\{\/\*.*?\*\/\}/g, '');
-    if (/^\s*(import|export type|\*|\/\*)/.test(line)) return;
+    if (/i18n-ok/.test(raw)) return;
+    const line = raw.replace(/\/\/.*$/, '').replace(/\{\/\*.*?\*\/\}/g, '').replace(/=>/g, '')
+      .replace(/\b(invoke|useQuery|Promise|Array|Record|useState|Map|Set|useRef|mutate|Omit|Partial)<[^()]*?>/g, '$1'); // generics and arrows are not tags
+    if (/^\s*(import|export type|type |interface|\*|\/\*)/.test(line)) return;
     for (const m of line.matchAll(/>([^<>{}=]*?)(?=<)/g)) {
       const txt = m[1]!.trim();
-      if (/[A-Za-z]{2,}/.test(txt) && !MONO_OK.has(txt) && !/^[:?)&|,;]/.test(txt) && !/&&|\|\||;|=>/.test(txt) &&!/\s(\?|&&|\|\|)$/.test(txt)) out.push(`${i + 1}: text "${txt}"`);
+      if (/[A-Za-z]{2,}/.test(txt) && !/^[:?)&|,;]/.test(txt) && !/&&|\|\||;|=>/.test(txt) && !/\s(\?|&&|\|\|)$/.test(txt)) out.push(`${i + 1}: text "${txt}"`);
     }
     for (const m of line.matchAll(/\b(aria-label|title|placeholder|alt|aria-description|sub|label|hint|desc)=(?:"([^"]*)"|\{'([^']*)'\})/g)) {
       const v = m[2] ?? m[3] ?? '';
       if (/[A-Za-z]/.test(v)) out.push(`${i + 1}: ${m[1]} "${v}"`);
+    }
+    for (const m of line.matchAll(/'([A-Z][a-z][^'\\\n]*)'/g)) {
+      const before = line.slice(0, m.index);
+      if (SKIP_BEFORE.test(before) || /\w$/.test(before) || (before.match(/'/g) ?? []).length % 2 === 1) continue;
+      out.push(`${i + 1}: literal '${m[1]}'`);
     }
   });
   return out;
@@ -43,22 +45,21 @@ test('heuristic catches inline text and attributes, accepts t()', () => {
   assert.equal(inlineLiterals('<h1>Hello there</h1>').length, 1);
   assert.equal(inlineLiterals('<button aria-label="Close">{t(\'x.y\')}</button>').length, 1);
   assert.equal(inlineLiterals('<span>{n}</span> · <b>{m}</b>').length, 0);
+  assert.equal(inlineLiterals("options={[{ id: 'a', label: 'Running' }]}").length, 1, 'label in a data table');
+  assert.equal(inlineLiterals("{ok ? 'Verify now' : t('x.y')}").length, 1, 'ternary result');
+  assert.equal(inlineLiterals("if (e.key === 'Enter') go();").length, 0, 'comparison operand');
+  assert.equal(inlineLiterals("const a = { name: 'Sample' }; // i18n-ok: sample data").length, 0, 'explicit escape hatch');
+  assert.equal(inlineLiterals("invoke<Promise<void>>('x'); const f = (a: number) => a > 1 ? 2 : 3; <b>{x}</b>").length, 0, 'generics and arrows');
 });
 
-const page = (p: string) => readFileSync(join(import.meta.dirname, '..', 'src', 'renderer', 'pages', `${p}.tsx`), 'utf8');
+test('every page is covered', () => {
+  assert.ok(OWNED_PAGES.length >= 17, `found ${OWNED_PAGES.join(', ')}`);
+  for (const p of ['home', 'incident', 'live', 'policy-builder', 'reports', 'report-settings', 'health-check', 'help', 'agents', 'gate', 'settings', 'threats', 'audit']) assert.ok(OWNED_PAGES.includes(p), p);
+});
 
 for (const p of OWNED_PAGES) {
   test(`page ${p}.tsx has no inline user-visible English`, () => {
-    const bad = inlineLiterals(page(p));
-    assert.deepEqual(bad, [], `move these to src/renderer/ui/strings.ts: ${bad.join(' | ')}`);
-  });
-}
-for (const [p, a, b] of OWNED_REGIONS) {
-  test(`WS-F region of ${p}.tsx has no inline user-visible English`, () => {
-    const src = page(p).replace(/\r\n/g, '\n');
-    const i = src.indexOf(a), j = src.indexOf(b, i);
-    assert.ok(i >= 0 && j > i, 'region markers exist');
-    const bad = inlineLiterals(src.slice(i, j));
-    assert.deepEqual(bad, [], `move these to src/renderer/ui/strings.ts: ${bad.join(' | ')}`);
+    const bad = inlineLiterals(readFileSync(join(PAGES, `${p}.tsx`), 'utf8'));
+    assert.deepEqual(bad, [], `move these to src/renderer/ui/strings-pages.ts (or strings.ts): ${bad.join(' | ')}`);
   });
 }

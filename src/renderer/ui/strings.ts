@@ -1,12 +1,14 @@
 // i18n-ready string externalisation for @cortextrace/ui (global UI rules: English first, Hindi and Kannada planned).
 // Shared components take every user-visible string from a catalogue; apps add their own keys the same way.
 // Pure TypeScript.
+import { PAGE_STRINGS } from './strings-pages.ts';
 
 export const LOCALES = ['en', 'hi', 'kn'] as const;
 export type Locale = (typeof LOCALES)[number];
 
 /** English catalogue: the key set every other locale must provide (missing keys fall back to English). */
 export const STRINGS_EN = {
+  ...PAGE_STRINGS,
   'state.loading': 'Loading…',
   'state.empty.title': 'Nothing here yet',
   'state.error.title': 'Something went wrong',
