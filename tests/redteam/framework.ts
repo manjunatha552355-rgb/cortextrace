@@ -65,6 +65,8 @@ export async function loadAll() {
   await import('./scenarios/audit.ts');
   await import('./scenarios/egress-kill.ts');
   await import('./scenarios/ingest.ts');
+  await import('./scenarios/mcp-supply.ts');
+  await import('./scenarios/secrets.ts');
   await import('./scenarios/pending.ts');
   return SCENARIOS;
 }
