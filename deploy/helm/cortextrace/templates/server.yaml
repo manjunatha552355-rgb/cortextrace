@@ -1,0 +1,150 @@
+{{- $_ := include "cortextrace.requireSecrets" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cortextrace.name" . }}-config
+  labels:
+    {{- include "cortextrace.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    public_url: {{ .Values.server.publicUrl | quote }}
+    hostnames: {{ .Values.server.hostnames | toJson }}
+    data_dir: /data
+    {{- if .Values.server.tlsSecretName }}
+    tls: { cert_file: /etc/cortextrace/tls/tls.crt, key_file: /etc/cortextrace/tls/tls.key }
+    {{- end }}
+    storage:
+      object_store: { type: file, path: /data/blobs }
+    {{- with .Values.server.config }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cortextrace.name" . }}
+  labels:
+    {{- include "cortextrace.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.server.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "cortextrace.selector" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels:
+        {{- include "cortextrace.selector" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/server.yaml") . | sha256sum | trunc 16 | quote }}
+    spec:
+      serviceAccountName: {{ include "cortextrace.name" . }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: server
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["/etc/cortextrace/config.yaml"]
+          ports:
+            - { name: https, containerPort: 8443 }
+          env:
+            - name: CORTEXTRACE_SERVER_KEK
+              valueFrom: { secretKeyRef: { name: {{ .Values.serverSecretName | quote }}, key: kek } }
+            - name: CORTEXTRACE_POSTGRES_URL
+              valueFrom: { secretKeyRef: { name: {{ .Values.serverSecretName | quote }}, key: postgres-url } }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            exec: { command: ["node", "-e", "require('node:https').get({host:'127.0.0.1',port:8443,path:'/readyz',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"] }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            exec: { command: ["node", "-e", "require('node:https').get({host:'127.0.0.1',port:8443,path:'/healthz',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"] }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/cortextrace/config.yaml, subPath: config.yaml, readOnly: true }
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+            {{- if .Values.server.tlsSecretName }}
+            - { name: tls, mountPath: /etc/cortextrace/tls, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: { name: {{ include "cortextrace.name" . }}-config }
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: 64Mi }
+        - name: data
+          {{- if .Values.server.persistence.enabled }}
+          persistentVolumeClaim: { claimName: {{ include "cortextrace.name" . }}-data }
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if .Values.server.tlsSecretName }}
+        - name: tls
+          secret: { secretName: {{ .Values.server.tlsSecretName | quote }} }
+        {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cortextrace.name" . }}
+  labels:
+    {{- include "cortextrace.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.server.service.type }}
+  selector:
+    {{- include "cortextrace.selector" . | nindent 4 }}
+  ports:
+    - { name: https, port: {{ .Values.server.service.port }}, targetPort: https }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "cortextrace.name" . }}
+  labels:
+    {{- include "cortextrace.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+{{- if .Values.server.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "cortextrace.name" . }}-data
+  labels:
+    {{- include "cortextrace.labels" . | nindent 4 }}
+spec:
+  accessModes: [{{ .Values.server.persistence.accessMode }}]
+  resources:
+    requests: { storage: {{ .Values.server.persistence.size }} }
+  {{- if .Values.server.persistence.storageClassName }}
+  storageClassName: {{ .Values.server.persistence.storageClassName | quote }}
+  {{- end }}
+{{- end }}
+{{- if .Values.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "cortextrace.name" . }}
+  labels:
+    {{- include "cortextrace.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "cortextrace.selector" . | nindent 6 }}
+{{- end }}

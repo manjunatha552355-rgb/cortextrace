@@ -1,15 +1,20 @@
 // Fleet server entry point: node server/main.ts [config.yaml]
 // Needs CORTEXTRACE_SERVER_KEK (base64, 32 bytes) and storage.postgres_url (or storage.pglite_dir for evaluation only).
+import { readFileSync } from 'node:fs';
 import { loadServerConfig } from './config.ts';
 import { Db, pgDriver, pgliteDriver } from './db.ts';
 import { createFleetServer } from './server.ts';
 
 const cfg = loadServerConfig(process.argv[2] ?? null);
-const kekB64 = process.env[cfg.kek_env];
+// a secret comes from the environment or, as in containers, from the file named by <NAME>_FILE
+const secret = (name: string) => (process.env[name] ?? (process.env[`${name}_FILE`] ? readFileSync(process.env[`${name}_FILE`]!, 'utf8').trim() : undefined));
+const kekB64 = secret(cfg.kek_env);
 if (!kekB64) throw new Error(`set ${cfg.kek_env} to a base64 32-byte key-encryption key (e.g. openssl rand -base64 32)`);
 const kek = Buffer.from(kekB64, 'base64');
+// the database URL carries the password: it comes from the environment (a secret), never from config.yaml in an image or chart
+const pgUrl = secret('CORTEXTRACE_POSTGRES_URL') ?? cfg.storage.postgres_url;
 let driver;
-if (cfg.storage.postgres_url) driver = await pgDriver(cfg.storage.postgres_url);
+if (pgUrl) driver = await pgDriver(pgUrl);
 else if (cfg.storage.pglite_dir) {
   const { PGlite } = await import('@electric-sql/pglite');
   driver = pgliteDriver(new PGlite(cfg.storage.pglite_dir, { parsers: { 20: Number } } as never) as never);
