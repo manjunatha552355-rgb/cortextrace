@@ -1179,4 +1179,7 @@ export const PAGE_STRINGS = {
   'confirm.endpoint_remove_label': 'Remove endpoint',
   'cta.refresh': 'Refresh',
   'cta.refreshed': 'Refreshed.',
+  'pg.settings.files_user_only': 'Database, tokens and config files are created readable by your user only (POSIX); on Windows they live in your profile.',
+  'pg.settings.for_example': ', for example ',
+  'pg.supply.add_feed': 'Add feed',
 } as const;

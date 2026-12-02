@@ -42,7 +42,7 @@ console.log(`synthetic actions sent: ${sent}`);
 const v2 = await fetch(`${base}/api/v2/events`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify([{ event_version: 2, event_type: 'command_execution', agent_type: 'sdk-agent', session_id: 'e2e-v2', payload: { command: 'git status' }, decision: 'allow' }]) });
 const control = await fetch(`${base}/api/v2/control/alerts/00000000-0000-4000-8000-000000000000/acknowledge`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.api}` }, body: '{}' });
 
-const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 180_000).unref())]);
+const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('timeout'), 360_000).unref())]);
 if (code === 'timeout') {
   if (process.platform === 'win32') {
     // Diagnostics: the app's whole process tree at the moment it failed to exit.

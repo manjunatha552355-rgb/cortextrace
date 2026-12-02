@@ -27,9 +27,9 @@ function NumberField({ value, onCommit, min, max, suffix }: { value: number; onC
   return <><input className="input num" aria-label={label} style={{ width: 100 }} type="number" min={min} max={max} value={v} onChange={(e) => setV(e.target.value)} onBlur={() => { const n = Number(v); if (Number.isFinite(n) && n !== value) onCommit(n); }} />{suffix && <span className="muted">{suffix}</span>}</>;
 }
 
-function ListField({ value, onCommit, placeholder }: { value: string[]; onCommit: (v: string[]) => void; placeholder?: string }) {
+function ListField({ value, onCommit, placeholder, label }: { value: string[]; onCommit: (v: string[]) => void; placeholder?: string; label: string }) {
   const [text, setText] = useState(value.join('\n'));
-  return <textarea className="input" style={{ width: '100%', minHeight: 110 }} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} onBlur={() => onCommit(text.split('\n').map((s) => s.trim()).filter(Boolean))} spellCheck={false} />;
+  return <textarea className="input" style={{ width: '100%', minHeight: 110 }} placeholder={placeholder} aria-label={label} value={text} onChange={(e) => setText(e.target.value)} onBlur={() => onCommit(text.split('\n').map((s) => s.trim()).filter(Boolean))} spellCheck={false} />;
 }
 
 const TABS = [
@@ -83,11 +83,11 @@ export function SettingsPage({ route, nav }: PageProps) {
             <li>{t('pg.settings.secret_redaction_for_api_keys')}</li>
             <li>{t('pg.settings.file_contents_are_never_stored')}</li>
             <li>{t('pg.settings.no_telemetry_account_or_network')}</li>
-            <li>Database, tokens and config files are created readable by your user only (POSIX); on Windows they live in your profile.</li>
+            <li>{t('pg.settings.files_user_only')}</li>
           </ul>
           <div className="section-title">{t('pg.settings.custom_redaction_patterns')}</div>
-          <div className="dim" style={{ fontSize: 12, marginBottom: 6 }}>{t('pg.settings.one_per_line_as')} <span className="mono">label=regex</span>, for example <span className="mono">employee_id=EMP-\d{'{6}'}</span>.</div>
-          <ListField value={c.privacy.custom_patterns.map((p: any) => `${p.label}=${p.regex}`)} onCommit={(lines) => void update({ privacy: { custom_patterns: lines.filter((l) => l.includes('=')).map((l) => ({ label: l.slice(0, l.indexOf('=')), regex: l.slice(l.indexOf('=') + 1) })) } })} />
+          <div className="dim" style={{ fontSize: 12, marginBottom: 6 }}>{t('pg.settings.one_per_line_as')} <span className="mono">label=regex</span>{t('pg.settings.for_example')}<span className="mono">employee_id=EMP-\d{'{6}'}</span>.</div>
+          <ListField label={t('pg.settings.custom_redaction_patterns')} value={c.privacy.custom_patterns.map((p: any) => `${p.label}=${p.regex}`)} onCommit={(lines) => void update({ privacy: { custom_patterns: lines.filter((l) => l.includes('=')).map((l) => ({ label: l.slice(0, l.indexOf('=')), regex: l.slice(l.indexOf('=') + 1) })) } })} />
         </Card>
       )}
       {tab === 'detection' && (
@@ -101,8 +101,8 @@ export function SettingsPage({ route, nav }: PageProps) {
           <Card title={t('pg.settings.behavioral_detection')}>
             <Row label={t('pg.settings.mass_file_modification')} desc={t('pg.settings.file_changes_by_one_session')}><NumberField value={c.detection.mass_file_threshold} min={5} onCommit={(v) => void update({ detection: { mass_file_threshold: v } })} suffix="changes in" /><NumberField value={c.detection.mass_file_window_sec} min={5} onCommit={(v) => void update({ detection: { mass_file_window_sec: v } })} suffix="seconds" /></Row>
             <Row label={t('pg.settings.activity_anomaly')} desc={t('pg.settings.standard_deviations_above_an_agent')}><NumberField value={c.detection.anomaly_z} min={1} onCommit={(v) => void update({ detection: { anomaly_z: v } })} suffix="σ" /></Row>
-            <Row label={t('pg.settings.network_allowlist')} desc={t('pg.settings.destinations_never_flagged_as_unexpected')}><ListField value={c.detection.network_allowlist} onCommit={(v) => void update({ detection: { network_allowlist: v } })} /></Row>
-            <Row label={t('pg.settings.known_mcp_servers')} desc={t('pg.settings.in_addition_to_servers_found')}><ListField value={c.detection.known_mcp_servers} onCommit={(v) => void update({ detection: { known_mcp_servers: v } })} placeholder={t('pg.settings.github')} /></Row>
+            <Row label={t('pg.settings.network_allowlist')} desc={t('pg.settings.destinations_never_flagged_as_unexpected')}><ListField label={t('pg.settings.network_allowlist')} value={c.detection.network_allowlist} onCommit={(v) => void update({ detection: { network_allowlist: v } })} /></Row>
+            <Row label={t('pg.settings.known_mcp_servers')} desc={t('pg.settings.in_addition_to_servers_found')}><ListField label={t('pg.settings.known_mcp_servers')} value={c.detection.known_mcp_servers} onCommit={(v) => void update({ detection: { known_mcp_servers: v } })} placeholder={t('pg.settings.github')} /></Row>
           </Card>
           <div style={{ height: 14 }} />
           <Card title={t('pg.settings.alerts')}>
