@@ -197,6 +197,14 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       }
     }
   };
+  // Regression (M3 gate, run 12): capture must work while the window is covered or minimized, as when the owner keeps
+  // working during an e2e streak. Chromium stops painting occluded/minimized windows unless e2e mode turns that off.
+  await wait(1000);
+  w.minimize();
+  await wait(1500);
+  await shot('00-window-minimized');
+  w.restore();
+  progress('minimized capture ok');
   const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings').split(',');
   await wait(2500);
   await shot('00-onboarding');
