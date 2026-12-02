@@ -19,6 +19,10 @@ interface SessionState {
   touched: number;
 }
 
+/** Extra detection layers registered by other components (Sigma rules, email correlation, accounts: WS-E). */
+export type ExtDetection = Pick<Detection, 'rule_id' | 'rule_name' | 'severity' | 'dimension' | 'classification' | 'reason' | 'recommended_action'> & Partial<Detection>;
+export type DetectorExtension = (e: AgentEvent, push: (d: ExtDetection) => void) => void;
+
 export interface DetectOutput {
   detections: Detection[];
   /** policies in require_approval mode that matched; used by hook handlers to return "ask" */
@@ -40,6 +44,7 @@ export class Detector {
   private seenDest = new Set<string>();
   private seenMcp = new Set<string>();
   private knownMcpNames = new Set<string>();
+  readonly extensions: DetectorExtension[] = [];
 
   private store: Store;
   private config: () => Config;
@@ -123,6 +128,16 @@ export class Detector {
     // 4. anomaly / first-seen
     this.rateAnomaly(e, cfg, make);
     this.firstSeen(e, cfg, make);
+
+    // 5. extensions (WS-E); a failing extension never breaks the pipeline
+    for (const x of this.extensions) {
+      try {
+        x(e, (d) => {
+          if (disabled.has(d.rule_id)) return;
+          out.push({ detection_id: randomUUID(), timestamp: e.timestamp, agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, event_id: e.event_id, confidence: 1, related_event_ids: [], ...d, evidence: (d.evidence ?? []).map((v) => v.slice(0, 300)) });
+        });
+      } catch { /* counted by the caller's metrics via missing detections; extensions are isolated */ }
+    }
 
     return { detections: out, approvals: matched.filter((p) => p.mode === 'require_approval') };
   }

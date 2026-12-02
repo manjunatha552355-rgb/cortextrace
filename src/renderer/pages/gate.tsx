@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtDateTime, fmtAgo, agentName } from '../lib.ts';
+import { SecretLifetime } from './secrets.tsx';
 import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage } from '../ui.tsx';
 
 export interface ApprovalRow {
@@ -68,6 +69,7 @@ function ActionView({ a }: { a: ApprovalRow }) {
       <div className="gate-head"><AgentChip type={a.agent_type} /><SevBadge s={a.severity} /><span className="dim">{KIND_LABEL[a.kind] ?? a.kind}</span></div>
       <pre className="json gate-target" data-testid="gate-target">{a.request.target}</pre>
       {a.request.workspace && <div className="dim mono" style={{ fontSize: 12 }}>in {a.request.workspace}</div>}
+      {a.kind === 'secret_request' && <SecretLifetime approvalId={a.approval_id} asked={Number(a.request.arguments.ttl_s) || 900} />}
     </>
   );
 }
