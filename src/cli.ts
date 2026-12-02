@@ -8,7 +8,8 @@ import { ConfigStore } from './core/config.ts';
 import { Store } from './storage/db.ts';
 import { AuditLog } from './storage/audit.ts';
 import { verifyAudit } from './core/remote-anchor.ts';
-import { shimCommand } from './supply/mcp.ts';
+// The MCP shim runs this file: the engine's default shim (EngineOptions.shim) reads CORTEXTRACE_CLI. A user value wins.
+process.env.CORTEXTRACE_CLI ??= import.meta.filename;
 
 const argv = process.argv.slice(2);
 const dashdash = argv.indexOf('--');
@@ -74,7 +75,7 @@ if (values.help) {
 }
 
 if (cmd === 'engine') {
-  const rt = await startRuntime({ dataDir, collectors: !values['no-collectors'], headless: true, shim: shimCommand(process.env, import.meta.filename) });
+  const rt = await startRuntime({ dataDir, collectors: !values['no-collectors'], headless: true });
   const c = rt.engine.cfg();
   console.log(`Cortextrace engine running
   data:   ${dataDir}

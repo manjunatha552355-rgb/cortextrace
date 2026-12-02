@@ -42,7 +42,7 @@ import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
 import { SupplyService } from '../supply/service.ts';
-import type { ShimCommand } from '../supply/mcp.ts';
+import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 
 export const VERSION = '0.1.0';
 const QUEUE_LIMIT = 50_000;
@@ -52,6 +52,8 @@ type Pending = EventInput & { agent_hint?: AgentHint; adapter_id?: string };
 
 export interface EngineOptions {
   dataDir: string;
+  /** how agents launch the MCP shim (shimCommand in supply/mcp.ts); null = not in this build; absent = CORTEXTRACE_CLI */
+  shim?: ShimCommand | null;
   /** disable OS collectors (tests, headless ingest-only) */
   collectors?: boolean;
   probe?: OsProbe;
@@ -68,8 +70,6 @@ export interface EngineOptions {
   supplyFetch?: (url: string, init?: RequestInit) => Promise<Response>;
   /** signature tool runner for agent identity checks (tests) */
   identityExec?: (file: string, args: string[]) => Promise<string>;
-  /** how agents launch the MCP shim, from the entry point (shimCommand in supply/mcp.ts); null = not in this build */
-  shim?: ShimCommand | null;
 }
 
 /** User-only local socket: Unix domain socket in a 0700 directory, or a named pipe on Windows. */
@@ -259,6 +259,7 @@ export class Engine extends EventEmitter {
     });
     this.supply = new SupplyService({
       store: this.store, cfg: () => this.cfg(), home: this.home, dataDir: opts.dataDir, deviceId: this.deviceId,
+      shim: opts.shim === undefined ? shimCommand(process.env, null) : opts.shim,
       audit: (a) => { this.audit.append(a); },
       alert: (ruleId, title, reason, severity, sessionId, agentType) => this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType),
       enqueue: (e) => this.enqueue(e as Pending),
@@ -266,7 +267,7 @@ export class Engine extends EventEmitter {
       warn: (c, m, meta) => this.log.warn(c, m, meta),
       stopped: () => this.stopped,
       learnedHosts: (t) => this.egress.learned(t).map((l) => l.host),
-      fetch: opts.supplyFetch, identityExec: opts.identityExec, shim: opts.shim,
+      fetch: opts.supplyFetch, identityExec: opts.identityExec,
     });
   }
 
