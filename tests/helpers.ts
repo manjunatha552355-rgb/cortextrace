@@ -13,7 +13,7 @@ export async function withEngine<T>(fn: (e: Engine, dir: string) => Promise<T> |
   const home = mkdtempSync(join(tmpdir(), 'ct-home-'));
   // tests never reach real registries or feeds: lookups fail as if offline unless a test injects a scripted fetcher
   // the shim as the CLI entry point would set it (tests run from source); pass shim: null to test a build without one
-  const engine = new Engine({ dataDir: dir, collectors: false, home, supplyFetch: async () => { throw new Error('offline (tests)'); }, shim: { command: 'node', args: [join(import.meta.dirname, '..', 'src', 'cli.ts')] }, ...opts });
+  const engine = new Engine({ dataDir: dir, collectors: false, home, managedConfig: null, supplyFetch: async () => { throw new Error('offline (tests)'); }, shim: { command: 'node', args: [join(import.meta.dirname, '..', 'src', 'cli.ts')] }, ...opts });
   try {
     return await fn(engine, dir);
   } finally {

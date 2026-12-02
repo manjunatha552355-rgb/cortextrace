@@ -26,5 +26,13 @@ export const CHANNELS = [
   // WS-D: consent (76 to 78), escalations (79), backups and legal holds (81)
   'consent.status', 'consent.give', 'consent.defer', 'consent.withdraw', 'consent.list', 'consent.export', 'notice.versions',
   'escalation.list', 'escalation.ack', 'escalation.resolve', 'backup.status', 'backup.run', 'backup.verify', 'hold.create', 'hold.release',
+  // WS-E: integrations (items 22 to 27, 47 to 51)
+  'rules.list', 'rules.detail', 'rules.import', 'rules.enable', 'rules.remove', 'coverage.attack',
+  'siem.list', 'siem.save', 'siem.remove', 'siem.test', 'siem.replay', 'siem.dlq', 'siem.retry',
+  'connector.list', 'connector.save', 'connector.remove', 'connector.test', 'connector.sync',
+  'identity.users', 'identity.user', 'identity.revoke',
+  'notify.routes', 'notify.route_save', 'notify.route_remove', 'notify.deliveries', 'notify.retry', 'notify.send_test',
+  'posture', 'labels.list', 'labels.save', 'labels.remove', 'mdm.devices', 'mdm.deploy', 'deploy.packages',
+  'ai.list', 'ai.scan', 'ai.approve', 'ai.shadow', 'workloads', 'accounts.sessions',
 ] as const;
 export type Channel = (typeof CHANNELS)[number];

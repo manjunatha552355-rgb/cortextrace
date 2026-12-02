@@ -56,6 +56,8 @@ export interface GateDeps {
   decided?: (req: ActionRequest, r: GateResult) => void;
   /** engine-assigned data classification of the action's target (item 16, contract C-5) */
   classify?: (req: ActionRequest) => DataClass | null;
+  /** extra rule hits from engine components (identity risk, account type, labels, mail correlation: WS-E); must be fast and never throw */
+  extraHits?: (e: AgentEvent) => { rule_id: string; name: string; severity: Severity; reason: string }[];
 }
 
 export interface GateFinding { rule_id: string; name: string; severity: Severity; reason: string; decision?: Decision; /** raise the action's severity by one level (tainted session, item 14) */ raise?: boolean }
@@ -151,7 +153,7 @@ export class Gate {
     // An async check (registry lookup) may outlive engine shutdown: the store is closed, so nothing is recorded.
     if (this.closed) return this.shuttingDown();
     const findingSet = new Set<unknown>(findings);
-    const hits = [...this.rules(ev), ...findings];
+    const hits = [...this.rules(ev), ...findings, ...(() => { try { return this.d.extraHits?.(ev) ?? []; } catch { return []; } })()];
     // item 5 (M2b-1): a secret is the most sensitive thing an agent can ask for. HIGH by default: held in ask_on_risky
     // and enforce, recorded (would_decision ask) in observe. Disabling it goes through detection.disabled_rules (audited).
     if (req.kind === 'secret_request' && !cfg.detection.disabled_rules.includes('secret.request')) {

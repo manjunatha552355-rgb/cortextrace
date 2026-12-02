@@ -315,11 +315,13 @@ export class SupplyService {
     try {
       // item 16: file and repo events carry the classification
       if (FILE_EVENTS.has(e.event_type) && typeof p.path === 'string') {
-        const c = this.classifier.classify(p.path);
-        e.classification = c.label;
-        if (e.session_id && labelRank(c.label) >= labelRank('confidential')) {
+        // The stricter label wins: a DLP label set earlier (item 48, WS-E) is never lowered by a path rule.
+        const ruled = this.classifier.classify(p.path).label;
+        const label = e.classification ? maxLabel(e.classification, ruled) : ruled;
+        e.classification = label;
+        if (e.session_id && labelRank(label) >= labelRank('confidential')) {
           const prev = this.sessionLabels.get(e.session_id);
-          if (!prev || labelRank(c.label) >= labelRank(prev.label)) this.sessionLabels.set(e.session_id, { label: maxLabel(c.label, prev?.label ?? 'public'), path: p.path, at: Date.now() });
+          if (!prev || labelRank(label) >= labelRank(prev.label)) this.sessionLabels.set(e.session_id, { label: maxLabel(label, prev?.label ?? 'public'), path: p.path, at: Date.now() });
           if (this.sessionLabels.size > 5000) this.sessionLabels.delete(this.sessionLabels.keys().next().value!);
         }
       }

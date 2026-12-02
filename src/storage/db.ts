@@ -257,6 +257,74 @@ export const MIGRATIONS: string[] = [
    );
    CREATE TRIGGER ws_d_audit_cuts_no_update BEFORE UPDATE ON ws_d_audit_cuts BEGIN SELECT RAISE(ABORT, 'audit cuts are append-only'); END;
    CREATE TRIGGER ws_d_audit_cuts_no_delete BEFORE DELETE ON ws_d_audit_cuts BEGIN SELECT RAISE(ABORT, 'audit cuts are append-only'); END;`,
+  // ---------- WS-E (items 22 to 27, 47 to 51): integrations. Tables prefixed wse_; the integrator may renumber this block. ----------
+  `CREATE TABLE wse_export_destinations (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+     cursor INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', lag_s REAL NOT NULL DEFAULT 0, last_error TEXT,
+     last_sent_at INTEGER, sent_total INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE wse_export_dlq (
+     id INTEGER PRIMARY KEY, destination_id TEXT NOT NULL, event_id TEXT NOT NULL, record TEXT NOT NULL, error TEXT NOT NULL,
+     attempts INTEGER NOT NULL, created_at INTEGER NOT NULL
+   );
+   CREATE INDEX ix_wse_dlq_dest ON wse_export_dlq(destination_id, id);
+   CREATE TABLE wse_rules (
+     rule_id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, level TEXT NOT NULL, yaml TEXT NOT NULL,
+     attack_ids TEXT NOT NULL, atlas_ids TEXT NOT NULL, owasp_ids TEXT NOT NULL, status TEXT NOT NULL, problems TEXT NOT NULL, field_map TEXT NOT NULL DEFAULT '{}',
+     version INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE wse_connectors (
+     id TEXT PRIMARY KEY, kind TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+     status TEXT NOT NULL DEFAULT 'new', last_error TEXT, last_sync INTEGER, cursor TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE wse_identity_users (
+     provider_id TEXT NOT NULL, idp_id TEXT NOT NULL, email TEXT NOT NULL, display_name TEXT NOT NULL, manager_id TEXT, groups TEXT NOT NULL,
+     active INTEGER NOT NULL, account_kind TEXT NOT NULL, risk_level TEXT, last_sync INTEGER NOT NULL, PRIMARY KEY (provider_id, idp_id)
+   );
+   CREATE INDEX ix_wse_idu_email ON wse_identity_users(email);
+   CREATE TABLE wse_identity_signals (
+     signal_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, idp_user_id TEXT NOT NULL, email TEXT, kind TEXT NOT NULL, outcome TEXT NOT NULL,
+     risk_level TEXT NOT NULL, ip TEXT, country TEXT, app TEXT, at INTEGER NOT NULL
+   );
+   CREATE INDEX ix_wse_ids_email ON wse_identity_signals(email, at);
+   CREATE TABLE wse_routing_rules (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, match TEXT NOT NULL, channel_ids TEXT NOT NULL, digest INTEGER NOT NULL DEFAULT 0,
+     enabled INTEGER NOT NULL DEFAULT 1, priority INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE wse_deliveries (
+     id TEXT PRIMARY KEY, alert_id TEXT NOT NULL, channel_id TEXT NOT NULL, status TEXT NOT NULL, external_ref TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+     last_error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, message TEXT, severity TEXT, next_attempt INTEGER NOT NULL DEFAULT 0, UNIQUE (alert_id, channel_id)
+   );
+   CREATE INDEX ix_wse_deliveries_ts ON wse_deliveries(created_at);
+   CREATE TABLE wse_approval_tokens (
+     token_id TEXT PRIMARY KEY, approval_id TEXT NOT NULL, action TEXT NOT NULL, approvers TEXT NOT NULL, expires_at INTEGER NOT NULL,
+     used_at INTEGER, used_by TEXT
+   );
+   CREATE INDEX ix_wse_tokens_approval ON wse_approval_tokens(approval_id);
+   CREATE TABLE wse_posture_snapshots (
+     id INTEGER PRIMARY KEY, scope TEXT NOT NULL, score REAL, factors TEXT NOT NULL, computed_at INTEGER NOT NULL, weights_version INTEGER NOT NULL
+   );
+   CREATE INDEX ix_wse_posture ON wse_posture_snapshots(scope, computed_at);
+   CREATE TABLE wse_label_mappings (
+     source TEXT NOT NULL, external_label_id TEXT NOT NULL, external_name TEXT NOT NULL, classification TEXT NOT NULL,
+     created_at INTEGER NOT NULL, created_by TEXT NOT NULL, PRIMARY KEY (source, external_label_id)
+   );
+   CREATE TABLE wse_inventory_items (
+     device_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, vendor TEXT, version TEXT, category TEXT NOT NULL, ai TEXT NOT NULL,
+     approval TEXT NOT NULL DEFAULT 'unreviewed', path TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (device_id, kind, name)
+   );
+   CREATE TABLE wse_mdm_devices (
+     device_key TEXT PRIMARY KEY, connector_id TEXT NOT NULL, mdm_id TEXT NOT NULL, serial TEXT, hostname TEXT NOT NULL, os TEXT NOT NULL, os_version TEXT NOT NULL,
+     owner_email TEXT, compliant INTEGER, managed INTEGER NOT NULL, last_check_in INTEGER, synced_at INTEGER NOT NULL
+   );
+   CREATE TABLE wse_workloads (
+     workload_id TEXT PRIMARY KEY, kind TEXT NOT NULL, provider TEXT NOT NULL, repo TEXT, namespace TEXT, image_digest TEXT, run_id TEXT,
+     started_at INTEGER NOT NULL, last_seen INTEGER NOT NULL
+   );
+   ALTER TABLE sessions ADD COLUMN user_id TEXT;
+   ALTER TABLE sessions ADD COLUMN agent_account TEXT;
+   ALTER TABLE sessions ADD COLUMN account_type TEXT;`,
+  // ---------- end WS-E ----------
 ];
 
 export interface EventQuery {

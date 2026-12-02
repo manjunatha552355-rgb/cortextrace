@@ -119,7 +119,58 @@ export const configSchema = z.object({
   export: z.object({
     otlp_endpoint: z.string().url().nullable().default(null),
     otlp_headers: z.record(z.string(), z.string()).default({}),
+    /** item 23: SIEM export batch size and the lag (seconds) that raises an alert */
+    batch_size: z.number().int().min(1).max(5000).default(500),
+    max_lag_alert_s: z.number().int().min(10).max(86400).default(300),
   }).prefault({}),
+  // ---------- WS-E (items 22 to 27, 47 to 51) ----------
+  /** item 24: signed rule packs from the project (item 36) */
+  rules: z.object({ auto_update: z.boolean().default(true) }).prefault({}),
+  /** item 25: IdP sync; connectors are read-only unless a connector enables write_scopes */
+  identity: z.object({
+    /** item 13 (WS-B): refuse agents whose binary is unsigned; WS-E keys below are IdP correlation (items 25, 51) */
+    block_unsigned: z.boolean().default(false),
+    sync_interval_h: z.number().min(1).max(168).default(24),
+    /** a suspicious sign-in followed within this window by cloud-token use in an agent session is one incident */
+    signal_window_s: z.number().int().min(60).max(86400).default(3600),
+  }).prefault({}),
+  /** item 26: notification routing */
+  notify: z.object({
+    console_url: z.url({ protocol: /^https$/ }).nullable().default(null),
+    quiet_hours: z.object({ start: z.number().int().min(0).max(23).nullable().default(null), end: z.number().int().min(0).max(23).nullable().default(null) }).prefault({}),
+    digest_interval_min: z.number().int().min(5).max(1440).default(60),
+    /** external ids (Slack user ids, Teams AAD object ids) allowed to press chat buttons; empty = nobody (fail closed) */
+    chat_approvers: z.array(z.string().max(200)).max(200).default([]),
+  }).prefault({}),
+  /** item 27: per-factor weight overrides, clamped to documented bounds (src/integrations/posture.ts) */
+  posture: z.object({ weights: z.record(z.string().max(64), z.number().min(0).max(100)).default({}) }).prefault({}),
+  /** item 47 */
+  email: z.object({
+    correlation_window_s: z.number().int().min(30).max(86400).default(600),
+    external_domains_policy: z.enum(['allow', 'ask', 'deny']).default('ask'),
+    /** destinations (host globs) that may receive mail-derived data: the tenant's own apps */
+    allowed_destinations: z.array(z.string().max(253)).max(500).default([]),
+  }).prefault({}),
+  /** item 48 */
+  labels: z.object({
+    sources: z.object({ purview: z.boolean().default(true), sidecar: z.boolean().default(true) }).prefault({}),
+    /** approved internal LLM endpoints (host globs) that may receive labelled data */
+    internal_llm_hosts: z.array(z.string().max(253)).max(200).default([]),
+    /** classifications that may only go to internal_llm_hosts */
+    block_public_llm_for: z.array(z.enum(['public', 'internal', 'confidential', 'restricted'])).default(['restricted']),
+  }).prefault({}),
+  /** item 50 */
+  inventory: z.object({ scan_interval_h: z.number().min(1).max(168).default(6) }).prefault({}),
+  /** item 51 */
+  accounts: z.object({
+    company_domains: z.array(z.string().max(253).regex(/^[a-z0-9.-]+$/)).max(100).default([]),
+    /** repository remotes owned by the company, as host/org globs (github.com/acme/*) */
+    company_repo_patterns: z.array(z.string().max(300)).max(100).default([]),
+    personal_account_action: z.enum(['flag', 'block']).default('flag'),
+  }).prefault({}),
+  /** item 22 */
+  ci: z.object({ fail_on_deny: z.boolean().default(true), flush_timeout_s: z.number().int().min(1).max(60).default(10) }).prefault({}),
+  // ---------- end WS-E ----------
   policies: z.array(policySchema).default([]),
   custom_agents: z.array(customAgentSchema).default([]),
   /** Milestone feature flags: M2a ships enabled, but every new behaviour still starts in its least intrusive mode. */
@@ -250,9 +301,6 @@ export const configSchema = z.object({
     /** allowed providers (catalogue ids) with optional regions and model globs; empty = every catalogue provider not blocked */
     allowed: z.array(z.object({ provider: z.string().min(1).max(64), regions: z.array(z.string().max(64)).max(50).default([]), models: z.array(z.string().max(200)).max(200).default([]) })).max(200).default([]),
     restricted_data_local_only: z.boolean().default(false),
-  }).prefault({}),
-  identity: z.object({
-    block_unsigned: z.boolean().default(false),
   }).prefault({}),
   intel: z.object({
     feeds: z.array(z.object({
@@ -429,6 +477,21 @@ export function weakenings(a: Config, b: Config): string[] {
   if (a.backup.restore_drill !== 'off' && b.backup.restore_drill === 'off') w.push('stop restore drills');
   if (a.backup.recovery_public_key && a.backup.recovery_public_key !== b.backup.recovery_public_key) w.push('change or remove the backup recovery key');
   if (b.audit.retention_years < a.audit.retention_years) w.push('delete audit entries sooner');
+  // WS-E
+  if (b.export.max_lag_alert_s > a.export.max_lag_alert_s) w.push('alert later on SIEM export lag');
+  if (addsTo(a.notify.chat_approvers, b.notify.chat_approvers)) w.push('allow more people to approve from chat');
+  if (b.identity.signal_window_s < a.identity.signal_window_s) w.push('shorten the identity correlation window');
+  for (const [k, v] of Object.entries(a.posture.weights)) if ((b.posture.weights[k] ?? Infinity) < v) w.push(`lower the posture weight of ${k}`);
+  if (b.email.correlation_window_s < a.email.correlation_window_s) w.push('shorten the email correlation window');
+  const POL = { deny: 2, ask: 1, allow: 0 } as const;
+  if (POL[b.email.external_domains_policy] < POL[a.email.external_domains_policy]) w.push('relax the external mail destination policy');
+  if (addsTo(a.email.allowed_destinations, b.email.allowed_destinations)) w.push('allow more destinations for mail-derived data');
+  for (const k of ['purview', 'sidecar'] as const) if (a.labels.sources[k] && !b.labels.sources[k]) w.push(`stop reading ${k} labels`);
+  if (addsTo(a.labels.internal_llm_hosts, b.labels.internal_llm_hosts)) w.push('approve more internal LLM endpoints for labelled data');
+  if (addsTo(b.labels.block_public_llm_for, a.labels.block_public_llm_for)) w.push('let labelled data reach public LLMs');
+  if (addsTo(a.accounts.company_domains, b.accounts.company_domains)) w.push('treat more account domains as company accounts');
+  if (a.accounts.personal_account_action === 'block' && b.accounts.personal_account_action === 'flag') w.push('stop blocking personal agent accounts');
+  if (a.ci.fail_on_deny && !b.ci.fail_on_deny) w.push('let CI jobs pass after a gate deny');
   return w;
 }
 
@@ -475,15 +538,22 @@ export class ConfigStore {
   /** set by the engine: writes the audit entry for every applied change */
   onAudit: ((before: Config, after: Config, ctx: ChangeContext, weakenings: string[]) => void) | null = null;
 
-  constructor(dataDir: string) {
+  /** item 49: settings pushed by device management (MSI properties, managed preferences, /etc/cortextrace/managed.json). They win over the local file and cannot be changed locally. */
+  readonly managed: Record<string, unknown>;
+
+  constructor(dataDir: string, managedPath: string | null = managedConfigPath()) {
     this.path = join(dataDir, 'config.json');
+    this.managed = readManaged(managedPath);
     this.current = this.load();
   }
 
+  /** Dotted paths of the settings that are locked by device management. */
+  managedKeys(): string[] { return leafPaths(this.managed); }
+
   private load(): Config {
-    if (!existsSync(this.path)) return defaultConfig();
+    if (!existsSync(this.path)) return configSchema.parse(deepMerge(defaultConfig(), this.managed));
     try {
-      return configSchema.parse(JSON.parse(readFileSync(this.path, 'utf8')));
+      return configSchema.parse(deepMerge(JSON.parse(readFileSync(this.path, 'utf8')), this.managed));
     } catch (e) {
       // Keep running with defaults; never silently overwrite the user's broken file.
       this.lastError = `config.json invalid, using defaults: ${(e as Error).message}`;
@@ -492,7 +562,9 @@ export class ConfigStore {
   }
 
   update(patch: unknown, ctx: ChangeContext = SYSTEM_CHANGE): Config {
-    const merged = deepMerge(this.current, patch);
+    const locked = leafPaths(patch).filter((p) => this.managedKeys().includes(p) && JSON.stringify(getPath(patch, p)) !== JSON.stringify(getPath(this.managed, p)));
+    if (locked.length) throw new Error(`managed_setting_locked: ${locked.join(', ')} ${locked.length > 1 ? 'are' : 'is'} set by device management and cannot be changed here`);
+    const merged = deepMerge(deepMerge(this.current, patch), this.managed);
     const next = configSchema.parse(merged);
     const before = this.current;
     const w = weakenings(before, next);
@@ -516,6 +588,26 @@ export class ConfigStore {
     return () => this.listeners.delete(fn);
   }
 }
+
+/** Where device management drops the managed settings file (written by the MSI, PKG or package post-install from the managed properties). */
+export function managedConfigPath(): string | null {
+  if (process.env.CORTEXTRACE_MANAGED_CONFIG !== undefined) return process.env.CORTEXTRACE_MANAGED_CONFIG || null;
+  if (process.platform === 'win32') return join(process.env.ProgramData ?? 'C:\ProgramData', 'Cortextrace', 'managed.json');
+  if (process.platform === 'darwin') return '/Library/Application Support/Cortextrace/managed.json';
+  return '/etc/cortextrace/managed.json';
+}
+function readManaged(p: string | null): Record<string, unknown> {
+  if (!p || !existsSync(p)) return {};
+  try {
+    const j = JSON.parse(readFileSync(p, 'utf8'));
+    return j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, unknown>) : {};
+  } catch { return {}; }
+}
+function leafPaths(o: unknown, prefix = ''): string[] {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return prefix ? [prefix] : [];
+  return Object.entries(o).flatMap(([k, v]) => (k === '__proto__' ? [] : leafPaths(v, prefix ? `${prefix}.${k}` : k)));
+}
+function getPath(o: unknown, p: string): unknown { return p.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o); }
 
 export function deepMerge(base: unknown, patch: unknown): unknown {
   if (patch === undefined) return base;

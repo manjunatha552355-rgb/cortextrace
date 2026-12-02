@@ -1,3 +1,4 @@
+import { INTEGRATION_ROUTES } from './integrations-routes.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { userInfo } from 'node:os';
@@ -96,6 +97,7 @@ function cliActor(reason: string | null) {
 const both = (path: string) => new RegExp(`^(?:/api/v2|/v1)${path}$`);
 
 export const ROUTES: Route[] = [
+  ...(INTEGRATION_ROUTES as Route[]),
   { method: 'GET', pattern: both('/health'), router: 'meta', handler: ({ engine }) => ({ ok: true, version: VERSION, paused: engine.cfg().monitoring.paused }) },
   { method: 'GET', pattern: both('/openapi\\.json'), router: 'meta', handler: () => OPENAPI },
   {

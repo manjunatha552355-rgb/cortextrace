@@ -4,7 +4,7 @@ import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } fr
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { ConfigStore, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
+import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
@@ -38,6 +38,7 @@ import type { HookContext, HookDecision } from '../adapters/types.ts';
 import { normalizeOtlpLogs, normalizeOtlpMetrics, normalizeOtlpTraces } from '../adapters/otlp.ts';
 import { Detector, summaryOf, effectivePolicies } from '../detection/detector.ts';
 import { computeRisk } from '../detection/risk.ts';
+import { attackIds } from '../detection/mitre.ts';
 import { AlertManager } from '../detection/alerts.ts';
 import { DEFAULT_POLICIES, evaluatePolicies } from '../detection/policy.ts';
 import type { AlertRow } from '../storage/db.ts';
@@ -49,6 +50,7 @@ import { SupplyService } from '../supply/service.ts';
 import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 import { Governance, type GovernanceOptions } from '../governance/service.ts';
 import { isRisky } from '../gate/action.ts';
+import { Integrations } from '../integrations/index.ts';
 
 export const VERSION = '2.0.0-beta.1';
 const QUEUE_LIMIT = 50_000;
@@ -65,6 +67,8 @@ export interface EngineOptions {
   probe?: OsProbe;
   notify?: (a: AlertRow, d: Detection) => void;
   home?: string;
+  /** managed settings file (item 49); undefined = the OS default location, null = none */
+  managedConfig?: string | null;
   /** headless engine (cli.ts): enables the CLI control path over the user-only socket. Never set by the desktop app. */
   headless?: boolean;
   /** WS-A: seals connector credentials and the CA key (Electron safeStorage); null = ACL'd 0600 files */
@@ -173,6 +177,8 @@ export class Engine extends EventEmitter {
   readonly proxy: EgressProxy;
   /** WS-A: secrets broker, vault credentials, redaction, local CA, correlation (items 5 to 8) */
   readonly hub: SecretsHub;
+  /** WS-E: SIEM export, identity, notifications, posture, mail, labels, inventory, accounts */
+  readonly connectors: Integrations;
   /** set by the desktop app: a human can answer held actions here; notified when an action is held or resolved */
   gateUi: { attached: boolean; held: (a: Approval) => void; resolved: (a: Approval) => void } = { attached: false, held: () => {}, resolved: () => {} };
   private blocked: { id: string; ts: number; session_id: string; agent_type: string; host: string; port: number; reason: string; requested: string | null }[] = [];
@@ -221,7 +227,7 @@ export class Engine extends EventEmitter {
     this.home = opts.home ?? homedir();
     this.log = new Logger(join(opts.dataDir, 'logs'));
     const freshConfig = !existsSync(join(opts.dataDir, 'config.json'));
-    this.config = new ConfigStore(opts.dataDir);
+    this.config = new ConfigStore(opts.dataDir, opts.managedConfig === undefined ? managedConfigPath() : opts.managedConfig);
     if (freshConfig) this.config.update({ policies: DEFAULT_POLICIES });
     if (this.config.lastError) this.log.error('config', this.config.lastError);
     for (const problem of configProblems(this.cfg())) this.log.error('config', problem);
@@ -291,6 +297,7 @@ export class Engine extends EventEmitter {
       learnedHosts: (t) => this.egress.learned(t).map((l) => l.host),
       fetch: opts.supplyFetch, pinCa: opts.supplyPinCa, identityExec: opts.identityExec,
     });
+    this.connectors = new Integrations(this);
   }
 
   cfg(): Config {
@@ -305,9 +312,10 @@ export class Engine extends EventEmitter {
       emit: (e) => this.enqueue({ ...e, adapter_id: e.agent_type }),
       integrityFailure: () => this.selfIntegrity?.failure() ?? null,
       hasApprover: () => this.gateUi.attached,
-      onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); },
+      onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a)); },
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
       killSession: (id, ctx) => this.killSession(id, ctx),
+      extraHits: (e) => this.connectors.gateHits(e),
       onAccessGranted: (a, ctx) => this.grantAccess(a, ctx),
       checks: (req, ev) => this.supply.gateChecks(req, ev),
       classify: (req) => this.supply.classify(req),
@@ -406,6 +414,7 @@ export class Engine extends EventEmitter {
     this.supply.start(every);
     this.fleetLink = startFleetLink(this, { dir: fleetDir(this.opts.dataDir), version: VERSION });
     this.startIntegrity();
+    this.connectors.start();
     this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir, fleet: !!this.fleetLink });
   }
 
@@ -468,6 +477,7 @@ export class Engine extends EventEmitter {
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.supervisor?.stop();
+    await this.connectors.stop();
     if (this.flushTimer) clearTimeout(this.flushTimer);
     await this.flush();
     try { this.audit.anchor(); } catch (e) { this.log.warn('audit', 'final anchor failed', { error: (e as Error).message }); }
@@ -554,7 +564,7 @@ export class Engine extends EventEmitter {
       this.raiseSystemAlert('gate.oversized_field', 'Gated action with an over-long field', 'An action submitted to /gate/decide had a field longer than its limit and was refused.', 'HIGH');
     }
     if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
-    return this.gateDecide({ ...parsed.data, user_id: null, device_id: this.deviceId, classification: null }, { signal });
+    return this.gateDecide({ ...parsed.data, user_id: this.connectors.accounts.binding(parsed.data.session_id)?.user_id ?? null, device_id: this.deviceId, classification: null }, { signal });
   }
 
   /**
@@ -662,6 +672,7 @@ export class Engine extends EventEmitter {
       this.log.warn('pipeline', 'invalid event dropped', { issue: parsed.error.issues[0]?.message, type: p.event_type });
       return null;
     }
+    this.connectors.annotate(parsed.data); // item 51: user_id is engine-assigned
     return { event: parsed.data, agent };
   }
 
@@ -780,6 +791,8 @@ export class Engine extends EventEmitter {
         e.security_labels = [...new Set([...e.security_labels, ...out.detections.map((d) => d.rule_id)])].slice(0, 64);
         e.risk_score = Math.min(100, Math.max(...out.detections.map((d) => ({ INFO: 0, LOW: 10, MEDIUM: 30, HIGH: 60, CRITICAL: 90 })[d.severity] * d.confidence)));
       }
+      // item 24: ATT&CK / ATLAS ids are engine-assigned from the rules that fired (never taken from ingest)
+      e.attack = attackIds(out.detections.map((d) => d.rule_id), out.detections.flatMap((d) => d.attack ?? []));
       this.minimize(e);
       const withSummary = { ...e, summary: summaryOf(e) };
       events.push(withSummary);
@@ -791,7 +804,7 @@ export class Engine extends EventEmitter {
         const detEvent = makeEvent({
           event_type: d.classification === 'policy_violation' ? 'policy_violation' : 'security_detection', source: 'engine',
           timestamp: e.timestamp, agent_id: e.agent_id, agent_type: e.agent_type, session_id: e.session_id, workspace: e.workspace,
-          process_id: e.process_id, severity: d.severity, correlation_id: e.event_id, risk_score: e.risk_score,
+          process_id: e.process_id, severity: d.severity, correlation_id: e.event_id, risk_score: e.risk_score, attack: attackIds([d.rule_id], d.attack ?? []), classification: e.classification,
           payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence, ...(d.detection_type ? { detection_type: d.detection_type, details: d.details } : {}), ...(this.supply.detectionDetails.get(d.detection_id) ?? {}) },
           security_labels: [d.rule_id],
         });
@@ -1204,6 +1217,7 @@ export class Engine extends EventEmitter {
       links: { alert_id: alertId, incident_id: before.incident_id },
     });
     this.store.setAlertStatus(alertId, status);
+    if (status === 'acknowledged') this.connectors.notify.onAlertAcknowledged(before);
   }
 
   auditExport(kind: 'events' | 'diagnostics' | 'audit' | 'consent', file: string, count: number | null, ctx: ChangeContext) {
@@ -1257,6 +1271,11 @@ export class Engine extends EventEmitter {
   }
 
   /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
+  /** Alert raised by engine components (integrations): stored as a detection and processed like any other. */
+  systemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
+    this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType);
+  }
+
   private raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     const d: Detection = {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,
