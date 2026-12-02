@@ -24,6 +24,7 @@ import { archiveExpiredEvents, sweepArchive } from './archive.ts';
 import { FileBlobStore } from '../src/storage/blobs.ts';
 import type { BlobStore } from '../src/contracts/storage.ts';
 import { randomBytes } from 'node:crypto';
+import { clickhouseEventStore, type ClickHouseEvents } from './storage/clickhouse-event-store.ts';
 
 /** Root + issuing CA, keys sealed with the KEK on disk (ponytail: KMS/HSM-held keys replace the sealed files where available). */
 export async function loadOrCreatePki(dir: string | null, kek: Buffer): Promise<{ root: Ca; issuing: Ca }> {
@@ -55,18 +56,31 @@ export interface FleetServer {
   stop(): Promise<void>;
 }
 
-export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: Buffer; now?: () => number; log?: ConstructorParameters<typeof FleetApp>[0]['log']; pki?: { root: Ca; issuing: Ca }; blobs?: BlobStore }): Promise<FleetServer> {
+export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: Buffer; now?: () => number; log?: ConstructorParameters<typeof FleetApp>[0]['log']; pki?: { root: Ca; issuing: Ca }; blobs?: BlobStore; /** test seam for the ClickHouse HTTP calls */ fetch?: typeof fetch }): Promise<FleetServer> {
   // created lazily: a server that never archives does not need the directory
   let blobStore: BlobStore | undefined = o.blobs;
   const blobs = () => (blobStore ??= new FileBlobStore(o.config.storage.object_store.path));
+  // item 21: events in ClickHouse when configured (services.clickhouse(tenant) is null otherwise)
+  const chCfg = o.config.storage.events === 'clickhouse' ? o.config.storage : null;
+  const env = (name: string) => process.env[name] ?? (process.env[`${name}_FILE`] ? readFileSync(process.env[`${name}_FILE`]!, 'utf8').trim() : undefined);
+  const chFor = (tenantId: string): ClickHouseEvents | null => chCfg && clickhouseEventStore({
+    url: chCfg.clickhouse_url!, tenantId, database: chCfg.clickhouse_database, user: env(chCfg.clickhouse_user_env), password: env(chCfg.clickhouse_password_env), ttlDays: o.config.retention.events_days, fetch: o.fetch,
+  });
+  if (chCfg) await chFor('_schema')!.ensureSchema(); // fail at start, not on the first batch
   const pki = o.pki ?? await loadOrCreatePki(o.config.tls.cert_file ? null : join(o.config.data_dir, 'ca'), o.kek);
   const tenancy = new Tenancy(o.kek);
   const app = new FleetApp({ db: o.db, config: o.config, now: o.now, log: o.log });
   app.services.tenancy = tenancy;
+  app.services.clickhouse = chFor;
   const pkiInfo: Pki = { ca: pki.issuing, chain_pem: `${pki.issuing.pem}${pki.root.pem}` };
   app.register({
     ...deviceHandlers({ tenancy, pki: () => pkiInfo }),
-    ...identityHandlers({ tenancy, ready: async () => { try { await o.db.tx('', (q) => q('SELECT 1')); return { database: true }; } catch { return { database: false }; } } }),
+    ...identityHandlers({ tenancy, ready: async () => {
+      const out: Record<string, boolean> = {};
+      try { await o.db.tx('', (q) => q('SELECT 1')); out.database = true; } catch { out.database = false; }
+      if (chCfg) out.clickhouse = await chFor('_schema')!.ping();
+      return out;
+    } }),
     ...policyHandlers({ tenancy }),
     ...roleHandlers(),
     ...samlHandlers(),
@@ -79,7 +93,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
   registerBundleLongPoll(app);
 
   const maintain = async (now: number) => {
-    await tickAll(o.db, tenancy, now, (t) => app.services.notifyBundles?.(t));
+    await tickAll(o.db, tenancy, now, (t) => app.services.notifyBundles?.(t), chFor);
     const tenants = (await o.db.tx('', (q) => q<{ ct_active_tenants: string }>('SELECT ct_active_tenants()'))).map((r) => r.ct_active_tenants);
     for (const t of tenants) {
       await o.db.tx(t, async (q) => {
@@ -101,14 +115,16 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         await reseal(o.db, t, now); // break-glass account back to sealed once its session is over
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
-        if (!o.config.retention.archive_events) await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);
+        // with ClickHouse the table's TTL expires events (no export step); the Postgres events table is not used
+        if (!chCfg && !o.config.retention.archive_events) await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);
       });
-      if (o.config.retention.archive_events) {
+      if (o.config.retention.archive_events && !chCfg) {
         // item 21: export, verify, then delete (never delete first)
         const r = await archiveExpiredEvents({ db: o.db, tenancy, blobs: blobs(), tenantId: t, cutoff: now - o.config.retention.events_days * 86_400_000, now, archiveDays: o.config.retention.archive_days });
         if (r.failed) { app.metrics.errors++; app.log('error', 'event archive failed; rows kept', { tenant_id: t }); }
-        await sweepArchive(blobs(), t, now);
       }
+      // archives made while events were in Postgres still expire on their own schedule
+      if (o.config.retention.archive_events) await sweepArchive(blobs(), t, now);
     }
     await o.db.tx('', async (q) => { await q('DELETE FROM auth_states WHERE created_at < $1', [now - 600_000]); await q('DELETE FROM saml_replay WHERE expires_at < $1', [now]); });
   };

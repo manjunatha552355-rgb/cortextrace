@@ -21,11 +21,14 @@ export const serverConfigSchema = z.strictObject({
     postgres_url: z.string().nullable().default(null),
     /** dev/test only: PGlite data directory when no postgres_url is set */
     pglite_dir: z.string().nullable().default(null),
-    clickhouse_url: https.nullable().default(null),
+    /** where events live (item 21): postgres (default, small installs) or ClickHouse for large ones; plain http only on loopback */
+    events: z.enum(['postgres', 'clickhouse']).default('postgres'),
+    clickhouse_url: z.string().url().refine((u) => u.startsWith('https://') || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/.test(u), 'must be https (http only for localhost)').nullable().default(null),
+    clickhouse_database: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,62}$/).default('default'),
     clickhouse_user_env: z.string().default('CORTEXTRACE_CLICKHOUSE_USER'),
     clickhouse_password_env: z.string().default('CORTEXTRACE_CLICKHOUSE_PASSWORD'),
     object_store: z.strictObject({ type: z.literal('file'), path: z.string().default('./data/blobs') }).prefault({ type: 'file' }),
-  }).prefault({}),
+  }).refine((s) => s.events !== 'clickhouse' || s.clickhouse_url, { message: 'storage.events: clickhouse needs storage.clickhouse_url', path: ['clickhouse_url'] }).prefault({}),
   tenancy: z.strictObject({ mode: z.enum(['single', 'multi']).default('single') }).prefault({}),
   bootstrap: z.strictObject({ tenant_name: z.string().default('Default'), owner_email: z.email().nullable().default(null), region: z.string().default('local') }).prefault({}),
   oidc: z.strictObject({

@@ -1,4 +1,5 @@
 // Staged bundle rollout, rollback and the rollout worker (item 18).
+import type { ClickHouseEvents } from './storage/clickhouse-event-store.ts';
 import { createHash } from 'node:crypto';
 import { policyBundleSchema } from '../src/contracts/policy.ts';
 import { signEnvelope } from '../src/fleet/envelope.ts';
@@ -34,15 +35,16 @@ export async function scopeDevices(q: Q, type: string, id: string): Promise<Dev[
     .map((d) => ({ ...d, last_seen: d.last_seen == null ? null : Number(d.last_seen) }));
 }
 
-async function blockRate(q: Q, deviceIds: string[], since: number): Promise<{ n: number; rate: number | null }> {
+async function blockRate(q: Q, deviceIds: string[], since: number, ch?: ClickHouseEvents | null): Promise<{ n: number; rate: number | null }> {
   if (!deviceIds.length) return { n: 0, rate: null };
+  if (ch) { const g = await ch.gateStats(deviceIds, since); return { n: g.n, rate: g.n ? g.denied / g.n : null }; }
   const r = (await q<{ n: number; d: number }>(`SELECT count(*)::int AS n, count(*) FILTER (WHERE doc->>'decision' = 'deny')::int AS d FROM events WHERE event_type = 'gate_decision' AND ts >= $1 AND device_id = ANY($2)`, [since, deviceIds]))[0]!;
   return { n: r.n, rate: r.n ? r.d / r.n : null };
 }
 
-export async function startRollout(q: Q, now: number, row: Record<string, any>, stages: Stage[], multiplier: number) {
+export async function startRollout(q: Q, now: number, row: Record<string, any>, stages: Stage[], multiplier: number, ch?: ClickHouseEvents | null) {
   const devs = await scopeDevices(q, row.scope_type, row.scope_id);
-  const base = await blockRate(q, devs.map((d) => d.device_id), now - 86_400_000);
+  const base = await blockRate(q, devs.map((d) => d.device_id), now - 86_400_000, ch);
   const doc: RolloutDoc = { stages, auto_rollback_multiplier: multiplier, current: 0, stage_started_at: now, baseline_block_rate: base.n >= MIN_SAMPLE ? base.rate : null, last_block_rate: null };
   await q(`UPDATE bundles SET status = 'rolling_out', rollout = $2, updated_at = $3 WHERE bundle_id = $1`, [row.bundle_id, JSON.stringify(doc), now]);
 }
@@ -70,14 +72,14 @@ export async function rollbackTo(q: Q, tenancy: Tenancy, tenantId: string, row: 
  * One pass of the rollout worker for one tenant (inside a tenant transaction): auto-rollback on a block-rate spike,
  * otherwise advance a stage once it has soaked and every online device of the cohort has applied it.
  */
-export async function tickTenant(q: Q, tenancy: Tenancy, tenantId: string, now: number, onChange: () => void) {
+export async function tickTenant(q: Q, tenancy: Tenancy, tenantId: string, now: number, onChange: () => void, ch?: ClickHouseEvents | null) {
   const store = pgConfigStore(q, tenantId);
   for (const row of await q(`SELECT * FROM bundles WHERE status = 'rolling_out' ORDER BY sequence`)) {
     const ro = row.rollout as RolloutDoc;
     const devs = await scopeDevices(q, row.scope_type, row.scope_id);
     const cohort = devs.filter((d) => { const c = cohortFor(d, row.sha256, ro.stages); return c >= 0 && c <= ro.current; });
     const st = new Map((await q('SELECT device_id, applied_at, error FROM device_bundle_state WHERE bundle_sha256 = $1', [row.sha256])).map((s) => [s.device_id, s]));
-    const br = await blockRate(q, cohort.map((d) => d.device_id), ro.stage_started_at);
+    const br = await blockRate(q, cohort.map((d) => d.device_id), ro.stage_started_at, ch);
     ro.last_block_rate = br.rate;
     // automatic rollback: block rate above a multiple of the pre-rollout baseline (floor 1% so a quiet baseline still protects)
     if (br.n >= MIN_SAMPLE && br.rate != null && ro.baseline_block_rate != null && br.rate > Math.max(ro.baseline_block_rate, 0.01) * ro.auto_rollback_multiplier) {
@@ -107,7 +109,8 @@ export async function tickTenant(q: Q, tenancy: Tenancy, tenantId: string, now: 
   }
 }
 
-export async function tickAll(db: Db, tenancy: Tenancy, now: number, onChange: (tenantId: string) => void) {
+/** `chFor`: the tenant's ClickHouse event store when events live there (block rates are read from it), else null. */
+export async function tickAll(db: Db, tenancy: Tenancy, now: number, onChange: (tenantId: string) => void, chFor?: (tenantId: string) => ClickHouseEvents | null) {
   const tenants = (await db.tx('', (q) => q<{ ct_active_tenants: string }>('SELECT ct_active_tenants()'))).map((r) => r.ct_active_tenants);
-  for (const t of tenants) await db.tx(t, (q) => tickTenant(q, tenancy, t, now, () => onChange(t)));
+  for (const t of tenants) await db.tx(t, (q) => tickTenant(q, tenancy, t, now, () => onChange(t), chFor?.(t)));
 }

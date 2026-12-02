@@ -2,6 +2,29 @@
 import { ApiError, notFound, deviceVisibility, type Ctx, type Handler } from '../app.ts';
 import { decodeCursor, encodeCursor, filterSql, pgEventStore } from '../storage/pg-event-store.ts';
 import { touchDevice } from './devices.ts';
+import { MAX_ID_PARAM, type ChFilter, type ClickHouseEvents } from '../storage/clickhouse-event-store.ts';
+
+/** The tenant's ClickHouse event store when `storage.events: clickhouse`, else null (Postgres). */
+const chOf = (ctx: Ctx): ClickHouseEvents | null => ctx.app.services.clickhouse?.(ctx.principal.tenant_id) ?? null;
+
+/** Devices the principal may see, as ids, for ClickHouse (which cannot join Postgres): null when unrestricted. */
+async function visibleDevices(ctx: Ctx): Promise<string[] | null> {
+  const vp: unknown[] = [];
+  const vis = deviceVisibility(ctx.principal, vp, 'dv');
+  if (vis === 'true') return null;
+  const ids = (await ctx.q<{ device_id: string }>(`SELECT dv.device_id FROM devices dv WHERE ${vis}`, vp)).map((r) => r.device_id);
+  if (ids.length > MAX_ID_PARAM) throw new ApiError(422, 'query_too_large', `your device scope covers more than ${MAX_ID_PARAM} devices; ask an administrator for a narrower scope or use a device filter`);
+  return ids;
+}
+/** ChFilter from the structured filters; a scoped principal is limited to the devices it may see. */
+async function chFilter(ctx: Ctx, f: Record<string, any>, from: number, to: number): Promise<ChFilter> {
+  const out: ChFilter = { from, to, min_severity: f.min_severity, search: f.search, agent_types: f.agent_types?.length ? f.agent_types : undefined, user_ids: f.user_ids?.length ? f.user_ids : undefined,
+    session_ids: f.session_ids?.length ? f.session_ids : undefined, types: f.event_types?.length ? f.event_types : undefined, decision: f.decision, attack: f.attack?.length ? f.attack : undefined,
+    device_ids: f.device_ids?.length ? f.device_ids : undefined };
+  const vis = await visibleDevices(ctx);
+  if (vis) out.device_ids = out.device_ids ? out.device_ids.filter((d: string) => vis.includes(d)) : vis;
+  return out;
+}
 
 const DAY = 86_400_000;
 const SKEW = 5 * 60_000;
@@ -37,6 +60,11 @@ async function page(ctx: Ctx, w: string[], p: unknown[], cursor: string | undefi
   return { items, next_cursor: rows.length > limit && last ? encodeCursor(last.timestamp, last.event_id) : null };
 }
 
+async function chPage(_ctx: Ctx, ch: ClickHouseEvents, f: ChFilter, cursor: string | undefined, limit: number) {
+  try { return await ch.queryEvents({ ...f, cursor, limit }); }
+  catch (e) { if ((e as { code?: string }).code === 'bad_request') throw new ApiError(400, 'bad_request', 'invalid cursor'); throw e; }
+}
+
 export const ingest: Record<string, Handler> = {
   async ingestEvents(ctx) {
     const p = ctx.principal;
@@ -61,7 +89,8 @@ export const ingest: Record<string, Handler> = {
         usedToday++;
       }
     });
-    const inserted = await pgEventStore(ctx.q).appendCounted(ok);
+    const ch = chOf(ctx);
+    const inserted = ch ? await ch.appendCounted(ok) : await pgEventStore(ctx.q).appendCounted(ok);
     if (quota != null) {
       await ctx.store.kvSet(dayKey, String(usedToday));
       if (rejected.some((r) => r.code === 'quota_exceeded') && (await ctx.store.kvGet(`${dayKey}:alerted`)) == null) {
@@ -88,10 +117,19 @@ export const ingest: Record<string, Handler> = {
     const q = ctx.query;
     const now = ctx.app.now();
     const p: unknown[] = [];
-    const w = where(ctx, { agent_types: q.agent ? [q.agent] : [], device_ids: q.device ? [q.device] : [], user_ids: q.user ? [q.user] : [], event_types: q.type ? [q.type] : [], min_severity: q.min_severity }, q.from ?? 0, q.to ?? now + SKEW, p);
+    const f = { agent_types: q.agent ? [q.agent] : [], device_ids: q.device ? [q.device] : [], user_ids: q.user ? [q.user] : [], event_types: q.type ? [q.type] : [], min_severity: q.min_severity };
+    const ch = chOf(ctx);
+    if (ch) return chPage(ctx, ch, await chFilter(ctx, f, q.from ?? 0, q.to ?? now + SKEW), q.cursor, q.limit ?? 100);
+    const w = where(ctx, f, q.from ?? 0, q.to ?? now + SKEW, p);
     return page(ctx, w, p, q.cursor, q.limit ?? 100);
   },
   async getEvent(ctx) {
+    const ch = chOf(ctx);
+    if (ch) {
+      const ev = await ch.getEvent(ctx.params.id!, await visibleDevices(ctx));
+      if (!ev) throw notFound('event not found');
+      return ev;
+    }
     const p: unknown[] = [];
     const w = where(ctx, {}, 0, Number.MAX_SAFE_INTEGER, p);
     p.push(ctx.params.id);
@@ -105,6 +143,15 @@ export const ingest: Record<string, Handler> = {
     if (b.to < b.from) throw new ApiError(422, 'validation_failed', '"to" must not be before "from"');
     const maxDays = ctx.app.config.retention.events_days;
     if (b.to - b.from > maxDays * DAY) throw new ApiError(422, 'query_too_large', `the time range may not exceed ${maxDays} days`);
+    const ch = chOf(ctx);
+    if (ch) {
+      const f = await chFilter(ctx, b.filters, b.from, b.to);
+      const max = ctx.app.config.limits.query_max_rows;
+      const scanned = await ch.countEvents(f, max);
+      if (scanned > max && !b.confirm_large) throw new ApiError(422, 'query_too_large', `this query scans more than ${max} rows; narrow it or confirm`);
+      if (b.group_by?.length) return { items: [], buckets: await ch.groupCount(f, b.group_by), next_cursor: null, scanned_rows: scanned };
+      return { ...(await chPage(ctx, ch, f, b.cursor, b.limit ?? 100)), scanned_rows: scanned };
+    }
     const p: unknown[] = [];
     const w = where(ctx, b.filters, b.from, b.to, p);
     const cond = w.length ? `WHERE ${w.join(' AND ')}` : '';

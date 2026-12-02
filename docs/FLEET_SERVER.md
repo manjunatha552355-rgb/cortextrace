@@ -44,6 +44,18 @@ First start creates the root and issuing CA (keys sealed with the KEK under `dat
 
 `POST /v2/commands` with `type: kill` and a selector. Above 10 devices it needs `typed_confirmation` (the number of devices) and a second approver (`kill.fleet_requires_second_approver`); the approver calls `POST /v2/commands/{id}/approve`. Devices stop the matching sessions through the same code as the local kill switch and report a result per device.
 
+## Events in ClickHouse (large installs)
+
+```yaml
+storage:
+  postgres_url: postgres://...          # still holds everything except events
+  events: clickhouse                     # default: postgres
+  clickhouse_url: https://clickhouse.example.com:8443
+  clickhouse_database: cortextrace
+```
+
+Credentials come from `CORTEXTRACE_CLICKHOUSE_USER` and `CORTEXTRACE_CLICKHOUSE_PASSWORD` (or the `_FILE` variants). At start the server creates the `events` table (daily partitions, ordered by tenant and time, TTL = `retention.events_days`) and re-applies the TTL when the retention changed; it refuses to start when ClickHouse is unreachable, and `/readyz` reports it. Ingest, the event list, the structured query API, policy hit counts and rollout block rates all use it. Retention is the table TTL: the archive-then-delete export of the Postgres mode does not run. Plain `http://` is accepted only for localhost. Decision WSC-21.
+
 ## SAML 2.0 sign-in
 
 ```yaml

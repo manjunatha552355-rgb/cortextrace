@@ -16,6 +16,7 @@ import { touchDevice } from './devices.ts';
 import { cohortFor, scopeDevices, startRollout, bundleView, rollbackTo, type RolloutDoc } from '../rollout.ts';
 import type { GatePolicy } from '../../src/gate/policy.ts';
 import type { Q } from '../db.ts';
+import type { ClickHouseEvents } from '../storage/clickhouse-event-store.ts';
 
 const refuse = (e: unknown): never => {
   if (e instanceof ChangeRefused) throw new ApiError(e.code === 'admin_required' ? 403 : 422, e.code === 'admin_required' ? 'forbidden' : 'validation_failed', `${e.code === 'admin_required' ? 'this weakening change needs the admin role' : 'a reason is required for this weakening change'}: ${e.weakenings.join('; ')}`);
@@ -135,7 +136,8 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
       const limit = ctx.query.limit ?? 100;
       const rows = (await currentPolicies(ctx.q)).filter((r) => r.policy.metadata.id > (ctx.query.cursor ?? ''));
       const since = ctx.app.now() - 86_400_000;
-      const hits = new Map((await ctx.q<{ id: string; n: number }>(`SELECT p AS id, count(*)::int AS n FROM events, jsonb_array_elements_text(doc->'payload'->'policy_ids') AS p WHERE event_type = 'gate_decision' AND ts >= $1 GROUP BY p`, [since])).map((h) => [h.id, h.n]));
+      const ch = ctx.app.services.clickhouse?.(ctx.principal.tenant_id) as ClickHouseEvents | null | undefined;
+      const hits = ch ? await ch.policyHits(since) : new Map((await ctx.q<{ id: string; n: number }>(`SELECT p AS id, count(*)::int AS n FROM events, jsonb_array_elements_text(doc->'payload'->'policy_ids') AS p WHERE event_type = 'gate_decision' AND ts >= $1 GROUP BY p`, [since])).map((h) => [h.id, h.n]));
       const items = rows.slice(0, limit).map((r) => ({
         policy_id: r.policy.metadata.id, name: r.policy.metadata.name, version: r.version, mode: r.policy.spec.mode, decision: r.policy.spec.decision,
         scope: scopeOf(r.policy), updated_at: r.updated_at, updated_by: r.updated_by, hits_24h: hits.get(r.policy.metadata.id) ?? 0,
@@ -165,7 +167,8 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
       const b = ctx.body as { event_id?: string; event?: any };
       let event = b.event;
       if (b.event_id) {
-        event = (await ctx.q('SELECT doc FROM events WHERE event_id = $1', [b.event_id]))[0]?.doc;
+        const ch = ctx.app.services.clickhouse?.(ctx.principal.tenant_id) as ClickHouseEvents | null | undefined;
+        event = ch ? await ch.getEvent(b.event_id) : (await ctx.q('SELECT doc FROM events WHERE event_id = $1', [b.event_id]))[0]?.doc;
         if (!event) throw notFound('event not found');
       }
       const req = actionFromEvent(event);
@@ -220,7 +223,7 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
       const stages = ctx.body.stages;
       if (stages.at(-1)!.percent !== 100 || stages.some((s: { percent: number }, i: number) => i && s.percent < stages[i - 1].percent)) throw new ApiError(422, 'validation_failed', 'stages must not decrease and must end at 100 percent');
       if ((await ctx.q(`SELECT 1 FROM bundles WHERE scope_type = $1 AND scope_id = $2 AND status = 'rolling_out'`, [row.scope_type, row.scope_id])).length) throw new ApiError(409, 'conflict', 'another rollout is in progress for this scope');
-      await startRollout(ctx.q, ctx.app.now(), row, stages, ctx.body.auto_rollback_multiplier ?? cfg.fleet.rollout.auto_rollback_multiplier);
+      await startRollout(ctx.q, ctx.app.now(), row, stages, ctx.body.auto_rollback_multiplier ?? cfg.fleet.rollout.auto_rollback_multiplier, ctx.app.services.clickhouse?.(ctx.principal.tenant_id) ?? null);
       await ctx.audit({ action: 'bundle.rollout_started', category: 'policy', target: row.bundle_id, subject: `${row.scope_type}:${row.scope_id}`, after: { stages, auto_rollback_multiplier: ctx.body.auto_rollback_multiplier } });
       ctx.app.services.notifyBundles?.(ctx.principal.tenant_id);
       return bundleStatusDoc(ctx.q, (await ctx.q('SELECT * FROM bundles WHERE bundle_id = $1', [row.bundle_id]))[0]!);
