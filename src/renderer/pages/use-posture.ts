@@ -1,24 +1,7 @@
 // Local posture (items 27 and 52 in personal mode): the same score the home page shows, from IPC data. Shared by Home and Reports.
 import { useMemo, useState } from 'react';
 import { useQuery } from '../lib.ts';
-import { scorePosture, localPostureFactors, type LocalPostureInput, type Posture } from '../ui.tsx';
-
-interface Sources { alerts: any[]; suppressed: any[] | null; pending: any[]; agents: any[]; sys: any; cfg: any; integ: any[] | null }
-
-export function localPostureInput(d: Sources): LocalPostureInput {
-  const open = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
-  for (const a of d.alerts) if (a.severity in open) open[a.severity as keyof typeof open]++;
-  const hooked = new Set((d.integ ?? []).filter((i) => i.kind === 'hooks' && i.installed).map((i) => i.adapter_id));
-  const hookable = new Set((d.integ ?? []).filter((i) => i.kind === 'hooks').map((i) => i.adapter_id));
-  const running = d.agents.filter((a) => a.running);
-  return {
-    open_alerts: open, suppressed_alerts: d.suppressed?.length ?? 0,
-    agents_without_hooks: running.filter((a) => hookable.has(a.agent_type) && !hooked.has(a.agent_type)).length,
-    gate_mode: d.cfg.config.gate.mode, egress_mode: d.cfg.config.egress.mode,
-    untrusted_agents_active: running.filter((a) => a.trust === 'untrusted').length, pending_approvals: d.pending.length,
-    monitoring_paused: !!d.cfg.config.monitoring.paused, collectors_degraded: d.sys.collectors.filter((c: any) => c.state === 'degraded').length,
-  };
-}
+import { scorePosture, localPostureFactors, localPostureInput, type Posture } from '../ui.tsx';
 
 export function useLocalPosture(): { posture: Posture | null; error: string | null; refetch: () => void } {
   // the query arguments are the cache key: a clock read on every render would refetch on every render

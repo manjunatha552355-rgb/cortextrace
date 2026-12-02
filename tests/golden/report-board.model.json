@@ -1,0 +1,92 @@
+{
+  "title": "Quarterly board summary",
+  "scope": "This device",
+  "period": "2026-11-24 to 2026-12-01",
+  "no_activity": false,
+  "sections": [
+    {
+      "heading": "Posture",
+      "lines": [
+        "Posture score 66 of 100: At risk. The score is down 14 points since 2026-09-01."
+      ]
+    },
+    {
+      "heading": "Top risks",
+      "lines": [
+        "12 MCP servers waiting for review (costs 24 points).",
+        "The gate only observes (costs 10 points)."
+      ]
+    },
+    {
+      "heading": "Incidents and response",
+      "lines": [
+        "3 incidents (2 high, 1 low).",
+        "Median time to respond: 14 minutes."
+      ]
+    },
+    {
+      "heading": "Adoption",
+      "lines": [
+        "9 agents and 800 sessions from 14 people.",
+        "2 agents or tools are not yet approved (shadow AI)."
+      ]
+    },
+    {
+      "heading": "Recommendations",
+      "lines": [
+        "Review now: 12 MCP servers waiting for review.",
+        "Turn on: the gate only observes."
+      ]
+    }
+  ],
+  "appendix": [
+    [
+      "metric",
+      "value"
+    ],
+    [
+      "posture_score",
+      "66"
+    ],
+    [
+      "posture_band",
+      "At risk"
+    ],
+    [
+      "incidents",
+      "3"
+    ],
+    [
+      "blocked_actions",
+      "5"
+    ],
+    [
+      "agents",
+      "9"
+    ],
+    [
+      "sessions",
+      "800"
+    ],
+    [
+      "shadow_ai",
+      "2"
+    ],
+    [
+      "factor:mcp",
+      "24"
+    ],
+    [
+      "factor:gate.observe",
+      "10"
+    ],
+    [
+      "posture:2026-09-01",
+      "80"
+    ],
+    [
+      "posture:2026-10-01",
+      "70"
+    ]
+  ]
+}

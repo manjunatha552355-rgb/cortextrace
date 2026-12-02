@@ -4,7 +4,7 @@ import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } fr
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { ConfigStore, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
+import { ConfigStore, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext, type ReportSchedule } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
@@ -34,6 +34,9 @@ import { computeRisk } from '../detection/risk.ts';
 import { AlertManager } from '../detection/alerts.ts';
 import { DEFAULT_POLICIES, evaluatePolicies } from '../detection/policy.ts';
 import type { AlertRow } from '../storage/db.ts';
+import { buildReport, incidentStats, resolveBranding } from '../renderer/ui/report.ts';
+import { localPostureFactors, localPostureInput, scorePosture } from '../renderer/ui/posture.ts';
+import { dueSchedules, deliverReport, periodDays, readState, writeState, lastSlot } from './report-schedule.ts';
 import { Supervisor, type AgentHint, type Collector } from '../collectors/supervisor.ts';
 import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
@@ -316,6 +319,7 @@ export class Engine extends EventEmitter {
     this.refreshHooks();
     every(this.cfg().audit.anchor_interval_s * 1000, () => this.anchorAudit());
     every(60_000, () => void this.shipAnchors());
+    every(60_000, () => this.runReportSchedules());
     every(24 * 3600_000, () => void this.verifyAudit());
     every(this.cfg().monitoring.discovery_interval_ms, () => this.discoverInstalled());
     every(3600_000, () => this.retention());
@@ -1066,6 +1070,44 @@ export class Engine extends EventEmitter {
       links: { alert_id: alertId, incident_id: before.incident_id },
     });
     this.store.setAlertStatus(alertId, status);
+  }
+
+  /** Executive report input from this device's data (same sources as the Reports screen; no posture history on the engine side). */
+  reportInput(type: ReportSchedule['type'], now: number) {
+    const from = now - periodDays(type) * 86400_000;
+    const posture = scorePosture(localPostureFactors(localPostureInput({
+      alerts: this.store.listAlerts({ status: 'open', from: now - 90 * 86400_000, limit: 2000 }), suppressed: this.store.listAlerts({ status: 'suppressed', from: now - 30 * 86400_000, limit: 2000 }),
+      pending: this.gate.pending(), agents: this.store.listAgents(), sys: this.systemHealth(), cfg: { config: this.cfg() }, integ: this.integrations(),
+    })), now);
+    const agents = this.store.listAgents();
+    return {
+      type, period: { from, to: now }, generated_at: now, posture, posture_trend: [], scope: 'This device',
+      incidents: incidentStats(this.store.listAlerts({ from, limit: 2000 })),
+      adoption: { agents: agents.length, sessions: this.overview(from, now + 1000).kpis.sessions, users: null as number | null },
+      shadow_ai: agents.filter((a: any) => a.trust !== 'trusted').length,
+      blocked: this.gate.decisions({ decision: 'deny', limit: 500 }).items.filter((x: any) => x.ts >= from).length,
+    };
+  }
+
+  /** Runs every due report schedule (config reports.schedules). Each delivery, and each failure, is audited; one bad folder never stops the others. */
+  runReportSchedules(now = Date.now()) {
+    const stateFile = join(this.opts.dataDir, 'report-schedules.json');
+    const state = readState(stateFile);
+    const { due, seen } = dueSchedules(this.cfg().reports.schedules, state, now);
+    for (const id of seen) state[id] = now;
+    for (const s of due) {
+      try {
+        const files = deliverReport(buildReport(this.reportInput(s.type, now)), s, resolveBranding(this.cfg().reports.branding), now);
+        this.audit.append({ actor: SYSTEM_CHANGE.actor, action: 'report.scheduled', category: 'system', target: s.folder, after: { schedule_id: s.id, type: s.type, files: files.map((f) => f.file), bytes: files.reduce((a, f) => a + f.bytes, 0) } });
+        state[s.id] = lastSlot(s, now);
+      } catch (e) {
+        this.log.error('reports', 'scheduled report failed', { schedule: s.id, error: (e as Error).message });
+        this.audit.append({ actor: SYSTEM_CHANGE.actor, action: 'report.schedule_failed', category: 'system', target: s.folder, after: { schedule_id: s.id, error: (e as Error).message.slice(0, 300) } });
+        state[s.id] = lastSlot(s, now); // retry at the next slot, not every minute
+      }
+    }
+    if (due.length || seen.length) writeState(stateFile, state);
+    return due.map((s) => s.id);
   }
 
   auditExport(kind: 'events' | 'diagnostics' | 'audit' | 'report', file: string, count: number | null, ctx: ChangeContext) {

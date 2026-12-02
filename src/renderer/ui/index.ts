@@ -21,3 +21,4 @@ export * from './nav.ts';
 export * from './shortcuts.ts';
 export * from './policy-model.ts';
 export * from './incident.ts';
+export * from './report-pptx.ts';

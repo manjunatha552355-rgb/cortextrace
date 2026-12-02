@@ -94,7 +94,7 @@ export const STRINGS_EN = {
   'health.demo_approval': 'Answer the demo approval when it appears.', 'health.demo_observe': 'The gate only observes, so no demo approval is held.',
   'health.progress': '{done} of {total} checks fine', 'health.passing': 'Health checks passing',
   'report.scope_device': 'This device', 'report.type': 'Report type', 'report.html': 'Print layout (HTML)', 'report.needs_fleet': 'needs the fleet server',
-  'report.schedule_body': 'Scheduled delivery by email or shared drive, PowerPoint (PPTX) export, tenant branding and the history of sent reports are part of the fleet server (items 61 and 14). On this device you can export the report now.',
+  'report.schedule_body': 'Email delivery to recipients, tenant-wide branding and the history of sent reports are part of the fleet server (items 61 and 14). On this device, reports can be exported now or written to a folder on a schedule.',
   'report.never': 'What the report never contains', 'report.never_body': 'Raw commands, file contents, secrets or personal data. Only counts, rule names and plain-language lines.',
   // ---- WS-F pages: home ----
   'home.trend_short': 'Not enough history yet: the trend appears after a few hours of use.', 'home.trend_label': 'Posture trend, {count} points, from {from} to {to}',
@@ -161,6 +161,18 @@ export const STRINGS_EN = {
   'onboarding.selftest': 'Run the safe self-test', 'onboarding.selftest_done': 'Self-test passed: a demo detection and a demo approval were created from synthetic events.',
   // ---- item 61 ----
   'report.title': 'Reports', 'report.preview': 'Preview', 'report.pdf': 'Export PDF', 'report.csv': 'CSV data appendix', 'report.md': 'Markdown', 'report.no_activity': 'No activity in this period.', 'report.schedule': 'Schedule',
+  'report.pptx': 'PowerPoint (PPTX)',
+  'report.branding': 'Branding', 'report.branding_sub': 'Applied to HTML, PDF and PowerPoint exports', 'report.accent': 'Accent colour', 'report.logo': 'Logo (PNG or JPEG, up to 300 KB)', 'report.logo_remove': 'Remove logo', 'report.logo_none': 'No logo set.',
+  'report.logo_bad': 'That file is not a PNG or JPEG under 300 KB.', 'report.logo_alt': 'Current logo',
+  'report.contrast_title': 'Text readability', 'report.contrast_band': 'Title text on the accent band is {colour} ({ratio}:1).', 'report.contrast_head': 'Headings use {hex} so they stay at {ratio}:1 or better on white.', 'report.black': 'black', 'report.white': 'white',
+  'report.branding_save': 'Save branding', 'report.branding_saved': 'Branding saved.',
+  'report.schedules': 'Scheduled reports', 'report.schedules_sub': 'Written to a folder on this device, audited', 'report.schedules_none': 'No scheduled reports yet. Add one to have a report written to a folder every day, week or month.',
+  'report.sched_add': 'Add schedule', 'report.sched_type': 'Report', 'report.sched_cadence': 'How often', 'report.sched_hour': 'Hour of day', 'report.sched_formats': 'Formats', 'report.sched_folder': 'Delivery folder (absolute path)',
+  'report.sched_folder_ph': 'For example /srv/reports/cortextrace', 'report.sched_remove': 'Remove', 'report.sched_remove_title': 'Remove this scheduled report?', 'report.sched_remove_impact': 'Reports stop being written to {folder}. Files already written stay.',
+  'report.sched_add_title': 'Add a scheduled report?', 'report.sched_add_impact': 'Reports will be written to {folder}.',
+  'report.cad_daily': 'Daily', 'report.cad_weekly': 'Weekly (Monday)', 'report.cad_monthly': 'Monthly (day 1)', 'report.fmt_html': 'HTML', 'report.fmt_pptx': 'PPTX', 'report.fmt_md': 'Markdown', 'report.fmt_csv': 'CSV',
+  'report.sched_summary': '{type}, {cadence} at {hour}:00, {formats}', 'report.sched_error': 'Could not save: {error}', 'report.sched_folder_required': 'Enter an absolute folder path.',
+  'report.loading': 'Loading report settings', 'report.sched_disabled': 'Off',
 } as const;
 export type StringKey = keyof typeof STRINGS_EN;
 /** A locale catalogue; null or empty means "translation pending" and falls back to English. */

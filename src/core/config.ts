@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { SEVERITIES, EVENT_TYPES, RISK_DIMENSIONS } from './schema.ts';
 
@@ -38,6 +38,19 @@ export const customAgentSchema = z.object({
 });
 export type CustomAgentDef = z.infer<typeof customAgentSchema>;
 
+export const REPORT_FORMATS = ['html', 'pptx', 'md', 'csv'] as const;
+export const reportScheduleSchema = z.object({
+  id: z.string().min(1).max(64).regex(/^[a-z0-9._-]+$/),
+  type: z.enum(['weekly', 'monthly', 'quarterly', 'compliance', 'postmortem']),
+  /** daily at `hour`, weekly on Monday, monthly on day 1 (local time of this device) */
+  cadence: z.enum(['daily', 'weekly', 'monthly']),
+  hour: z.number().int().min(0).max(23).default(7),
+  formats: z.array(z.enum(REPORT_FORMATS)).min(1).max(4),
+  /** delivery folder: reports are written here, user-only; an absolute path (a shared drive mount works) */
+  folder: z.string().min(1).max(1024).refine((f) => isAbsolute(f), 'folder must be an absolute path'),
+  enabled: z.boolean().default(true),
+});
+export type ReportSchedule = z.infer<typeof reportScheduleSchema>;
 export const GATE_MODES = ['observe', 'ask_on_risky', 'enforce'] as const;
 const GATE_RANK = { observe: 0, ask_on_risky: 1, enforce: 2 } as const;
 
@@ -163,6 +176,14 @@ export const configSchema = z.object({
     learn_started_at: z.number().int().nullable().default(null),
     block_doh: z.boolean().default(true),
   }).prefault({}),
+  reports: z.object({
+    /** logo and accent colour on PDF, PPTX and HTML exports; text colours are always recomputed to stay at 4.5:1 */
+    branding: z.object({
+      accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#1f4fd8'),
+      logo_data_url: z.string().max(400_000).regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/).nullable().default(null),
+    }).prefault({}),
+    schedules: z.array(reportScheduleSchema).max(20).default([]),
+  }).prefault({}),
   ui: z.object({
     theme: z.enum(['system', 'light', 'dark', 'high-contrast']).default('system'),
     start_on_login: z.boolean().default(false),
@@ -211,6 +232,7 @@ export function weakenings(a: Config, b: Config): string[] {
   )) w.push('change or remove the remote audit anchor');
   if (b.alerts.webhook_url && b.alerts.webhook_url !== a.alerts.webhook_url) w.push('send alerts to a new destination');
   if (b.export.otlp_endpoint && b.export.otlp_endpoint !== a.export.otlp_endpoint) w.push('export events to a new destination');
+  if (addsTo(a.reports.schedules.map((r) => r.folder), b.reports.schedules.map((r) => r.folder))) w.push('deliver reports to a new folder');
   // gate and egress (M2a)
   if (a.features.gate && !b.features.gate) w.push('turn off the policy gate');
   if (a.features.egress && !b.features.egress) w.push('turn off the egress proxy');

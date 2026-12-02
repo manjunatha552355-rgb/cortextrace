@@ -55,6 +55,24 @@ export interface LocalPostureInput {
 
 const s = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+interface Sources { alerts: any[]; suppressed: any[] | null; pending: any[]; agents: any[]; sys: any; cfg: any; integ: any[] | null }
+
+/** Maps IPC data (alerts, agents, system, config, integrations) to the local posture input; used by the screens and the report scheduler. */
+export function localPostureInput(d: Sources): LocalPostureInput {
+  const open = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+  for (const a of d.alerts) if (a.severity in open) open[a.severity as keyof typeof open]++;
+  const hooked = new Set((d.integ ?? []).filter((i) => i.kind === 'hooks' && i.installed).map((i) => i.adapter_id));
+  const hookable = new Set((d.integ ?? []).filter((i) => i.kind === 'hooks').map((i) => i.adapter_id));
+  const running = d.agents.filter((a) => a.running);
+  return {
+    open_alerts: open, suppressed_alerts: d.suppressed?.length ?? 0,
+    agents_without_hooks: running.filter((a) => hookable.has(a.agent_type) && !hooked.has(a.agent_type)).length,
+    gate_mode: d.cfg.config.gate.mode, egress_mode: d.cfg.config.egress.mode,
+    untrusted_agents_active: running.filter((a) => a.trust === 'untrusted').length, pending_approvals: d.pending.length,
+    monitoring_paused: !!d.cfg.config.monitoring.paused, collectors_degraded: d.sys.collectors.filter((c: any) => c.state === 'degraded').length,
+  };
+}
+
 export function localPostureFactors(i: LocalPostureInput): PostureFactor[] {
   const f: PostureFactor[] = [
     { id: 'incidents.critical', label: `${s(i.open_alerts.CRITICAL, 'critical alert', 'critical alerts')} open`, count: i.open_alerts.CRITICAL, weight: 12, fix: { label: 'Investigate', target: 'threats' } },
