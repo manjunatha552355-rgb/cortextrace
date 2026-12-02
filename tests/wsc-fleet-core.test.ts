@@ -109,7 +109,8 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
     assert.equal(ing.status, 200, JSON.stringify(ing.body));
     const key = await fx.api('POST', '/v2/api-keys', { token: B.token, body: { name: 'k', scopes: ['read'], expires_at: null } });
     const bind = await fx.api('POST', '/v2/role-bindings', { token: B.token, body: { subject: 'user:zed', role: 'analyst', scope: { type: 'tenant', id: null } } });
-    assert.equal(key.status, 201); assert.equal(bind.status, 201);
+    const role = await fx.api('POST', '/v2/roles', { token: B.token, body: { name: 'B role', permissions: ['listDevices'] } });
+    assert.equal(key.status, 201); assert.equal(bind.status, 201); assert.equal(role.status, 201);
 
     const stages = { stages: [{ percent: 100 }] };
     const table: Record<string, { id: string; body?: unknown }> = {
@@ -120,6 +121,7 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
       getCommand: { id: cmd.body.command_id }, listCommandResults: { id: cmd.body.command_id }, approveCommand: { id: cmd.body.command_id, body: { reason: 'ok' } }, cancelCommand: { id: cmd.body.command_id, body: { reason: 'r' } },
       getEvent: { id: ev.event_id }, getApproval: { id: 'ap1' }, approve: { id: 'ap1', body: { reason: 'ok' } }, deny: { id: 'ap1', body: { reason: 'no' } }, askInfo: { id: 'ap1', body: { question: 'why?' } },
       revokeApiKey: { id: key.body.key_id, body: { reason: 'r' } }, deleteRoleBinding: { id: bind.body.binding_id },
+      issueUninstallToken: { id: bDev.device_id, body: { reason: 'r' } }, updateRole: { id: role.body.role_id, body: { name: 'renamed' } }, deleteRole: { id: role.body.role_id },
     };
     let n = 0;
     for (const route of FLEET_ROUTES) {

@@ -103,7 +103,7 @@ test('server config: signing providers are validated', () => {
   assert.throws(() => serverConfigSchema.parse({ signing: { provider: 'aws_kms' } }), /signing\.aws_kms/);
   assert.throws(() => serverConfigSchema.parse({ signing: { provider: 'aws_kms', aws_kms: { region: 'nowhere', key_id: 'k' } } }));
   assert.throws(() => serverConfigSchema.parse({ signing: { provider: 'pkcs11' } }));
-  assert.throws(() => serverConfigSchema.parse({ signing: { provider: 'command', command: { path: 'x', password: 'inline' } } }), undefined, 'no inline secrets');
+  assert.throws(() => serverConfigSchema.parse({ signing: { provider: 'command', command: { path: 'x', password: 'inline' } } }));
   assert.ok(serverConfigSchema.parse({ signing: { provider: 'aws_kms', aws_kms: { region: 'eu-west-1', key_id: 'alias/ct-{tenant_id}' } } }));
 });
 
