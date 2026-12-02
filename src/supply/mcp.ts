@@ -510,6 +510,16 @@ export class McpRegistry {
 // ---------- config rewriting (item 9.4) ----------
 export interface ShimCommand { command: string; args: string[] }
 
+/**
+ * How agents launch the shim. `cli` is the entry point's own path to src/cli.ts (CLI: its file; source-built desktop
+ * app: <appPath>/src/cli.ts); null when the build ships no CLI (packaged app). CORTEXTRACE_CLI / CORTEXTRACE_CLI_NODE
+ * override both. Null means config rewriting is unavailable, so no agent config ever points at a missing file.
+ */
+export function shimCommand(env: Record<string, string | undefined>, cli: string | null): ShimCommand | null {
+  const path = env.CORTEXTRACE_CLI || cli;
+  return path ? { command: env.CORTEXTRACE_CLI_NODE || 'node', args: [path] } : null;
+}
+
 /** The shim entry replacing `{command,args}`; the original command follows `--` so it can be restored. */
 export function wrapEntry(entry: any, id: string, client: string, shim: ShimCommand): any {
   if (entry?.command && Array.isArray(entry.args) && entry.args.includes(MARK)) return entry;

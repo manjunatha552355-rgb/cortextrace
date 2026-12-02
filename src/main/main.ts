@@ -13,6 +13,7 @@ import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
 import { actionHash } from '../gate/action.ts';
 import { isTrustedRendererUrl } from './trust.ts';
+import { shimCommand } from '../supply/mcp.ts';
 
 const DEV_URL = process.env.CORTEXTRACE_DEV_URL;
 let rt: Runtime | null = null;
@@ -63,6 +64,8 @@ async function boot() {
   const { sealer, warning: sealWarning } = makeSealer();
   rt = await startRuntime({
     dataDir, sealer, sealWarning,
+    // Source builds run the shim from src/cli.ts; packaged builds ship no CLI, so config rewriting reports unavailable.
+    shim: shimCommand(process.env, app.isPackaged ? null : join(app.getAppPath(), 'src', 'cli.ts')),
     // Tests and e2e point agent config discovery and hook installs at a throwaway home, never the real one.
     ...(process.env.CORTEXTRACE_AGENT_HOME ? { home: process.env.CORTEXTRACE_AGENT_HOME } : {}),
     notify: (a, d) => {

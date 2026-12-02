@@ -42,6 +42,7 @@ import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
 import { SupplyService } from '../supply/service.ts';
+import type { ShimCommand } from '../supply/mcp.ts';
 
 export const VERSION = '0.1.0';
 const QUEUE_LIMIT = 50_000;
@@ -67,6 +68,8 @@ export interface EngineOptions {
   supplyFetch?: (url: string, init?: RequestInit) => Promise<Response>;
   /** signature tool runner for agent identity checks (tests) */
   identityExec?: (file: string, args: string[]) => Promise<string>;
+  /** how agents launch the MCP shim, from the entry point (shimCommand in supply/mcp.ts); null = not in this build */
+  shim?: ShimCommand | null;
 }
 
 /** User-only local socket: Unix domain socket in a 0700 directory, or a named pipe on Windows. */
@@ -263,7 +266,7 @@ export class Engine extends EventEmitter {
       warn: (c, m, meta) => this.log.warn(c, m, meta),
       stopped: () => this.stopped,
       learnedHosts: (t) => this.egress.learned(t).map((l) => l.host),
-      fetch: opts.supplyFetch, identityExec: opts.identityExec,
+      fetch: opts.supplyFetch, identityExec: opts.identityExec, shim: opts.shim,
     });
   }
 

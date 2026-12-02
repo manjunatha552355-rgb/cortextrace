@@ -37,7 +37,8 @@ export interface SupplyDeps {
   learnedHosts: (agentType: string) => string[];
   fetch?: PkgFetcher & IntelFetcher;
   identityExec?: Exec;
-  shim?: ShimCommand;
+  /** set by the entry point (cli.ts, desktop main); null or absent = this build cannot run the shim */
+  shim?: ShimCommand | null;
 }
 
 const HIGH_IMPACT = new Set(['command', 'package_install', 'git_push', 'secret_request']);
@@ -439,10 +440,11 @@ export class SupplyService {
         drift++;
         this.d.alert('mcp.config_drift', 'MCP config edited to bypass the shim', `${r.name} in ${r.file} no longer runs through the Cortextrace MCP shim.`, 'HIGH', null, r.client);
         this.d.audit({ actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' }, action: 'mcp.config_drift', category: 'protection', target: r.file, subject: r.name });
-        if (cfg.rewrite_configs === 'auto') this.rewrite(r.file, new Set([r.name]), { actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' } });
+        if (cfg.rewrite_configs === 'auto' && this.d.shim) this.rewrite(r.file, new Set([r.name]), { actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' } });
       }
     }
-    if (cfg.rewrite_configs === 'auto') {
+    // without a shim this build cannot wrap; drift is still detected and alerted above
+    if (cfg.rewrite_configs === 'auto' && this.d.shim) {
       const byFile = new Map<string, Set<string>>();
       for (const s of specs) if (!s.wrapped && s.transport !== 'sse' && s.client !== 'codex' && !s.file.startsWith('process:') && !s.file.startsWith('egress:')) (byFile.get(s.file) ?? byFile.set(s.file, new Set()).get(s.file)!).add(s.name);
       for (const [f, names] of byFile) this.rewrite(f, names, { actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' } });
@@ -480,7 +482,10 @@ export class SupplyService {
     } catch { /* best effort */ }
   }
 
-  private shimCmd(): ShimCommand { return this.d.shim ?? { command: process.env.CORTEXTRACE_CLI_NODE ?? 'node', args: [process.env.CORTEXTRACE_CLI ?? resolve(import.meta.dirname, '..', 'cli.ts')] }; }
+  private shimCmd(): ShimCommand {
+    if (!this.d.shim) throw new Error('MCP config rewriting is unavailable: this build ships no Cortextrace CLI for the shim (set CORTEXTRACE_CLI to a cli.ts to enable it)');
+    return this.d.shim;
+  }
 
   /** Routes the named servers of one config file through the shim (backup first, audited). */
   rewrite(file: string, names: Set<string> | null, ctx: ChangeContext) {
@@ -501,7 +506,8 @@ export class SupplyService {
     checkChange(ctx, ['remove the MCP shim from an agent config']);
     const real = file.split('#')[0]!;
     const cf = configFiles(this.d.home, []).find((c) => c.file === real);
-    const res = rewriteConfig(real, cf?.paths ?? [['mcpServers'], ['servers']], names, this.shimCmd(), join(this.d.dataDir, 'mcp-backups'), cf?.client ?? 'unknown', 'restore');
+    // restore only unwraps (the original command is stored after `--`), so it works even when this build has no shim
+    const res = rewriteConfig(real, cf?.paths ?? [['mcpServers'], ['servers']], names, this.d.shim ?? { command: '', args: [] }, join(this.d.dataDir, 'mcp-backups'), cf?.client ?? 'unknown', 'restore');
     if (res.wrapped.length) {
       this.kvSet('mcp.rewritten', this.kvGet<{ file: string; name: string }[]>('mcp.rewritten', []).filter((r) => !(r.file === real && res.wrapped.includes(r.name))));
       this.d.audit({ actor: ctx.actor, action: 'mcp.config_restored', category: 'protection', target: real, after: { restored: res.wrapped, backup: res.backup }, reason: ctx.reason ?? null });
