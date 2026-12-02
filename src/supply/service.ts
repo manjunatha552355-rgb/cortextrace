@@ -1,6 +1,7 @@
 // WS-B engine service: ties MCP inventory and shim, package checks, prompt-injection taint, data classification, git
 // guardrails, LLM allowlists, agent identity and threat intel into the gate, the event pipeline and the local API.
 // Everything here is decided in the engine; nothing trusts a value an agent reports about itself.
+import { pinnedFetch } from './pinning.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, chmodSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -36,6 +37,8 @@ export interface SupplyDeps {
   /** hosts an agent type already talked to (egress learning table) */
   learnedHosts: (agentType: string) => string[];
   fetch?: PkgFetcher & IntelFetcher;
+  /** tests only: extra CA (PEM) for the pinned fetcher */
+  pinCa?: string;
   identityExec?: Exec;
   /** set by the entry point (cli.ts, desktop main); null or absent = this build cannot run the shim */
   shim?: ShimCommand | null;
@@ -70,13 +73,28 @@ export class SupplyService {
   constructor(d: SupplyDeps) {
     this.d = d;
     this.classifier = new Classifier(d.store, () => d.cfg().classification.default);
-    this.intel = new IntelStore(d.store, () => d.cfg().intel, d.fetch);
-    this.packages = new PackageChecker({ store: d.store, cfg: d.cfg, fetch: d.fetch, intel: (p) => { const h = this.intel.package(p); return h ? { source: h.source, confidence: h.confidence, description: h.description } : null; } });
+    // item 12: built-in registries and feeds are reached through the pinned fetcher (tests inject d.fetch instead)
+    const pinned = d.fetch ?? pinnedFetch({ pins: () => d.cfg().packages.registry_pins, ca: d.pinCa, onMismatch: (h, got) => this.pinMismatch(h, got) });
+    // feeds the tenant added (other hosts) keep normal CA validation over https; pinned hosts get the pin check too
+    const feedFetch = d.fetch ?? ((u: string, i?: RequestInit) => (d.cfg().packages.registry_pins[new URL(u).hostname.toLowerCase()] ? pinned(u, i) : fetch(u, { ...i, redirect: 'error' })));
+    this.intel = new IntelStore(d.store, () => d.cfg().intel, feedFetch);
+    this.packages = new PackageChecker({ store: d.store, cfg: d.cfg, fetch: pinned, intel: (p) => { const h = this.intel.package(p); return h ? { source: h.source, confidence: h.confidence, description: h.description } : null; } });
     this.mcp = new McpRegistry(d.store, () => d.cfg().mcp, (id) => !!this.intel.mcp(id));
     this.llm = new LlmPolicy(d.store, () => d.cfg().llm);
     this.identity = new IdentityService(d.store, { exec: d.identityExec });
     this.knownRemotes = new Set((d.store.db.prepare("SELECT value FROM kv WHERE key = 'git.known_remotes'").get() as { value: string } | undefined ? JSON.parse((d.store.db.prepare("SELECT value FROM kv WHERE key = 'git.known_remotes'").get() as { value: string }).value) : []) as string[]);
     this.intel.onMatch = (m) => this.intelAlert(m);
+  }
+
+  private pinAlerted = new Map<string, number>();
+  /** A registry or feed presented a certificate that matches none of its pins: HIGH alert + audit (once per host per 10 minutes). The lookup itself fails closed. */
+  private pinMismatch(host: string, got: string[]) {
+    const now = Date.now();
+    if (this.d.stopped() || now - (this.pinAlerted.get(host) ?? 0) < 600_000) return;
+    this.pinAlerted.set(host, now);
+    const reason = `${host} presented a TLS certificate that matches none of its pinned public keys; the lookup was refused and the package verdict falls back to cached or unknown data. Possible interception of registry traffic.`;
+    this.d.audit({ actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' }, action: 'supply.pin_mismatch', category: 'protection', target: host, after: { presented: got.slice(0, 5) }, reason });
+    this.d.alert('supply.pin_mismatch', `Certificate pin mismatch for ${host}`, reason, 'HIGH', null, 'cortextrace');
   }
 
   private kvSet(k: string, v: unknown) { this.d.store.db.prepare('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, JSON.stringify(v)); }

@@ -1,3 +1,4 @@
+import { DEFAULT_PINS, PIN_FORMAT } from '../supply/pinning.ts';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { z } from 'zod';
@@ -212,6 +213,8 @@ export const configSchema = z.object({
     private_registries: z.array(z.string().min(1).max(214)).max(500).default([]),
     /** fetch registry and OSV metadata when not cached (results are cached for offline use) */
     registry_lookups: z.boolean().default(true),
+    /** host -> SPKI pins (`sha256/<base64>`, at least a primary and a backup) for the registries, OSV and feeds the engine calls; fetches go only to these hosts */
+    registry_pins: z.record(z.string().min(1).max(253), z.array(z.string().regex(PIN_FORMAT, 'pins look like sha256/<44 base64 chars>')).min(2).max(8)).default(() => structuredClone(DEFAULT_PINS)),
   }).prefault({}),
   injection: z.object({
     taint_threshold: z.number().int().min(1).max(100).default(50),
@@ -342,6 +345,10 @@ export function weakenings(a: Config, b: Config): string[] {
   if (b.packages.block_new_under_days < a.packages.block_new_under_days) w.push('allow newer packages');
   if (a.packages.osv_sync === 'daily' && b.packages.osv_sync === 'off') w.push('stop syncing package advisories');
   if (addsTo(a.packages.private_registries, b.packages.private_registries)) w.push('skip package checks for more names');
+  for (const [host, pins] of Object.entries(a.packages.registry_pins)) {
+    const now = b.packages.registry_pins[host];
+    if (!now || pins.length !== now.length || pins.some((p) => !now.includes(p))) w.push(`change or remove the pinned certificate keys for ${host}`);
+  }
   if (b.injection.taint_threshold > a.injection.taint_threshold) w.push('raise the prompt-injection taint threshold');
   if (b.injection.raise_window.actions < a.injection.raise_window.actions || b.injection.raise_window.minutes < a.injection.raise_window.minutes) w.push('shorten the tainted-session window');
   if (addsTo(a.injection.research_repos, b.injection.research_repos)) w.push('log-only prompt-injection detection for more repos');
