@@ -1,11 +1,11 @@
 // Signed documents made on or for an endpoint: community rule packs and their index (item 36) and evidence-pack
 // manifests (item 29). Same envelope as contract C-7 (src/contracts/policy.ts): base64 canonical JSON payload, SHA-256
 // content address, Ed25519 over `cortextrace/<payload_type>/v1\n` + payload.
-// Local stub until contract change request WSI-CR1 adds `rule_pack` and `evidence_pack` to SIGNED_PAYLOAD_TYPES:
-// the frozen schema's enum does not have them yet, so the type field is overridden here and nothing else changes.
+// `rule_pack` and `evidence_pack` are in SIGNED_PAYLOAD_TYPES since contract change WSI-CR1 (additive, WSI-18); this
+// module narrows the envelope to those two types.
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from 'node:crypto';
 import { z } from 'zod';
-import { signedEnvelopeSchema } from '../contracts/policy.ts';
+import { signedEnvelopeSchema, signingMessage } from '../contracts/policy.ts';
 import { canonical } from '../storage/audit.ts';
 
 export const LOCAL_PAYLOAD_TYPES = ['rule_pack', 'evidence_pack'] as const;
