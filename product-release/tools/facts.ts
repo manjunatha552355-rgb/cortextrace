@@ -6,7 +6,7 @@ import { RULES } from '../../src/detection/rules.ts';
 import { EVENT_TYPES, RISK_DIMENSIONS } from '../../src/core/schema.ts';
 import { DEFAULT_POLICIES } from '../../src/detection/policy.ts';
 
-const db = new DatabaseSync('F:/CortextraceDemo/data/cortextrace.db', { readOnly: true });
+const db = new DatabaseSync('E:/Cortextrace/CortextraceDemo/data/cortextrace.db', { readOnly: true });
 const one = (q: string) => Object.values(db.prepare(q).get() as Record<string, unknown>)[0];
 const facts = {
   adapters: BUILTIN_ADAPTERS.map((a) => ({ id: a.id, name: a.displayName, runtime: a.runtime, caps: a.capabilities, hooks: !!a.normalizeHook, installer: !!a.install, otlp: a.otlpServiceNames ?? [] })),
