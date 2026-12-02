@@ -4,6 +4,7 @@ import { invoke, useQuery, fmtAgo, fmtDateTime, DIM_LABEL, SEVERITIES, sevRank, 
 import { Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer, mutate, t, queryGate } from '../ui.tsx';
 import { BarList } from '../charts.tsx';
 import { DetectionDrawer } from './agents.tsx';
+import { InjectionActions } from './supply.tsx';
 import type { Detection, Severity } from '../../core/schema.ts';
 
 export function ThreatsPage({ nav, from, route }: PageProps) {
@@ -133,6 +134,8 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
         </div>
       </div>
       {openDet && <DetectionDrawer d={openDet} onClose={() => setOpenDet(null)} extra={
+        <>
+        {openDet.rule_id.startsWith('injection.') && <InjectionActions d={openDet} nav={nav} />}
         <div style={{ display: 'flex', gap: 6, marginTop: 14 }}>
           {openDet.session_id && <button className="btn" onClick={() => nav('sessions', { id: openDet.session_id! })}>{t('pg.threats.open_session_timeline')}</button>}
           <button className="btn" onClick={async () => {
@@ -141,6 +144,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
             setOpenDet(null);
           }}>{t('pg.threats.suppress_rule_for', { agent: agentName(openDet.agent_type) })}</button>
         </div>
+        </>
       } />}
     </div>
   );

@@ -34,6 +34,12 @@ const D = {
   gatePolicies: I('gate-policies', 'Gate policies', 'policies'), egress: I('network-control', 'Egress control', 'network'), policies: I('policies', 'Detection policies', 'policies'),
   analytics: I('analytics', 'Analytics', 'analytics'), reports: I('reports', 'Reports', 'files'), health: I('health', 'Health check', 'health'), audit: I('audit', 'Audit log', 'audit'),
   settings: I('settings', 'Settings', 'settings'), help: I('help', 'What is monitored', 'gate'),
+  // pages that arrived with M1 to M5 (WS-A, B, D, E)
+  secrets: I('secrets', 'Secrets', 'audit'), mcpTools: I('mcp-tools', 'MCP and tools', 'mcp'), packages: I('packages', 'Packages', 'files'), classification: I('classification', 'Classification', 'audit'),
+  aiProviders: I('ai-providers', 'AI providers', 'network'), threatIntel: I('threat-intel', 'Threat intel', 'threats'), posture: I('posture', 'Posture', 'overview'),
+  rules: I('rules', 'Rules and coverage', 'policies'), identity: I('identity', 'Identity', 'agents'), aiInventory: I('ai-inventory', 'AI inventory', 'tools'),
+  notifications: I('notifications', 'Notifications', 'approvals'), siem: I('siem', 'SIEM export', 'network'), connectors: I('connectors', 'Connectors', 'mcp'),
+  consent: I('consent', 'Consent', 'approvals'), escalations: I('escalations', 'Escalations', 'threats'),
 };
 
 export const DESKTOP_NAV: Record<View, NavGroup[]> = {
@@ -41,13 +47,17 @@ export const DESKTOP_NAV: Record<View, NavGroup[]> = {
     { group: 'Monitor', items: [D.home, D.live, D.threats, D.timeline, D.overview] },
     { group: 'Inventory', items: [D.agents, D.sessions, D.graph, D.processes] },
     { group: 'Activity', items: [D.commands, D.files, D.tools, D.network, D.mcp] },
-    { group: 'Control', items: [D.approvals, D.decisions, D.gatePolicies, D.egress] },
-    { group: 'Manage', items: [D.policies, D.analytics, D.reports, D.health, D.audit, D.settings, D.help] },
+    { group: 'Control', items: [D.approvals, D.decisions, D.secrets, D.gatePolicies, D.egress] },
+    { group: 'Supply chain', items: [D.mcpTools, D.packages, D.classification, D.aiProviders, D.threatIntel] },
+    { group: 'Security', items: [D.posture, D.rules, D.identity, D.aiInventory] },
+    { group: 'Integrations', items: [D.notifications, D.siem, D.connectors] },
+    { group: 'Manage', items: [D.policies, D.analytics, D.reports, D.health, D.consent, D.escalations, D.audit, D.settings, D.help] },
   ],
   analyst: [
     { group: 'Investigate', items: [D.home, D.live, D.threats, D.timeline, D.sessions, D.graph] },
     { group: 'Respond', items: [D.approvals, D.decisions] },
-    { group: 'Rules', items: [D.gatePolicies, D.policies, D.audit, D.reports] },
+    { group: 'Rules', items: [D.gatePolicies, D.policies, D.rules, D.audit, D.reports] },
+    { group: 'Security', items: [D.posture, D.mcpTools, D.threatIntel, D.aiInventory, D.escalations] },
     { group: 'System', items: [D.health, D.settings] },
   ],
   developer: [
@@ -81,6 +91,6 @@ export const viewAllows = (nav: Record<View, NavGroup[]>, view: View, page: stri
 export function requiredRoleFor(page: string): Role {
   if (['reports', 'compliance'].includes(page)) return 'executive';
   if (['policies', 'gate-policies'].includes(page)) return 'policy_admin';
-  if (['settings', 'onboarding', 'secrets', 'consent', 'devices', 'audit'].includes(page)) return 'admin';
+  if (['settings', 'onboarding', 'secrets', 'consent', 'devices', 'audit', 'packages', 'classification', 'ai-providers', 'identity', 'notifications', 'siem', 'connectors', 'escalations'].includes(page)) return 'admin';
   return 'analyst';
 }

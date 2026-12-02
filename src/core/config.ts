@@ -1,3 +1,4 @@
+import { DEFAULT_PINS, PIN_FORMAT } from '../supply/pinning.ts';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
 import { join, dirname, isAbsolute } from 'node:path';
 import { z } from 'zod';
@@ -131,13 +132,66 @@ export const configSchema = z.object({
   export: z.object({
     otlp_endpoint: z.string().url().nullable().default(null),
     otlp_headers: z.record(z.string(), z.string()).default({}),
+    /** item 23: SIEM export batch size and the lag (seconds) that raises an alert */
+    batch_size: z.number().int().min(1).max(5000).default(500),
+    max_lag_alert_s: z.number().int().min(10).max(86400).default(300),
   }).prefault({}),
+  // ---------- WS-E (items 22 to 27, 47 to 51) ----------
+  /** item 24: signed rule packs from the project (item 36) */
+  rules: z.object({ auto_update: z.boolean().default(true) }).prefault({}),
+  /** item 25: IdP sync; connectors are read-only unless a connector enables write_scopes */
+  identity: z.object({
+    /** item 13 (WS-B): refuse agents whose binary is unsigned; WS-E keys below are IdP correlation (items 25, 51) */
+    block_unsigned: z.boolean().default(false),
+    sync_interval_h: z.number().min(1).max(168).default(24),
+    /** a suspicious sign-in followed within this window by cloud-token use in an agent session is one incident */
+    signal_window_s: z.number().int().min(60).max(86400).default(3600),
+  }).prefault({}),
+  /** item 26: notification routing */
+  notify: z.object({
+    console_url: z.url({ protocol: /^https$/ }).nullable().default(null),
+    quiet_hours: z.object({ start: z.number().int().min(0).max(23).nullable().default(null), end: z.number().int().min(0).max(23).nullable().default(null) }).prefault({}),
+    digest_interval_min: z.number().int().min(5).max(1440).default(60),
+    /** external ids (Slack user ids, Teams AAD object ids) allowed to press chat buttons; empty = nobody (fail closed) */
+    chat_approvers: z.array(z.string().max(200)).max(200).default([]),
+  }).prefault({}),
+  /** item 27: per-factor weight overrides, clamped to documented bounds (src/integrations/posture.ts) */
+  posture: z.object({ weights: z.record(z.string().max(64), z.number().min(0).max(100)).default({}) }).prefault({}),
+  /** item 47 */
+  email: z.object({
+    correlation_window_s: z.number().int().min(30).max(86400).default(600),
+    external_domains_policy: z.enum(['allow', 'ask', 'deny']).default('ask'),
+    /** destinations (host globs) that may receive mail-derived data: the tenant's own apps */
+    allowed_destinations: z.array(z.string().max(253)).max(500).default([]),
+  }).prefault({}),
+  /** item 48 */
+  labels: z.object({
+    sources: z.object({ purview: z.boolean().default(true), sidecar: z.boolean().default(true) }).prefault({}),
+    /** approved internal LLM endpoints (host globs) that may receive labelled data */
+    internal_llm_hosts: z.array(z.string().max(253)).max(200).default([]),
+    /** classifications that may only go to internal_llm_hosts */
+    block_public_llm_for: z.array(z.enum(['public', 'internal', 'confidential', 'restricted'])).default(['restricted']),
+  }).prefault({}),
+  /** item 50 */
+  inventory: z.object({ scan_interval_h: z.number().min(1).max(168).default(6) }).prefault({}),
+  /** item 51 */
+  accounts: z.object({
+    company_domains: z.array(z.string().max(253).regex(/^[a-z0-9.-]+$/)).max(100).default([]),
+    /** repository remotes owned by the company, as host/org globs (github.com/acme/*) */
+    company_repo_patterns: z.array(z.string().max(300)).max(100).default([]),
+    personal_account_action: z.enum(['flag', 'block']).default('flag'),
+  }).prefault({}),
+  /** item 22 */
+  ci: z.object({ fail_on_deny: z.boolean().default(true), flush_timeout_s: z.number().int().min(1).max(60).default(10) }).prefault({}),
+  // ---------- end WS-E ----------
   policies: z.array(policySchema).default([]),
   custom_agents: z.array(customAgentSchema).default([]),
   /** Milestone feature flags: M2a ships enabled, but every new behaviour still starts in its least intrusive mode. */
   features: z.object({
     gate: z.boolean().default(true),
     egress: z.boolean().default(true),
+    broker: z.boolean().default(true),
+    redaction: z.boolean().default(true),
   }).prefault({}),
   gate: z.object({
     /**
@@ -163,7 +217,20 @@ export const configSchema = z.object({
   kill: z.object({
     grace_s: z.number().int().min(0).max(60).default(5),
     respawn_block_min: z.number().int().min(0).max(1440).default(15),
+    /** item 4: a fleet-wide kill of more than 10 devices needs a second approver */
+    fleet_requires_second_approver: z.boolean().default(true),
   }).prefault({}),
+  /** items 17 and 18: managed devices. server_url is set by enrolment; the enrolment token is read from a file that is deleted after use */
+  fleet: z.object({
+    server_url: z.string().url().refine((u) => u.startsWith('https://'), 'must be https').nullable().default(null),
+    enrolment_token_file: z.string().max(1024).nullable().default(null),
+    rollout: z.object({
+      canary_percent: z.number().int().min(1).max(100).default(5),
+      auto_rollback_multiplier: z.number().min(1).max(100).default(3),
+    }).prefault({}),
+  }).prefault({}),
+  /** item 31: strict also denies signals to the process and requires an uninstall token on managed devices */
+  self_protect: z.object({ level: z.enum(['standard', 'strict']).default('standard') }).prefault({}),
   policy: z.object({
     /** where policy files are authored and linted; they are never loaded live from here (D5) */
     dir: z.string().max(1024).nullable().default(null),
@@ -175,6 +242,124 @@ export const configSchema = z.object({
     learn_days: z.number().int().min(1).max(90).default(7),
     learn_started_at: z.number().int().nullable().default(null),
     block_doh: z.boolean().default(true),
+    // item 7: credential exposure -> egress correlation
+    correlation_window_s: z.number().int().min(10).max(3600).default(300),
+    /** score at which a proxied request is blocked synchronously (CRITICAL); lower correlations raise HIGH */
+    block_threshold: z.number().int().min(1).max(100).default(80),
+    /** learning period before correlation blocks (alerts only meanwhile); starts with the first correlation check */
+    correlation_learn_days: z.number().int().min(0).max(90).default(7),
+  }).prefault({}),
+  // ---- WS-A: secrets broker (item 5) and outbound redaction (item 8) ----
+  broker: z.object({
+    default_ttl_s: z.number().int().min(1).max(86400).default(900),
+    max_ttl_s: z.number().int().min(1).max(86400).default(3600),
+    /** managed tenants may set false: only dynamic, revocable credentials are delivered */
+    allow_static_secrets: z.boolean().default(true),
+    scan_raw_keys: z.boolean().default(true),
+    health_interval_s: z.number().int().min(30).max(3600).default(300),
+  }).prefault({}),
+  redaction: z.object({
+    enabled: z.boolean().default(true),
+    /** per detector: redact (default), block (refuse the request) or log_only */
+    detectors: z.record(z.string().regex(/^[a-z0-9_]{1,64}$/), z.enum(['redact', 'block', 'log_only'])).default({}),
+    custom: z.array(z.object({ name: z.string().regex(/^[a-z0-9_]{1,48}$/, 'lowercase letters, digits and _'), regex: z.string().min(1).max(500), mode: z.enum(['redact', 'block', 'log_only']).default('redact') })).max(100).default([]),
+    /** placeholders in responses are restored before the agent sees them (values kept in session memory only) */
+    reversible: z.boolean().default(true),
+    mask_style: z.enum(['typed_hash']).default('typed_hash'),
+    /** LLM and remote-tool hosts whose traffic is decrypted for `cortextrace run --intercept`; also the CA's Name Constraints */
+    hosts: z.array(z.string().regex(/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/)).max(200).default([
+      'api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com', 'api.mistral.ai', 'api.cohere.com', 'api.groq.com', 'api.deepseek.com', 'openrouter.ai', 'api.together.xyz',
+    ]),
+    /** bodies over 10 MB decoded: auto = block when the target is classified restricted, else pass */
+    oversize: z.enum(['auto', 'block', 'pass']).default('auto'),
+  }).prefault({}),
+  // ----- WS-B (items 9 to 14, 16, 40, 42, 45). Defaults are the personal-mode values; fleet bundles set managed ones. -----
+  mcp: z.object({
+    /** unknown (pending_review) servers: warn = run with a warning (personal), block = refused by the shim (managed) */
+    unknown_server_action: z.enum(['warn', 'block']).default('warn'),
+    /** routing agent MCP configs through the shim: ask (personal, consent per file), auto (managed/MDM), never */
+    rewrite_configs: z.enum(['ask', 'auto', 'never']).default('ask'),
+    pin_manifests: z.boolean().default(true),
+    on_manifest_change: z.enum(['block', 'warn']).default('block'),
+    auto_approve_no_new_permissions: z.boolean().default(true),
+  }).prefault({}),
+  packages: z.object({
+    block_new_under_days: z.number().int().min(0).max(365).default(7),
+    osv_sync: z.enum(['daily', 'off']).default('daily'),
+    /** package name globs served by internal registries (`@acme/*`, `acme-*`): public typosquat/existence checks are skipped */
+    private_registries: z.array(z.string().min(1).max(214)).max(500).default([]),
+    /** fetch registry and OSV metadata when not cached (results are cached for offline use) */
+    registry_lookups: z.boolean().default(true),
+    /** host -> SPKI pins (`sha256/<base64>`, at least a primary and a backup) for the registries, OSV and feeds the engine calls; fetches go only to these hosts */
+    registry_pins: z.record(z.string().min(1).max(253), z.array(z.string().regex(PIN_FORMAT, 'pins look like sha256/<44 base64 chars>')).min(2).max(8)).default(() => structuredClone(DEFAULT_PINS)),
+  }).prefault({}),
+  injection: z.object({
+    taint_threshold: z.number().int().min(1).max(100).default(50),
+    classifier: z.enum(['off', 'on']).default('off'),
+    raise_window: z.object({ actions: z.number().int().min(1).max(1000).default(10), minutes: z.number().int().min(1).max(1440).default(15) }).prefault({}),
+    /** repo roots labelled `research` (injection examples on purpose): detections are logged only */
+    research_repos: z.array(z.string().max(1024)).max(200).default([]),
+  }).prefault({}),
+  classification: z.object({
+    default: z.enum(['public', 'internal', 'confidential', 'restricted']).default('internal'),
+  }).prefault({}),
+  git: z.object({
+    protected_branches: z.array(z.string().min(1).max(200)).max(200).default(['main', 'master', 'release/*']),
+    /** host or host/org globs (`github.com/acme/*`); empty = no restriction, but pushes to new remotes still ask */
+    allowed_remotes: z.array(z.string().min(1).max(300)).max(500).default([]),
+    attribution_trailer: z.boolean().default(false),
+    scan_commits: z.boolean().default(true),
+  }).prefault({}),
+  llm: z.object({
+    /** allowed providers (catalogue ids) with optional regions and model globs; empty = every catalogue provider not blocked */
+    allowed: z.array(z.object({ provider: z.string().min(1).max(64), regions: z.array(z.string().max(64)).max(50).default([]), models: z.array(z.string().max(200)).max(200).default([]) })).max(200).default([]),
+    restricted_data_local_only: z.boolean().default(false),
+  }).prefault({}),
+  intel: z.object({
+    feeds: z.array(z.object({
+      id: z.string().min(1).max(64).regex(/^[a-z0-9._-]+$/), type: z.enum(['cortextrace', 'stix', 'taxii', 'urlhaus']),
+      url: z.string().url().refine((u) => u.startsWith('https://'), 'feed URLs must be https'), collection: z.string().max(200).nullable().default(null), enabled: z.boolean().default(true),
+      /** file holding the full Authorization header value for feeds that need one (TAXII servers); never the token itself in config */
+      token_file: z.string().max(1024).nullable().default(null),
+    })).max(50).default([]),
+    sync_interval_min: z.number().int().min(5).max(10_080).default(60),
+    min_confidence: z.number().int().min(0).max(100).default(50),
+    /** extra Ed25519 feed keys (base64 SPKI DER) besides the built-in community key */
+    trusted_keys: z.array(z.object({ key_id: z.string().min(1).max(128), public_key: z.string().min(40).max(200) })).max(20).default([]),
+  }).prefault({}),
+  // ---- WS-D governance (items 76 to 79, 81) ----
+  consent: z.object({
+    /**
+     * personal: v1 behaviour, the onboarding notice is shown and acknowledged but never gates collection.
+     * managed (company-owned), work_profile (personal device, item 74), headless (servers, CI): collection waits for
+     * the notice acknowledgement or consent. Set by fleet enrolment (WS-C); leaving a managed mode is a weakening.
+     */
+    device_mode: z.enum(['personal', 'managed', 'work_profile', 'headless']).default('personal'),
+    require_for_personal_mode: z.boolean().default(true),
+    organisation: z.string().max(200).nullable().default(null),
+    grievance_contact: z.string().max(500).nullable().default(null),
+    /** where records are stored, shown in the notice */
+    storage_region: z.string().max(100).default('This device'),
+    languages: z.array(z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/)).min(1).max(30).default(['en']),
+    /** kept after the relationship ends; lawyer to confirm (V2_MANUAL_CHECKS, release blocker) */
+    record_retention_years: z.number().int().min(1).max(30).default(7),
+    byod_wipe_grace_h: z.number().int().min(0).max(720).default(72),
+    withdraw_rate_limit_min: z.number().int().min(0).max(1440).default(10),
+  }).prefault({}),
+  escalation: z.object({
+    notify_manager: z.boolean().default(true),
+    ack_sla_h: z.number().int().min(1).max(720).default(24),
+  }).prefault({}),
+  backup: z.object({
+    /** auto: daily on managed, work-profile and headless devices, off in personal mode (v1 behaviour) */
+    schedule: z.enum(['auto', 'daily', 'weekly', 'off']).default('auto'),
+    /** off-device replica: a directory on another disk or a mounted share; the fleet object store replaces it when enrolled */
+    replica_location: z.string().max(1024).nullable().default(null),
+    keep_days: z.number().int().min(1).max(3650).default(30),
+    keep_local: z.number().int().min(1).max(30).default(2),
+    restore_drill: z.enum(['monthly', 'weekly', 'off']).default('monthly'),
+    /** optional RSA public key (PEM) of the organisation: every backup data key is also wrapped for it (recovery after device loss) */
+    recovery_public_key: z.string().max(8192).nullable().default(null),
   }).prefault({}),
   reports: z.object({
     /** logo and accent colour on PDF, PPTX and HTML exports; text colours are always recomputed to stay at 4.5:1 */
@@ -250,9 +435,85 @@ export function weakenings(a: Config, b: Config): string[] {
   if (SELF[b.approvals.self_approval] > SELF[a.approvals.self_approval]) w.push('widen self-approval');
   if (a.approvals.require_reason && !b.approvals.require_reason) w.push('stop requiring reasons for approvals');
   if (b.kill.respawn_block_min < a.kill.respawn_block_min) w.push('shorten the block after a kill');
+  if (a.self_protect.level === 'strict' && b.self_protect.level !== 'strict') w.push('lower the self-protection level');
+  if (a.kill.fleet_requires_second_approver && !b.kill.fleet_requires_second_approver) w.push('drop the second approver for fleet-wide kills');
+  if (a.fleet.server_url && a.fleet.server_url !== b.fleet.server_url) w.push('change or remove the fleet server');
+  if (b.fleet.rollout.auto_rollback_multiplier > a.fleet.rollout.auto_rollback_multiplier) w.push('make automatic rollout rollback less sensitive');
   if (a.policy.require_signature && !b.policy.require_signature) w.push('accept unsigned policies');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
+  // WS-A: broker, redaction, correlation
+  if (a.features.broker && !b.features.broker) w.push('turn off the secrets broker');
+  if (a.features.redaction && !b.features.redaction) w.push('turn off outbound redaction');
+  if (b.egress.correlation_window_s < a.egress.correlation_window_s) w.push('shorten the exfiltration correlation window');
+  if (b.egress.block_threshold > a.egress.block_threshold) w.push('raise the exfiltration block threshold');
+  if (b.egress.correlation_learn_days > a.egress.correlation_learn_days) w.push('lengthen the correlation learning period');
+  if (b.broker.max_ttl_s > a.broker.max_ttl_s || b.broker.default_ttl_s > a.broker.default_ttl_s) w.push('let secrets live longer');
+  if (!a.broker.allow_static_secrets && b.broker.allow_static_secrets) w.push('allow static (non-revocable) secrets');
+  if (a.broker.scan_raw_keys && !b.broker.scan_raw_keys) w.push('stop scanning for raw keys');
+  if (a.redaction.enabled && !b.redaction.enabled) w.push('turn off outbound redaction');
+  const RANK = { log_only: 0, redact: 1, block: 2 } as const;
+  const modeOf = (c: Config, k: string) => c.redaction.detectors[k] ?? 'redact';
+  for (const k of new Set([...Object.keys(a.redaction.detectors), ...Object.keys(b.redaction.detectors)])) if (RANK[modeOf(b, k)] < RANK[modeOf(a, k)]) w.push(`relax the ${k} redaction detector`);
+  for (const c of a.redaction.custom) { const n = b.redaction.custom.find((x) => x.name === c.name); if (!n || RANK[n.mode] < RANK[c.mode] || n.regex !== c.regex) w.push(`remove or relax the custom detector ${c.name}`); }
+  if (a.redaction.hosts.some((h) => !b.redaction.hosts.includes(h))) w.push('stop redacting traffic to some hosts');
+  if (a.redaction.oversize === 'block' && b.redaction.oversize !== 'block') w.push('let oversize bodies pass unredacted');
+  // WS-B
+  if (a.mcp.unknown_server_action === 'block' && b.mcp.unknown_server_action === 'warn') w.push('let unapproved MCP servers run');
+  if (a.mcp.pin_manifests && !b.mcp.pin_manifests) w.push('stop pinning MCP tool manifests');
+  if (a.mcp.on_manifest_change === 'block' && b.mcp.on_manifest_change === 'warn') w.push('let changed MCP manifests through');
+  if (!a.mcp.auto_approve_no_new_permissions && b.mcp.auto_approve_no_new_permissions) w.push('auto-approve MCP updates');
+  if (b.packages.block_new_under_days < a.packages.block_new_under_days) w.push('allow newer packages');
+  if (a.packages.osv_sync === 'daily' && b.packages.osv_sync === 'off') w.push('stop syncing package advisories');
+  if (addsTo(a.packages.private_registries, b.packages.private_registries)) w.push('skip package checks for more names');
+  for (const [host, pins] of Object.entries(a.packages.registry_pins)) {
+    const now = b.packages.registry_pins[host];
+    if (!now || pins.length !== now.length || pins.some((p) => !now.includes(p))) w.push(`change or remove the pinned certificate keys for ${host}`);
+  }
+  if (b.injection.taint_threshold > a.injection.taint_threshold) w.push('raise the prompt-injection taint threshold');
+  if (b.injection.raise_window.actions < a.injection.raise_window.actions || b.injection.raise_window.minutes < a.injection.raise_window.minutes) w.push('shorten the tainted-session window');
+  if (addsTo(a.injection.research_repos, b.injection.research_repos)) w.push('log-only prompt-injection detection for more repos');
+  const LABELS = ['public', 'internal', 'confidential', 'restricted'];
+  if (LABELS.indexOf(b.classification.default) < LABELS.indexOf(a.classification.default)) w.push('lower the default data classification');
+  if (addsTo(b.git.protected_branches, a.git.protected_branches)) w.push('unprotect git branches');
+  if (a.git.allowed_remotes.length && (addsTo(a.git.allowed_remotes, b.git.allowed_remotes) || !b.git.allowed_remotes.length)) w.push('allow pushes to more git remotes');
+  if (a.git.scan_commits && !b.git.scan_commits) w.push('stop scanning commits for secrets');
+  if (a.llm.allowed.length && (addsTo(a.llm.allowed, b.llm.allowed) || !b.llm.allowed.length)) w.push('allow more LLM providers');
+  if (a.llm.restricted_data_local_only && !b.llm.restricted_data_local_only) w.push('let restricted data reach cloud LLMs');
+  if (a.identity.block_unsigned && !b.identity.block_unsigned) w.push('let unsigned agents run');
+  if (b.intel.min_confidence > a.intel.min_confidence) w.push('ignore more threat-intel indicators');
+  if (addsTo(a.intel.trusted_keys, b.intel.trusted_keys)) w.push('trust another threat-intel signing key');
+  if (addsTo(b.intel.feeds, a.intel.feeds)) w.push('remove or change threat-intel feeds');
+  // governance (WS-D)
+  if (a.consent.device_mode !== 'personal' && b.consent.device_mode !== a.consent.device_mode) w.push('leave managed consent mode');
+  if (a.consent.require_for_personal_mode && !b.consent.require_for_personal_mode) w.push('stop recording the notice acknowledgement');
+  if (b.consent.record_retention_years < a.consent.record_retention_years) w.push('delete consent records sooner');
+  if (b.consent.byod_wipe_grace_h > a.consent.byod_wipe_grace_h) w.push('lengthen the work-profile wipe grace period');
+  if (b.consent.withdraw_rate_limit_min < a.consent.withdraw_rate_limit_min) w.push('loosen the consent change rate limit');
+  if (a.escalation.notify_manager && !b.escalation.notify_manager) w.push('stop notifying managers of escalations');
+  if (b.escalation.ack_sla_h > a.escalation.ack_sla_h) w.push('lengthen the escalation acknowledgement time');
+  const BACKUP = { off: 0, weekly: 1, auto: 2, daily: 2 } as const;
+  if (BACKUP[b.backup.schedule] < BACKUP[a.backup.schedule]) w.push('back up less often');
+  if (a.backup.replica_location && a.backup.replica_location !== b.backup.replica_location) w.push('change or remove the backup replica');
+  if (b.backup.keep_days < a.backup.keep_days || b.backup.keep_local < a.backup.keep_local) w.push('delete backups sooner');
+  if (a.backup.restore_drill !== 'off' && b.backup.restore_drill === 'off') w.push('stop restore drills');
+  if (a.backup.recovery_public_key && a.backup.recovery_public_key !== b.backup.recovery_public_key) w.push('change or remove the backup recovery key');
+  if (b.audit.retention_years < a.audit.retention_years) w.push('delete audit entries sooner');
+  // WS-E
+  if (b.export.max_lag_alert_s > a.export.max_lag_alert_s) w.push('alert later on SIEM export lag');
+  if (addsTo(a.notify.chat_approvers, b.notify.chat_approvers)) w.push('allow more people to approve from chat');
+  if (b.identity.signal_window_s < a.identity.signal_window_s) w.push('shorten the identity correlation window');
+  for (const [k, v] of Object.entries(a.posture.weights)) if ((b.posture.weights[k] ?? Infinity) < v) w.push(`lower the posture weight of ${k}`);
+  if (b.email.correlation_window_s < a.email.correlation_window_s) w.push('shorten the email correlation window');
+  const POL = { deny: 2, ask: 1, allow: 0 } as const;
+  if (POL[b.email.external_domains_policy] < POL[a.email.external_domains_policy]) w.push('relax the external mail destination policy');
+  if (addsTo(a.email.allowed_destinations, b.email.allowed_destinations)) w.push('allow more destinations for mail-derived data');
+  for (const k of ['purview', 'sidecar'] as const) if (a.labels.sources[k] && !b.labels.sources[k]) w.push(`stop reading ${k} labels`);
+  if (addsTo(a.labels.internal_llm_hosts, b.labels.internal_llm_hosts)) w.push('approve more internal LLM endpoints for labelled data');
+  if (addsTo(b.labels.block_public_llm_for, a.labels.block_public_llm_for)) w.push('let labelled data reach public LLMs');
+  if (addsTo(a.accounts.company_domains, b.accounts.company_domains)) w.push('treat more account domains as company accounts');
+  if (a.accounts.personal_account_action === 'block' && b.accounts.personal_account_action === 'flag') w.push('stop blocking personal agent accounts');
+  if (a.ci.fail_on_deny && !b.ci.fail_on_deny) w.push('let CI jobs pass after a gate deny');
   return w;
 }
 
@@ -299,15 +560,22 @@ export class ConfigStore {
   /** set by the engine: writes the audit entry for every applied change */
   onAudit: ((before: Config, after: Config, ctx: ChangeContext, weakenings: string[]) => void) | null = null;
 
-  constructor(dataDir: string) {
+  /** item 49: settings pushed by device management (MSI properties, managed preferences, /etc/cortextrace/managed.json). They win over the local file and cannot be changed locally. */
+  readonly managed: Record<string, unknown>;
+
+  constructor(dataDir: string, managedPath: string | null = managedConfigPath()) {
     this.path = join(dataDir, 'config.json');
+    this.managed = readManaged(managedPath);
     this.current = this.load();
   }
 
+  /** Dotted paths of the settings that are locked by device management. */
+  managedKeys(): string[] { return leafPaths(this.managed); }
+
   private load(): Config {
-    if (!existsSync(this.path)) return defaultConfig();
+    if (!existsSync(this.path)) return configSchema.parse(deepMerge(defaultConfig(), this.managed));
     try {
-      return configSchema.parse(JSON.parse(readFileSync(this.path, 'utf8')));
+      return configSchema.parse(deepMerge(JSON.parse(readFileSync(this.path, 'utf8')), this.managed));
     } catch (e) {
       // Keep running with defaults; never silently overwrite the user's broken file.
       this.lastError = `config.json invalid, using defaults: ${(e as Error).message}`;
@@ -316,7 +584,9 @@ export class ConfigStore {
   }
 
   update(patch: unknown, ctx: ChangeContext = SYSTEM_CHANGE): Config {
-    const merged = deepMerge(this.current, patch);
+    const locked = leafPaths(patch).filter((p) => this.managedKeys().includes(p) && JSON.stringify(getPath(patch, p)) !== JSON.stringify(getPath(this.managed, p)));
+    if (locked.length) throw new Error(`managed_setting_locked: ${locked.join(', ')} ${locked.length > 1 ? 'are' : 'is'} set by device management and cannot be changed here`);
+    const merged = deepMerge(deepMerge(this.current, patch), this.managed);
     const next = configSchema.parse(merged);
     const before = this.current;
     const w = weakenings(before, next);
@@ -340,6 +610,26 @@ export class ConfigStore {
     return () => this.listeners.delete(fn);
   }
 }
+
+/** Where device management drops the managed settings file (written by the MSI, PKG or package post-install from the managed properties). */
+export function managedConfigPath(): string | null {
+  if (process.env.CORTEXTRACE_MANAGED_CONFIG !== undefined) return process.env.CORTEXTRACE_MANAGED_CONFIG || null;
+  if (process.platform === 'win32') return join(process.env.ProgramData ?? 'C:\ProgramData', 'Cortextrace', 'managed.json');
+  if (process.platform === 'darwin') return '/Library/Application Support/Cortextrace/managed.json';
+  return '/etc/cortextrace/managed.json';
+}
+function readManaged(p: string | null): Record<string, unknown> {
+  if (!p || !existsSync(p)) return {};
+  try {
+    const j = JSON.parse(readFileSync(p, 'utf8'));
+    return j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, unknown>) : {};
+  } catch { return {}; }
+}
+function leafPaths(o: unknown, prefix = ''): string[] {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return prefix ? [prefix] : [];
+  return Object.entries(o).flatMap(([k, v]) => (k === '__proto__' ? [] : leafPaths(v, prefix ? `${prefix}.${k}` : k)));
+}
+function getPath(o: unknown, p: string): unknown { return p.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o); }
 
 export function deepMerge(base: unknown, patch: unknown): unknown {
   if (patch === undefined) return base;

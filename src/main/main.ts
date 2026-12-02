@@ -1,4 +1,6 @@
-import { app, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
+import { app, safeStorage, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
+import { deployPackages } from '../integrations/mdm.ts';
+import { listWorkloads } from '../integrations/ci.ts';
 import { join } from 'node:path';
 import { writeFileSync, appendFileSync } from 'node:fs';
 import { startRuntime, type Runtime } from '../runtime.ts';
@@ -7,14 +9,16 @@ import { RULES } from '../detection/rules.ts';
 import { DEFAULT_POLICIES } from '../detection/policy.ts';
 import { z } from 'zod';
 import { userInfo } from 'node:os';
-import { SEVERITIES, EVENT_TYPES, SOURCES, AUDIT_CATEGORIES } from '../core/schema.ts';
+import { SEVERITIES, EVENT_TYPES, SOURCES, AUDIT_CATEGORIES, DATA_CLASSES } from '../core/schema.ts';
 import type { ChangeContext } from '../core/config.ts';
 import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
 import { actionHash, actionRequestSchema } from '../gate/action.ts';
 import { isTrustedRendererUrl } from './trust.ts';
+import { shimCommand } from '../supply/mcp.ts';
 
-const DEV_URL = process.env.CORTEXTRACE_DEV_URL;
+// Dev server only for source runs: a packaged build ignores the variable, so it cannot widen IPC trust or the CSP.
+const DEV_URL = app.isPackaged ? undefined : process.env.CORTEXTRACE_DEV_URL;
 let rt: Runtime | null = null;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -35,21 +39,42 @@ function showNotification(opts: Electron.NotificationConstructorOptions, onClick
 // so it never collides with the user's running monitor.
 if (process.env.CORTEXTRACE_HOME) app.setPath('userData', join(process.env.CORTEXTRACE_HOME, 'electron'));
 
-if (!app.requestSingleInstanceLock()) {
+// `Cortextrace --quit` asks the running instance to quit cleanly (scripts, installers): closing the window only hides it
+// to the tray. With no instance running, --quit exits without starting one.
+const QUIT_ARG = '--quit';
+if (!app.requestSingleInstanceLock() || process.argv.includes(QUIT_ARG)) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', (_e, argv) => (argv.includes(QUIT_ARG) ? app.quit() : showWindow()));
   app.whenReady().then(boot).catch((e) => {
     dialog.showErrorBox('Cortextrace failed to start', String(e?.stack ?? e));
     app.exit(1);
   });
 }
 
+/** Seals connector credentials and the CA key with the OS keychain; Linux `basic_text` is not a keychain, so the ACL'd 0600 file is used with a visible warning. */
+function makeSealer() {
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return { sealer: null, warning: 'The OS keychain is unavailable: secrets are kept in a user-only file.' };
+    const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'os';
+    if (backend === 'basic_text' || backend === 'unknown') return { sealer: null, warning: 'No desktop keyring was found (basic_text backend): secrets are kept in a user-only file instead of the keychain.' };
+    return {
+      sealer: { backend, seal: (b: Buffer) => safeStorage.encryptString(b.toString('base64')), unseal: (b: Buffer) => Buffer.from(safeStorage.decryptString(b), 'base64') },
+      warning: null,
+    };
+  } catch { return { sealer: null, warning: 'The OS keychain could not be used: secrets are kept in a user-only file.' }; }
+}
+
 async function boot() {
   const dataDir = process.env.CORTEXTRACE_HOME ?? app.getPath('userData');
+  const { sealer, warning: sealWarning } = makeSealer();
   rt = await startRuntime({
-    dataDir,
+    dataDir, sealer, sealWarning,
+    // Source builds run the shim from src/cli.ts; packaged builds ship no CLI, so config rewriting reports unavailable.
+    shim: shimCommand(process.env, app.isPackaged ? null : join(app.getAppPath(), 'src', 'cli.ts')),
     // Tests and e2e point agent config discovery and hook installs at a throwaway home, never the real one.
+    // OS keystore (DPAPI, Keychain, libsecret) protects the governance signing and backup keys when available
+    governance: { keyProtector: safeStorage.isEncryptionAvailable() ? { name: 'electron_safeStorage', encrypt: (b) => safeStorage.encryptString(b.toString('base64')), decrypt: (b) => Buffer.from(safeStorage.decryptString(b), 'base64') } : null },
     ...(process.env.CORTEXTRACE_AGENT_HOME ? { home: process.env.CORTEXTRACE_AGENT_HOME } : {}),
     notify: (a, d) => {
       showNotification({ title: `${a.severity}: ${a.title}`, body: `${d.agent_type} — ${d.reason}`.slice(0, 240), urgency: a.severity === 'CRITICAL' ? 'critical' : 'normal' },
@@ -166,7 +191,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     for (let attempt = 0; ; attempt++) {
       try {
         const img = await Promise.race([w.webContents.capturePage(), wait(15_000).then(() => { throw new Error('UnknownVizError: capturePage did not settle within 15 s'); })]);
-        writeFileSync(join(outDir, `${name}.png`), (img as Electron.NativeImage).toPNG());
+        writeFileSync(join(outDir, `${name.replace(/[^A-Za-z0-9_-]/g, '_')}.png`), (img as Electron.NativeImage).toPNG());
         return;
       } catch (e) {
         if (attempt >= 2 || !/UnknownVizError/.test(String((e as Error)?.message ?? e))) throw e;
@@ -176,7 +201,15 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       }
     }
   };
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,settings').split(',');
+  // Regression (M3 gate, run 12): capture must work while the window is covered or minimized, as when the owner keeps
+  // working during an e2e streak. Chromium stops painting occluded/minimized windows unless e2e mode turns that off.
+  await wait(1000);
+  w.minimize();
+  await wait(1500);
+  await shot('00-window-minimized');
+  w.restore();
+  progress('minimized capture ok');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors').split(',');
   await wait(2500);
   await shot('00-onboarding');
   // CORTEXTRACE_E2E_THEME=dark|high-contrast re-runs the a11y checks (contrast) in another theme
@@ -262,6 +295,8 @@ async function runE2E(w: BrowserWindow, outDir: string) {
  */
 function attachGateUi() {
   const engine = rt!.engine;
+  // item 8: developer toast when values were removed from a request (counts only, never values)
+  engine.on('redaction', (r: { count: number; direction: string }) => { if (r.direction === 'request') win?.webContents.send('toast', { kind: 'redaction', count: r.count }); });
   engine.gateUi = {
     attached: true,
     held: (a: Approval) => {
@@ -334,7 +369,30 @@ const eventQueryArgs = z.object({
 const none = z.object({});
 const range = z.object({ from: n, to: n });
 
+const refId = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+const detectorMode = z.enum(['redact', 'block', 'log_only']);
 const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
+  'broker.status': none,
+  'broker.vault_save': z.object({ vault_id: refId, config: z.record(z.string(), z.unknown()), reason }),
+  'broker.vault_remove': z.object({ vault_id: refId, reason }),
+  'broker.vault_test': z.object({ vault_id: refId }),
+  'broker.credential_set': z.object({ name: z.string().regex(/^[A-Za-z0-9._/-]{1,190}$/), value: z.string().min(1).max(16384), reason }),
+  'broker.credential_remove': z.object({ name: z.string().regex(/^[A-Za-z0-9._/-]{1,190}$/), reason }),
+  'broker.ref_save': z.object({ ref_id: refId, vault_id: refId, path: z.string().min(1).max(500), kind: z.enum(['static', 'dynamic']), scope_agents: z.array(z.string().min(1).max(64)).max(50), scope_users: z.array(z.string().min(1).max(200)).max(200), purpose: z.string().min(1).max(500), max_ttl_s: z.number().int().positive().max(86400), reason }),
+  'broker.ref_remove': z.object({ ref_id: refId, reason }),
+  'broker.revoke': z.object({ token_id: s, reason: z.string().min(1).max(2000) }),
+  'broker.usage': z.object({ ref_id: refId }),
+  'broker.choose_ttl': z.object({ approval_id: s, ttl_s: z.number().int().positive().max(86400) }),
+  'broker.scan': none,
+  'broker.rawkey_migrate': z.object({ finding_id: s, ref_id: refId.nullable(), reason }),
+  'redaction.test': z.object({ text: z.string().max(64 * 1024) }),
+  'redaction.log': z.object({ limit: z.number().int().min(1).max(500).optional() }),
+  'redaction.settings': none,
+  'redaction.ca': none,
+  'redaction.ca_remove': z.object({ reason }),
+  'exposure.list': none,
+  'destination.block': z.object({ host: z.string().min(1).max(253), reason: z.string().min(1).max(2000) }),
+  'detection.mark_expected': z.object({ secret: z.string().min(1).max(200), host: z.string().min(1).max(253), agent_type: z.string().max(64).nullable().optional(), detection_id: z.string().max(64).nullable().optional(), reason: z.string().min(1).max(2000) }),
   overview: range, analytics: range,
   events: eventQueryArgs, 'events.count': eventQueryArgs,
   event: z.object({ id: s }),
@@ -380,6 +438,68 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'egress.enforce': z.object({ accept: z.array(z.object({ scope: z.string().min(1).max(64), host: z.string().min(1).max(253), port: z.number().int().min(1).max(65535), source: z.enum(['learned', 'template']) })).max(2000), reason }),
   'egress.blocked': none,
   'egress.request_access': z.object({ blocked_id: s }),
+  // WS-B
+  'mcp.list': none, 'mcp.get': z.object({ server_id: s }),
+  'mcp.set_status': z.object({ server_id: s, status: z.enum(['allowed', 'blocked', 'pending_review', 'allowed_on_selected']), scope: z.object({ devices: z.array(z.string().max(128)).max(500).optional(), groups: z.array(z.string().max(128)).max(100).optional() }).default({}), reason }),
+  'mcp.manifest_decide': z.object({ server_id: s, sha256: z.string().regex(/^[0-9a-f]{64}$/), verdict: z.enum(['approve', 'block']), reason }),
+  'mcp.diff': z.object({ server_id: s, from: s.default('approved'), to: s.default('current') }),
+  'mcp.discover': none,
+  'mcp.rewrite': z.object({ file: s, names: z.array(s).max(500).nullable().default(null), reason }),
+  'mcp.restore': z.object({ file: s, names: z.array(s).max(500).nullable().default(null), reason }),
+  'packages.list': z.object({ risk: z.enum(['high', 'medium', 'all']).optional(), limit: n.optional() }),
+  'packages.check': z.object({ packages: z.array(z.object({ ecosystem: z.enum(['npm', 'pypi', 'cargo', 'go', 'rubygems', 'brew', 'other']), name: z.string().min(1).max(214), version: z.string().max(100).nullish() })).min(1).max(500) }),
+  'classification.list': none,
+  'classification.save': z.object({ rule_id: s.nullish(), pattern_type: z.enum(['path', 'repo', 'file_glob', 'marker', 'dlp_label']), pattern: z.string().min(1).max(1024), label: z.enum(DATA_CLASSES), priority: z.number().int().min(0).max(1000).optional(), reason }),
+  'classification.remove': z.object({ rule_id: s, reason }),
+  'classification.test': z.object({ path: z.string().max(2048).optional(), repo: z.string().max(512).optional() }),
+  'llm.providers': none,
+  'llm.save': z.object({ endpoint_id: s.nullish(), provider: z.string().min(1).max(64), host_pattern: z.string().min(1).max(253), region: z.string().max(64).nullish(), models: z.array(z.string().max(200)).max(200).default([]), status: z.enum(['approved', 'blocked', 'under_review']), reason }),
+  'llm.remove': z.object({ endpoint_id: s, reason }),
+  'llm.shadow': none, 'llm.shadow_dismiss': z.object({ host: z.string().min(1).max(253) }),
+  'intel.status': none, 'intel.indicators': z.object({ type: s.optional(), limit: n.optional() }), 'intel.matches': none, 'intel.sync': none,
+  'intel.import': z.object({ text: z.string().min(2).max(20 * 1024 * 1024), source: z.string().max(64).default('import'), reason }),
+  'intel.suppress': z.object({ indicator_id: s, reason: z.string().min(1).max(500) }),
+  'intel.retrohunt': z.object({ days: z.number().int().min(1).max(90).optional() }),
+  'identity.list': z.object({ agent_type: s.optional() }), 'identity.exceptions': none,
+  'identity.exception_request': z.object({ agent_type: z.string().min(1).max(64), binary_sha256: s.nullish(), reason: z.string().min(1).max(1000), days: z.number().int().min(1).max(90).default(7) }),
+  'identity.exception_decide': z.object({ exception_id: s, approve: z.boolean() }),
+  'injection.recent': z.object({ session_id: s.optional(), limit: n.optional() }), 'injection.chain': z.object({ session_id: s }),
+  'injection.false_positive': z.object({ sha256: z.string().regex(/^[0-9a-f]{64}$/), detectors: z.array(z.string().max(64)).max(32).default([]) }),
+  'git.hooks_status': none, 'git.hooks_install': z.object({ reason }), 'git.hooks_remove': z.object({ reason }),
+  'consent.status': z.object({ language: z.string().max(16).optional() }).optional().default({}),
+  'consent.give': z.object({ choices: z.record(z.string().max(64), z.boolean()), language: z.string().max(16).optional(), notice_version: z.string().max(80).optional() }),
+  'consent.defer': none,
+  'consent.withdraw': z.object({ items: z.array(z.string().max(64)).min(1).max(20), comment: z.string().max(2000).optional(), share_comment: z.boolean().optional() }),
+  'consent.list': z.object({ user: s.optional(), device: s.optional(), status: z.string().max(20).optional() }),
+  'consent.export': none, 'notice.versions': none,
+  'escalation.list': z.object({ status: z.enum(['open', 'acknowledged', 'resolved']).optional() }),
+  'escalation.ack': z.object({ id: s, note: z.string().max(2000).optional() }),
+  'escalation.resolve': z.object({ id: s, resolution: z.enum(['re_consented', 'exception_granted', 'device_retired', 'other']), note: z.string().min(1).max(2000), exception_expires_at: n.optional() }),
+  'backup.status': none, 'backup.run': none, 'backup.verify': none,
+  'hold.create': z.object({ users: z.array(s).max(50).optional(), devices: z.array(s).max(50).optional(), incidents: z.array(s).max(50).optional(), reason: z.string().min(1).max(2000) }),
+  'hold.release': z.object({ id: s, reason: z.string().min(1).max(2000) }),
+  // ---- WS-E integrations ----
+  'rules.list': none, 'rules.detail': z.object({ id: s }), 'coverage.attack': none,
+  'rules.import': z.object({ yaml: z.string().min(1).max(64 * 1024), field_map: z.record(z.string().max(100), z.string().max(100)).default({}), reason }),
+  'rules.enable': z.object({ id: s, enabled: z.boolean(), reason }), 'rules.remove': z.object({ id: s, reason }),
+  'siem.list': none, 'siem.save': z.object({ id: s.optional(), name: z.string().min(1).max(200), config: z.record(z.string(), z.unknown()), enabled: z.boolean().optional(), reason }),
+  'siem.remove': z.object({ id: s, reason }), 'siem.test': z.object({ id: s }), 'siem.replay': z.object({ id: s, from: n }), 'siem.dlq': z.object({ id: s }), 'siem.retry': z.object({ id: s }),
+  'connector.list': z.object({ kind: z.enum(['idp', 'mdm', 'mail', 'channel']) }),
+  'connector.save': z.object({ kind: z.enum(['idp', 'mdm', 'mail', 'channel']), id: s.optional(), name: z.string().min(1).max(200), config: z.record(z.string(), z.unknown()), enabled: z.boolean().optional(), reason }),
+  'connector.remove': z.object({ kind: z.enum(['idp', 'mdm', 'mail', 'channel']), id: s, reason }),
+  'connector.test': z.object({ kind: z.enum(['idp', 'mdm', 'mail', 'channel']), id: s }),
+  'connector.sync': z.object({ kind: z.enum(['idp', 'mdm']), id: s }),
+  'identity.users': z.object({ search: z.string().max(200).optional(), risk: z.enum(['none', 'low', 'medium', 'high']).optional() }), 'identity.user': z.object({ id: s }),
+  'identity.revoke': z.object({ connector_id: s, user_id: s, reason: z.string().min(1).max(2000), confirm: z.literal(true) }),
+  'notify.routes': none, 'notify.deliveries': none, 'notify.retry': z.object({ id: s }), 'notify.send_test': z.object({ id: s }),
+  'notify.route_save': z.object({ route: z.record(z.string(), z.unknown()), reason }), 'notify.route_remove': z.object({ id: s, reason }),
+  'posture': z.object({ scope: z.string().max(200).optional(), days: z.number().int().min(1).max(90).optional() }),
+  'labels.list': none, 'labels.save': z.object({ source: z.string().min(1).max(32), external_label_id: z.string().min(1).max(200), external_name: z.string().min(1).max(200), classification: z.enum(['public', 'internal', 'confidential', 'restricted']), reason }),
+  'labels.remove': z.object({ source: z.string().min(1).max(32), id: s, reason }),
+  'mdm.devices': none, 'mdm.deploy': z.object({ connector_id: s, package: z.record(z.string(), z.unknown()), reason: z.string().min(1).max(2000), confirm: z.literal(true) }),
+  'deploy.packages': z.object({ server_url: z.string().max(500), mode: z.enum(['personal', 'managed']).optional(), team_id: z.string().max(20).optional() }),
+  'ai.list': z.object({ kind: z.string().max(40).optional(), approved: z.string().max(20).optional() }), 'ai.scan': none, 'ai.shadow': none, workloads: none, 'accounts.sessions': none,
+  'ai.approve': z.object({ device_id: s, kind: z.string().max(40), name: z.string().max(300), approval: z.enum(['approved', 'blocked', 'unreviewed']), reason }),
 };
 
 type Handler = (args: any) => unknown | Promise<unknown>;
@@ -481,6 +601,28 @@ function registerIpc() {
       return { file: r.filePath, bytes: data.length };
     },
     // ---- egress (item 15) ----
+    // ---- secrets broker, vaults, redaction, exposure (WS-A, items 5 to 8) ----
+    'broker.status': () => e().hub.status(),
+    'broker.vault_save': ({ vault_id, config, reason: r }) => e().hub.broker.saveVault(vault_id, config, asUser(r)),
+    'broker.vault_remove': ({ vault_id, reason: r }) => { e().hub.broker.removeVault(vault_id, asUser(r)); return true; },
+    'broker.vault_test': ({ vault_id }) => e().hub.broker.testVault(vault_id),
+    'broker.credential_set': ({ name, value, reason: r }) => { e().hub.setCredential(name, value, asUser(r)); return true; },
+    'broker.credential_remove': ({ name, reason: r }) => { e().hub.removeCredential(name, asUser(r)); return true; },
+    'broker.ref_save': ({ reason: r, ...ref }) => e().hub.broker.saveRef(ref, asUser(r)),
+    'broker.ref_remove': ({ ref_id, reason: r }) => { e().hub.broker.removeRef(ref_id, asUser(r)); return true; },
+    'broker.revoke': ({ token_id, reason: r }) => e().hub.broker.revoke(token_id, 'manual', asUser(r)),
+    'broker.usage': ({ ref_id }) => e().hub.broker.usage(ref_id),
+    'broker.choose_ttl': ({ approval_id, ttl_s }) => { e().hub.broker.chooseTtl(approval_id, ttl_s); return true; },
+    'broker.scan': () => e().hub.scanRawKeys(),
+    'broker.rawkey_migrate': ({ finding_id, ref_id, reason: r }) => { e().hub.resolveRawKey(finding_id, ref_id, asUser(r)); return true; },
+    'redaction.test': ({ text }) => e().hub.test(text),
+    'redaction.log': ({ limit }) => e().store.queryEvents({ types: ['redaction_applied'], limit: limit ?? 200, order: 'desc' }),
+    'redaction.settings': () => ({ ...e().hub.detectors(), hosts: e().cfg().redaction.hosts, reversible: e().cfg().redaction.reversible, enabled: e().cfg().redaction.enabled }),
+    'redaction.ca': () => e().hub.caInfo(),
+    'redaction.ca_remove': ({ reason: r }) => { e().hub.removeCa(asUser(r)); return true; },
+    'exposure.list': () => e().hub.exposures(),
+    'destination.block': ({ host, reason: r }) => e().blockDestination(host, asUser(r)),
+    'detection.mark_expected': ({ reason: r, ...q }) => e().hub.markExpected(q, asUser(r)),
     'egress.status': () => ({ mode: e().cfg().egress.mode, port: e().cfg().egress.port, listening: e().proxy.server.listening, sessions: e().proxy.activeSessions(), learn_days: e().cfg().egress.learn_days, learn_started_at: e().cfg().egress.learn_started_at }),
     'egress.rules': ({ scope }) => e().egress.rules(scope),
     'egress.rule_add': ({ reason: r, ...rule }) => e().addEgressRule({ ...rule, expires_at: null, source: 'manual' }, asUser(r)),
@@ -489,6 +631,90 @@ function registerIpc() {
     'egress.enforce': ({ accept, reason: r }) => e().enforceEgress(accept, asUser(r)),
     'egress.blocked': () => e().blockedConnections(),
     'egress.request_access': ({ blocked_id }) => e().requestEgressAccess(blocked_id),
+    // ---- WS-B (items 9 to 14, 16, 40, 42, 45). State changes are audited in the service; weakenings need an admin and a reason. ----
+    'mcp.list': () => e().supply.mcp.list(),
+    'mcp.get': ({ server_id }) => { const m = e().supply.mcp; const sv = m.get(server_id); return sv ? { ...sv, tools: m.tools(server_id), manifests: m.manifests(server_id), snapshots: m.snapshots(server_id), verdict: m.shimVerdict(server_id) } : null; },
+    'mcp.set_status': ({ server_id, status, scope, reason: r }) => e().supply.setServerStatus(server_id, status, scope, asUser(r)),
+    'mcp.manifest_decide': ({ server_id, sha256, verdict, reason: r }) => e().supply.decideManifest(server_id, sha256, verdict, asUser(r)),
+    'mcp.diff': ({ server_id, from, to }) => e().supply.mcp.diff(server_id, from, to),
+    'mcp.discover': () => e().supply.discover(),
+    'mcp.rewrite': ({ file, names, reason: r }) => e().supply.rewrite(file, names ? new Set(names) : null, asUser(r)),
+    'mcp.restore': ({ file, names, reason: r }) => e().supply.restore(file, names ? new Set(names) : null, asUser(r)),
+    'packages.list': (q) => e().supply.packages.list({ risk: q.risk, limit: q.limit }),
+    'packages.check': async ({ packages }) => e().supply.checkPackages(packages),
+    'classification.list': () => e().supply.classifier.rules(),
+    'classification.save': ({ reason: r, ...rule }) => e().supply.saveClassification(rule, asUser(r)),
+    'classification.remove': ({ rule_id, reason: r }) => { e().supply.removeClassification(rule_id, asUser(r)); return true; },
+    'classification.test': (q) => e().supply.classifyTarget(q),
+    'llm.providers': () => ({ providers: e().supply.llm.providers(), endpoints: e().supply.llm.rows() }),
+    'llm.save': ({ reason: r, ...row }) => { const c = asUser(r); e().audit.append({ actor: c.actor, action: 'llm.endpoint_save', category: 'policy', target: row.host_pattern, subject: row.provider, after: { status: row.status, region: row.region ?? null }, reason: c.reason ?? null }); return e().supply.llm.save(row, c.actor.id); },
+    'llm.remove': ({ endpoint_id, reason: r }) => { const c = asUser(r); e().audit.append({ actor: c.actor, action: 'llm.endpoint_remove', category: 'policy', target: endpoint_id, reason: c.reason ?? null }); e().supply.llm.remove(endpoint_id); return true; },
+    'llm.shadow': () => e().supply.llm.shadow(),
+    'llm.shadow_dismiss': ({ host }) => { e().supply.llm.dismissShadow(host); return true; },
+    'intel.status': () => ({ feeds: e().supply.intel.status(), counts: e().supply.intel.counts(), stale: e().supply.intel.staleFeeds().length }),
+    'intel.indicators': (q) => e().supply.intel.list(q),
+    'intel.matches': () => e().supply.intel.matches(),
+    'intel.sync': () => e().supply.syncIntel(),
+    'intel.import': ({ text, source, reason: r }) => e().supply.importStix(text, source, asUser(r)),
+    'intel.suppress': ({ indicator_id, reason: r }) => { e().supply.suppressIndicator(indicator_id, r, asUser(r)); return true; },
+    'intel.retrohunt': ({ days }) => e().supply.retrohunt(asUser(), days ?? 30),
+    'identity.list': ({ agent_type }) => e().supply.identity.list(agent_type),
+    'identity.exceptions': () => e().supply.identity.exceptions(),
+    'identity.exception_request': ({ agent_type, binary_sha256, reason: r, days }) => { const c = asUser(r); const id = e().supply.identity.requestException(agent_type, binary_sha256 ?? null, r, c.actor.id, days); e().audit.append({ actor: c.actor, action: 'identity.exception_requested', category: 'identity', target: agent_type, reason: r }); return id; },
+    'identity.exception_decide': ({ exception_id, approve }) => { const c = asUser(); e().supply.identity.decideException(exception_id, approve, c.actor.id); e().audit.append({ actor: c.actor, action: approve ? 'identity.exception_approved' : 'identity.exception_denied', category: 'identity', target: exception_id }); return true; },
+    'injection.recent': (q) => e().supply.provenance(q),
+    'injection.chain': ({ session_id }) => e().supply.chain(session_id),
+    'injection.false_positive': ({ sha256, detectors }) => { e().supply.markFalsePositive(sha256, detectors); return true; },
+    'git.hooks_status': () => e().supply.gitHooksStatus(),
+    'git.hooks_install': ({ reason: r }) => e().supply.installGitHooks(`http://127.0.0.1:${e().cfg().api.port}`, e().ingestHeaderFile, asUser(r)),
+    'git.hooks_remove': ({ reason: r }) => e().supply.removeGitHooks(asUser(r)),
+    // WS-D: these come from a person in the app window (item 78: nothing else can withdraw consent)
+    'consent.status': ({ language }) => e().gov.consent.status(language),
+    'consent.give': ({ choices, language, notice_version }) => e().gov.consent.give(choices, asUser(), { language, notice_version }),
+    'consent.defer': () => { e().gov.consent.defer(asUser()); return true; },
+    'consent.withdraw': ({ items, comment, share_comment }) => e().gov.consent.withdraw(items, asUser(), { comment, share_comment }),
+    'consent.list': (q) => ({ items: e().gov.consent.list(q) }),
+    'consent.export': async () => {
+      const r = await dialog.showSaveDialog(win!, { defaultPath: `cortextrace-consent-history-${new Date().toISOString().slice(0, 10)}.jsonl`, filters: [{ name: 'JSONL', extensions: ['jsonl'] }] });
+      if (r.canceled || !r.filePath) return null;
+      e().auditExport('consent', r.filePath, null, asUser());
+      return { file: r.filePath, ...(await e().gov.consent.export(r.filePath)) };
+    },
+    'notice.versions': () => e().gov.noticeVersions(),
+    'escalation.list': ({ status }) => ({ items: e().gov.escalations.list(status) }),
+    'escalation.ack': ({ id, note }) => e().gov.escalations.acknowledge(id, asUser(), note),
+    'escalation.resolve': ({ id, resolution, note, exception_expires_at }) => e().gov.escalations.resolve(id, { resolution, note, exception_expires_at }, asUser(note)),
+    'backup.status': () => e().gov.backupStatus(),
+    'backup.run': () => e().gov.backups.run(asUser()),
+    'backup.verify': () => e().gov.backups.drill(asUser()),
+    'hold.create': ({ reason: r, ...scope }) => e().gov.backups.createHold(scope, r, asUser(r)),
+    'hold.release': ({ id, reason: r }) => { e().gov.backups.releaseHold(id, r, asUser(r)); return true; },
+    // ---- WS-E integrations: every change is audited and weakening ones need the admin role and a reason inside the engine ----
+    'rules.list': () => e().connectors.rules.list(), 'rules.detail': ({ id }) => e().connectors.rules.detail(id),
+    'rules.import': ({ yaml, field_map, reason: r }) => e().connectors.importSigma(yaml, field_map, asUser(r)),
+    'rules.enable': ({ id, enabled, reason: r }) => e().connectors.setRuleEnabled(id, enabled, asUser(r)),
+    'rules.remove': ({ id, reason: r }) => e().connectors.removeRule(id, asUser(r)), 'coverage.attack': () => e().connectors.rules.coverage(),
+    'siem.list': () => e().connectors.exports.list(), 'siem.save': ({ reason: r, ...x }) => e().connectors.saveExport(x, asUser(r)),
+    'siem.remove': ({ id, reason: r }) => { e().connectors.removeExport(id, asUser(r)); return true; }, 'siem.test': ({ id }) => e().connectors.exports.test(id),
+    'siem.replay': ({ id, from }) => { e().connectors.exports.replay(id, from); return true; }, 'siem.dlq': ({ id }) => e().connectors.exports.dlq(id), 'siem.retry': ({ id }) => e().connectors.exports.retryDlq(id),
+    'connector.list': ({ kind }) => e().connectors.store.list(kind),
+    'connector.save': ({ kind, reason: r, ...x }) => e().connectors.store.save(kind, x, asUser(r)),
+    'connector.remove': ({ kind, id, reason: r }) => { e().connectors.store.remove(kind, id, asUser(r)); return true; },
+    'connector.test': ({ kind, id }) => (kind === 'idp' ? e().connectors.identity.test(id) : kind === 'channel' ? e().connectors.notify.test(id) : kind === 'mdm' ? e().connectors.mdm.test(id) : e().connectors.mailClient(id).test()),
+    'connector.sync': ({ kind, id }) => (kind === 'idp' ? e().connectors.identity.sync(id) : e().connectors.mdm.sync(id)),
+    'identity.users': (q) => e().connectors.identity.users(q), 'identity.user': ({ id }) => e().connectors.identity.detail(id),
+    'identity.revoke': ({ connector_id, user_id, reason: r }) => e().connectors.identity.revokeSessions(connector_id, user_id, { ...asUser(r), actor: { ...asUser(r).actor, role: 'responder' }, stepUp: true }),
+    'notify.routes': () => e().connectors.notify.routes(), 'notify.route_save': ({ route, reason: r }) => e().connectors.notify.saveRoute(route as any, asUser(r)),
+    'notify.route_remove': ({ id, reason: r }) => { e().connectors.notify.removeRoute(id, asUser(r)); return true; }, 'notify.deliveries': () => e().connectors.notify.deliveries(), 'notify.retry': ({ id }) => e().connectors.notify.retryDelivery(id),
+    'notify.send_test': ({ id }) => e().connectors.notify.sendTest(id),
+    'posture': ({ scope, days }) => { const sc = scope ?? 'tenant'; const now = Date.now(); return { current: e().connectors.posture.compute(sc), history: e().connectors.posture.history(sc, now - (days ?? 30) * 86400_000, now), groups: e().connectors.posture.groups() }; },
+    'labels.list': () => e().connectors.labels.mappings(), 'labels.save': ({ reason: r, ...m }) => { e().connectors.labels.saveMapping(m, asUser(r)); return true; },
+    'labels.remove': ({ source, id, reason: r }) => { e().connectors.labels.removeMapping(source, id, asUser(r)); return true; },
+    'mdm.devices': () => e().connectors.mdm.devices(), 'mdm.deploy': ({ connector_id, package: p, reason: r }) => e().connectors.deployViaMdm(connector_id, p as any, { ...asUser(r), stepUp: true }),
+    'deploy.packages': ({ server_url, mode, team_id }) => deployPackages({ server_url, mode: mode ?? 'managed', team_id }),
+    'ai.list': (q) => e().connectors.inventory.list(q), 'ai.scan': () => e().connectors.inventory.scanDevice(), 'ai.shadow': () => e().connectors.inventory.shadow(),
+    'ai.approve': ({ device_id, kind, name, approval, reason: r }) => e().connectors.inventory.setApproval(device_id, kind as any, name, approval, asUser(r)),
+    workloads: () => listWorkloads(e().store.db), 'accounts.sessions': () => e().connectors.accounts.sessions(),
   };
 
   for (const channel of CHANNELS) {

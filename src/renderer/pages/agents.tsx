@@ -11,6 +11,8 @@ export function AgentsPage({ nav }: PageProps) {
   const { data: sys } = useQuery<any>('system', null, { interval: 5000 });
   const [filter, setFilter] = useState<'all' | 'running' | 'installed' | 'history'>('all');
   const [selected, setSelected] = useState<any | null>(null);
+  const { data: idents } = useQuery<any[]>('identity.list', {}, { interval: 15_000 });
+  const identOf = (type: string) => (idents ?? []).find((i) => i.agent_type === type) ?? null;
   if (!agents) return queryGate(aq);
   const rows = agents.filter((a) => filter === 'all' || (filter === 'running' ? a.running : filter === 'installed' ? a.installed : a.last_seen > 0));
   const roots = (type: string) => (sys?.tracked_roots ?? []).filter((r: any) => r.adapter_id === type);
@@ -31,7 +33,7 @@ export function AgentsPage({ nav }: PageProps) {
       <div className="card">
         {rows.length === 0 ? <Empty title={t('pg.agents.no_agents_match')}>{t('pg.agents.installed_agents_are_discovered_from')}<p><button className="btn sm primary" onClick={() => setFilter('all')}>{t('cta.show_all')}</button></p></Empty> : (
           <table className="table">
-            <thead><tr><th>{t('pg.agents.agent')}</th><th>{t('pg.agents.status')}</th><th>{t('pg.agents.runtime')}</th><th>{t('pg.agents.version')}</th><th>{t('pg.agents.processes')}</th><th>{t('pg.agents.sessions')}</th><th>{t('pg.agents.last_activity')}</th><th style={{ width: 140 }}>{t('pg.agents.risk_24h')}</th><th>{t('pg.agents.trust')}</th></tr></thead>
+            <thead><tr><th>{t('pg.agents.agent')}</th><th>{t('pg.agents.status')}</th><th>{t('pg.agents.runtime')}</th><th>{t('pg.agents.version')}</th><th>{t('pg.agents.identity')}</th><th>{t('pg.agents.processes')}</th><th>{t('pg.agents.sessions')}</th><th>{t('pg.agents.last_activity')}</th><th style={{ width: 140 }}>{t('pg.agents.risk_24h')}</th><th>{t('pg.agents.trust')}</th></tr></thead>
             <tbody>
               {rows.map((a) => (
                 <tr key={a.agent_id} className="clickable" onClick={() => setSelected(a)} aria-selected={selected?.agent_id === a.agent_id}>
@@ -39,6 +41,7 @@ export function AgentsPage({ nav }: PageProps) {
                   <td>{a.running ? <span className="chip"><span className="dot" />{t('pg.agents.running')}</span> : a.installed ? <span className="dim">{t('pg.agents.installed')}</span> : <span className="muted">{t('pg.agents.not_running')}</span>}</td>
                   <td className="dim">{a.runtime}</td>
                   <td className="mono dim">{a.version ?? '—'}</td>
+                  <td><IdentityBadge ident={identOf(a.agent_type)} /></td>
                   <td className="num">{roots(a.agent_type).map((r: any) => r.pid).join(', ') || '—'}</td>
                   <td className="num">{a.session_count}</td>
                   <td className="dim">{a.last_seen ? fmtAgo(a.last_seen) : '—'}</td>
@@ -54,12 +57,58 @@ export function AgentsPage({ nav }: PageProps) {
           </table>
         )}
       </div>
-      {selected && <AgentDrawer agent={selected} roots={roots(selected.agent_type)} onClose={() => setSelected(null)} nav={nav} />}
+      {selected && <AgentDrawer agent={selected} ident={identOf(selected.agent_type)} roots={roots(selected.agent_type)} onClose={() => setSelected(null)} nav={nav} />}
     </>
   );
 }
 
-function AgentDrawer({ agent, roots, onClose, nav }: { agent: any; roots: any[]; onClose: () => void; nav: PageProps['nav'] }) {
+/** Item 13: verified badge for signed agents, warning for anything else (colour, icon and text). */
+export function IdentityBadge({ ident }: { ident: any | null }) {
+  if (!ident) return <span className="muted" title="Not verified yet: identity is checked when the agent process starts">Not checked</span>;
+  const ok = ident.signature_status === 'valid';
+  const label = ok ? 'Verified' : ident.signature_status === 'unsigned' ? 'Unsigned' : ident.signature_status === 'broken' ? 'Signature broken' : 'Unexpected publisher';
+  return <span className={`badge ${ok ? '' : 'untrusted'}`} title={ident.detail}><span aria-hidden="true">{ok ? '✓' : '!'}</span> {label}</span>;
+}
+
+function IdentityPanel({ agent, ident }: { agent: any; ident: any | null }) {
+  const { data: history } = useQuery<any[]>('identity.list', { agent_type: agent.agent_type });
+  const { data: exceptions, refetch } = useQuery<any[]>('identity.exceptions', null);
+  const [reason, setReason] = useState('');
+  const [days, setDays] = useState(7);
+  const [msg, setMsg] = useState<string | null>(null);
+  const mine = (exceptions ?? []).filter((x) => x.agent_type === agent.agent_type);
+  const act = async (fn: () => Promise<unknown>) => { try { await fn(); setMsg(null); } catch (e) { setMsg(String((e as Error).message)); } await refetch(); };
+  return (
+    <>
+      <div className="section-title">Identity</div>
+      <dl className="kv">
+        <dt>Status</dt><dd><IdentityBadge ident={ident} /></dd>
+        <dt>Publisher</dt><dd>{ident?.publisher ?? '—'}</dd>
+        <dt>Certificate</dt><dd className="mono">{ident?.cert_sha256 ?? '—'}</dd>
+        <dt>Binary SHA-256</dt><dd className="mono ellipsis" title={ident?.binary_sha256 ?? ''}>{ident?.binary_sha256 ?? '—'}</dd>
+        <dt>Detail</dt><dd>{ident?.detail ?? '—'}</dd>
+        <dt>First seen on</dt><dd className="mono">{history?.at(-1)?.first_seen_device ?? '—'}</dd>
+      </dl>
+      {history && history.length > 1 && <details><summary>Version history ({history.length})</summary>
+        <table className="table"><tbody>{history.map((h) => <tr key={h.binary_sha256}><td className="mono">{h.version ?? '—'}</td><td>{h.signature_status}</td><td className="mono ellipsis" style={{ maxWidth: 160 }}>{h.binary_sha256.slice(0, 16)}</td><td className="dim">{fmtAgo(h.last_verified)}</td></tr>)}</tbody></table></details>}
+      {ident && ident.signature_status !== 'valid' && (
+        <div className="grid" style={{ gap: 6, marginTop: 8 }}>
+          <div className="dim">Exceptions let this agent run while identity.block_unsigned is on. They expire.</div>
+          <input className="input" aria-label="Exception reason" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div className="toolbar"><select className="input" aria-label="Expiry" value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select>
+            <button className="btn sm" disabled={!reason.trim()} onClick={() => void act(async () => { await invoke('identity.exception_request', { agent_type: agent.agent_type, reason, days }); setReason(''); })}>Request exception</button></div>
+          {msg && <div className="banner warn" role="alert" style={{ margin: 0 }}>{msg}</div>}
+        </div>
+      )}
+      {mine.map((x) => (
+        <div key={x.exception_id} className="explain-factor"><span>{x.status} · expires {fmtDateTime(x.expires_at)}</span><span className="dim">{x.reason}</span>
+          {x.status === 'pending' && <span><button className="btn sm" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: true }))}>Approve</button> <button className="btn sm ghost" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: false }))}>Deny</button></span>}</div>
+      ))}
+    </>
+  );
+}
+
+function AgentDrawer({ agent, ident, roots, onClose, nav }: { agent: any; ident: any | null; roots: any[]; onClose: () => void; nav: PageProps['nav'] }) {
   const { data: sessions } = useQuery<any[]>('sessions', { agent_id: agent.agent_id, limit: 50 });
   const { data: dets } = useQuery<Detection[]>('detections', { agent_id: agent.agent_id, limit: 20, min_severity: 'LOW' });
   return (
@@ -72,6 +121,7 @@ function AgentDrawer({ agent, roots, onClose, nav }: { agent: any; roots: any[];
         <dt>{t('pg.agents.install_paths')}</dt><dd className="mono">{(agent.meta.install_paths ?? []).join('\n') || '—'}</dd>
         <dt>{t('pg.agents.capabilities')}</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{(agent.meta.capabilities ?? []).map((c: string) => <span key={c} className="badge">{c}</span>)}</dd>
       </dl>
+      <IdentityPanel agent={agent} ident={ident} />
       <div className="section-title">{t('pg.agents.live_processes')}</div>
       {roots.length ? roots.map((r) => (
         <div key={r.pid} className="dim" style={{ marginBottom: 4 }}><span className="mono">pid {r.pid}</span> · {r.name} · {t('pg.agents.child_processes', { n: r.descendants })} {r.cwd && <>· <span className="mono">{r.cwd}</span></>}</div>
@@ -297,6 +347,8 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
                   <div className="tl-head">
                     <span className="type">{TYPE_LABEL[e.event_type] ?? e.event_type}</span>
                     {e.severity !== 'INFO' && <SevBadge s={e.severity} />}
+                    {e.security_labels?.includes('untrusted_input') && <span className="badge untrusted"><span aria-hidden="true">!</span> Untrusted input</span>}
+                    {e.security_labels?.filter((l) => l.startsWith('package:')).map((l) => <span key={l} className={`badge pkg-${l.slice(8)}`}><span aria-hidden="true">{l === 'package:block' ? '×' : '!'}</span> Package {l.slice(8)}</span>)}
                     <span className="sum mono ellipsis">{e.summary}</span>
                     <span className="muted" style={{ marginLeft: 'auto', whiteSpace: 'nowrap', fontSize: 11.5 }}>{e.duration_ms != null ? `${fmtDuration(e.duration_ms)} · ` : ''}{e.source}{e.fidelity === 'inferred' ? ' (inferred)' : ''}</span>
                   </div>

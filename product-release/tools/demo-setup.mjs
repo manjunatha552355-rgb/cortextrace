@@ -4,10 +4,10 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const DEMO = 'E:\\Cortextrace\\CortextraceDemo';
-const home = join(DEMO, 'home');
 const w = (p, s) => { mkdirSync(join(p, '..'), { recursive: true }); writeFileSync(p, typeof s === 'string' ? s : JSON.stringify(s, null, 2)); };
 
-export function setup(apiPort) {
+export function setup(apiPort, root = DEMO) {
+  const home = join(root, 'home');
   w(join(home, '.claude', 'settings.json'), { model: 'sonnet' });
   w(join(home, '.claude.json'), {
     mcpServers: { github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github'], env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'demo-placeholder' } } },
@@ -18,7 +18,7 @@ export function setup(apiPort) {
   w(join(home, '.gemini', 'settings.json'), { theme: 'Default' });
   w(join(home, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json'), { mcpServers: { memory: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory'] } } });
 
-  w(join(DEMO, 'data', 'config.json'), {
+  w(join(root, 'data', 'config.json'), {
     api: { port: apiPort },
     monitoring: { otlp: { port: apiPort + 1 }, process: { enabled: false }, network: { enabled: false }, filesystem: { enabled: false } },
     ui: { theme: 'light', minimize_to_tray: false, onboarded: false },
@@ -33,15 +33,15 @@ export function setup(apiPort) {
   });
 
   // Demo agent process tree (matched by the Node.js agent framework signature via its file name).
-  w(join(DEMO, 'agents', 'langchain_research_agent.mjs'), `import { spawn } from 'node:child_process';
+  w(join(root, 'agents', 'langchain_research_agent.mjs'), `import { spawn } from 'node:child_process';
 const tool = (name, ...args) => spawn(process.execPath, [new URL('./tools/' + name, import.meta.url).pathname.slice(1), ...args], { stdio: 'ignore' });
 tool('web_search_tool.mjs', '--query', 'opentelemetry genai conventions');
 tool('summarize_tool.mjs', '--max-tokens', '800');
 setInterval(() => {}, 1 << 30);
 `);
-  w(join(DEMO, 'agents', 'tools', 'web_search_tool.mjs'), `import { spawn } from 'node:child_process';
+  w(join(root, 'agents', 'tools', 'web_search_tool.mjs'), `import { spawn } from 'node:child_process';
 spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 3e6)', 'http-fetch-worker'], { stdio: 'ignore' });
 setInterval(() => {}, 1 << 30);
 `);
-  w(join(DEMO, 'agents', 'tools', 'summarize_tool.mjs'), 'setInterval(() => {}, 1 << 30);\n');
+  w(join(root, 'agents', 'tools', 'summarize_tool.mjs'), 'setInterval(() => {}, 1 << 30);\n');
 }

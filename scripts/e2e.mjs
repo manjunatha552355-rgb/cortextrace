@@ -66,6 +66,7 @@ for (const r of report.results) {
   for (const v of (r.a11y ?? []).filter((x) => x.impact === 'serious')) failures.push(`a11y ${r.page}: ${v.rule} ${v.target}: ${v.message}`);
 }
 if (!existsSync(join(shots, '99-session-detail.png'))) failures.push('session detail not captured');
+if (!existsSync(join(shots, '00-window-minimized.png'))) failures.push('capture failed while the window was minimized (occlusion)');
 if (snapshot().some((s, i) => s !== before[i])) failures.push('e2e modified a real agent config under the user home directory');
 if (v2.status !== 200) failures.push(`v2 ingest returned ${v2.status}`);
 if (control.status !== 403) failures.push(`control route over HTTP returned ${control.status}, expected 403`);

@@ -8,6 +8,8 @@ import { ConfigStore } from './core/config.ts';
 import { Store } from './storage/db.ts';
 import { AuditLog } from './storage/audit.ts';
 import { verifyAudit } from './core/remote-anchor.ts';
+// The MCP shim runs this file: the engine's default shim (EngineOptions.shim) reads CORTEXTRACE_CLI. A user value wins.
+process.env.CORTEXTRACE_CLI ??= import.meta.filename;
 
 const argv = process.argv.slice(2);
 const dashdash = argv.indexOf('--');
@@ -20,10 +22,22 @@ const { values, positionals } = parseArgs({
     'no-collectors': { type: 'boolean', default: false },
     reason: { type: 'string' },
     agent: { type: 'string' },
+    secret: { type: 'string', multiple: true },
+    intercept: { type: 'boolean', default: false },
+    ttl: { type: 'string' },
+    'server-id': { type: 'string' },
+    client: { type: 'string' },
+    url: { type: 'string' },
     comment: { type: 'string' },
     event: { type: 'string' },
     out: { type: 'string' },
     json: { type: 'boolean', default: false },
+    enrol: { type: 'boolean', default: false },
+    server: { type: 'string' },
+    token: { type: 'string' },
+    'ca-file': { type: 'string' },
+    'publisher-key': { type: 'string' },
+    'current-sequence': { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
   },
 });
@@ -34,9 +48,24 @@ const HELP = `cortextrace (headless)
   cortextrace audit verify [--json]    recompute the audit chain; check local and signed remote anchors
                                        exit code 0 = verified, 2 = verification failed
   cortextrace audit export --out FILE  write the audit chain as JSONL
+  cortextrace engine --enrol --server https://fleet.example --token TOKEN [--ca-file ca.pem]
+                                       enrol this device with a fleet server (token is used once, never stored)
+  cortextrace verify <file> --publisher-key key.pub.pem
+                                       verify a release artefact against its signed provenance
   cortextrace device-id                print this installation's device id (for anchor receiver provisioning)
-  cortextrace run [--agent TYPE] -- <command> [args]
-                                       run an agent through the egress proxy (per-session credential)
+  cortextrace run [--agent TYPE] [--secret NAME=ref:ID]... [--ttl SECONDS] [--intercept] -- <command> [args]
+                                       run an agent through the egress proxy (per-session credential).
+                                       --secret: the broker injects a short-lived credential into the child's
+                                       environment only (value never printed or written to disk).
+                                       --intercept: redact LLM traffic of this child only (local CA trusted by this child)
+  cortextrace mcp-proxy --server-id ID [--client NAME] (-- <command> [args] | --url URL)
+                                       MCP shim: sits between an agent and one MCP server (item 9); configs are
+                                       rewritten to call it from the app, never by hand
+  cortextrace ci [--agent TYPE] -- <command> [args]
+                                       CI wrapper: runs the command under a throw-away headless engine and the egress proxy,
+                                       applies CORTEXTRACE_POLICY_FILE, flushes (10 s cap), uploads events when
+                                       CORTEXTRACE_SERVER_URL is set (OIDC token exchange), exits 3 when the gate denied
+                                       something (ci.fail_on_deny)
   cortextrace policy lint <file>       validate gate policy YAML (schema, regex safety)
   cortextrace policy test <file> --event '<ActionRequest JSON>'
                                        show which policy decides an action
@@ -44,6 +73,9 @@ const HELP = `cortextrace (headless)
                                        store policies through a running headless engine
   cortextrace sessions kill <session-id> --reason TEXT
                                        kill a session through a running headless engine
+  cortextrace consent accept --reason TEXT
+                                       headless engine in managed mode: an admin accepts the
+                                       notice on behalf of the service account (all items)
   cortextrace alerts ack <alert-id> [--reason TEXT]
                                        acknowledge an alert through a running headless engine
                                        (user-only socket + per-run control token; not available
@@ -60,7 +92,20 @@ if (values.help) {
   process.exit(0);
 }
 
-if (cmd === 'engine') {
+if (values.enrol) {
+  if (!values.server || !values.token) throw new Error('usage: cortextrace engine --enrol --server https://fleet.example --token TOKEN [--ca-file ca.pem]');
+  const { FleetClient } = await import('./fleet/client.ts');
+  const { fleetDir } = await import('./fleet/link.ts');
+  const os = await import('node:os');
+  const { VERSION } = await import('./core/engine.ts');
+  const plat = os.platform();
+  const c = await FleetClient.enrol(fleetDir(dataDir), {
+    server_url: values.server, token: values.token, ca_pem: values['ca-file'] ? readFileSync(values['ca-file'], 'utf8') : undefined,
+    device: { hostname: os.hostname(), os: plat === 'win32' ? 'windows' : plat === 'darwin' ? 'macos' : 'linux', os_version: os.release(), arch: os.arch(), hardware_serial_sha256: null, engine_version: VERSION, sensor_version: null },
+  });
+  new ConfigStore(dataDir).update({ fleet: { server_url: values.server } });
+  console.log(`enrolled as device ${c.state.device_id} in tenant ${c.state.tenant_id}; certificate valid until ${new Date(c.state.not_after).toISOString()}`);
+} else if (cmd === 'engine') {
   const rt = await startRuntime({ dataDir, collectors: !values['no-collectors'], headless: true });
   const c = rt.engine.cfg();
   console.log(`Cortextrace engine running
@@ -79,6 +124,16 @@ if (cmd === 'engine') {
       process.exit(0);
     });
   }
+} else if (cmd === 'verify') {
+  // cortextrace verify <file> --publisher-key key.pub.pem [--current-sequence N]; reads <file>.provenance.json
+  const file = sub;
+  if (!file || !values['publisher-key']) throw new Error('usage: cortextrace verify <file> --publisher-key <public key PEM>');
+  const { verifyArtifact } = await import('./fleet/artifact.ts');
+  const { readFileSync } = await import('node:fs');
+  const { createPublicKey } = await import('node:crypto');
+  const r = verifyArtifact(file, JSON.parse(readFileSync(`${file}.provenance.json`, 'utf8')), { publisher: createPublicKey(readFileSync(String(values['publisher-key']), 'utf8')), current_sequence: Number(values['current-sequence'] ?? 0) });
+  console.log(r.ok ? `VERIFIED ${file}` : `FAILED ${file}: ${r.error}`);
+  if (!r.ok) process.exitCode = 1;
 } else if (cmd === 'audit' && (sub === 'verify' || sub === 'export')) {
   const cfg = new ConfigStore(dataDir).current;
   const store = new Store(join(dataDir, 'cortextrace.db'));
@@ -104,6 +159,14 @@ if (cmd === 'engine') {
   } finally {
     store.close();
   }
+} else if (cmd === 'mcp-proxy') {
+  // Item 9.4: stdout is the MCP channel, so everything diagnostic goes to stderr.
+  const serverId = values['server-id'];
+  if (!serverId || (!childArgv.length && !values.url)) { console.error('usage: cortextrace mcp-proxy --server-id ID [--client NAME] (-- <command> [args] | --url URL)'); process.exit(1); }
+  const cfg = new ConfigStore(dataDir).current;
+  const { runShim } = await import('./supply/shim.ts');
+  process.exitCode = await runShim({ serverId, client: values.client ?? 'unknown', command: childArgv.length ? childArgv : null, url: values.url ?? null, dataDir, apiBase: `http://127.0.0.1:${cfg.api.port}` });
+  process.exit();
 } else if (cmd === 'device-id') {
   // The id to enrol with the remote anchor receiver (scripts/provision.ts --device <id>).
   console.log(loadDeviceId(dataDir));
@@ -115,10 +178,28 @@ if (cmd === 'engine') {
   const tokens = JSON.parse(readFileSync(join(dataDir, 'tokens.json'), 'utf8'));
   const api = `http://127.0.0.1:${cfg.api.port}`;
   const agent = values.agent ?? 'custom';
-  const open = await fetch(`${api}/api/v2/egress/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ agent_type: agent }) })
+  const open = await fetch(`${api}/api/v2/egress/sessions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ agent_type: agent, root_pid: process.pid, ...(values.intercept ? { intercept: true } : {}) }) })
     .catch((e) => { console.error(`Cortextrace is not reachable at ${api}: ${(e as Error).message}`); process.exit(1); });
   if (!open.ok) { console.error(`could not open an egress session: ${open.status} ${await open.text()}`); process.exit(1); }
-  const sess = (await open.json()) as { session_id: string; token: string; proxy: string };
+  const sess = (await open.json()) as { session_id: string; token: string; proxy: string; ca_env?: Record<string, string> };
+  // Broker credentials (item 5): requested by this wrapper process (the root of the session's process tree) and injected into
+  // the child's environment only. The broker checks the session credential, this pid and this connection (never trust the claim).
+  const injected: Record<string, string> = {};
+  for (const spec of values.secret ?? []) {
+    const m = /^([A-Za-z_][A-Za-z0-9_]*)=ref:([a-z0-9][a-z0-9._-]{0,63})$/.exec(spec);
+    if (!m) { console.error(`--secret expects NAME=ref:ID, got "${spec.replace(/=.*/, '=…')}"`); process.exit(1); }
+    const r = await fetch(`${api}/api/v2/broker/request`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` },
+      body: JSON.stringify({ session_token: sess.token, caller_pid: process.pid, ref_id: m[2], purpose: `cortextrace run: ${childArgv[0]}`, delivery: 'env', ...(values.ttl ? { ttl_s: Number(values.ttl) } : {}) }) }).catch(() => null);
+    if (!r || !r.ok) {
+      const msg = r ? errorText(await r.text()) : 'engine not reachable';
+      console.error(`secret ${m[2]} was not delivered: ${msg}`);
+      await fetch(`${api}/api/v2/egress/sessions/${encodeURIComponent(sess.session_id)}/close`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ token: sess.token }) }).catch(() => {});
+      process.exit(1);
+    }
+    const j = (await r.json()) as { value: string; lease_only: boolean; expires_at: number };
+    injected[m[1]!] = j.value;
+    console.error(`cortextrace: ${m[1]} injected from ${m[2]}, expires ${new Date(j.expires_at).toISOString()}${j.lease_only ? ' (lease only, not revocable at the vault)' : ''}`);
+  }
   const u = new URL(sess.proxy);
   u.username = 'cortextrace';
   u.password = sess.token;
@@ -127,7 +208,7 @@ if (cmd === 'engine') {
   const child = spawn(childArgv[0]!, childArgv.slice(1), {
     stdio: 'inherit', shell: process.platform === 'win32', // .cmd shims (npm, npx) need a shell on Windows
     env: {
-      ...process.env, HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, http_proxy: proxyUrl,
+      ...process.env, ...injected, ...(sess.ca_env ?? {}), HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, http_proxy: proxyUrl,
       NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1', NODE_USE_ENV_PROXY: '1', CORTEXTRACE_SESSION_ID: sess.session_id,
     },
   });
@@ -136,6 +217,28 @@ if (cmd === 'engine') {
   const code = await new Promise<number>((r) => child.on('exit', (c, signal) => r(c ?? (signal ? 1 : 0))));
   await close();
   process.exitCode = code;
+} else if (cmd === 'ci') {
+  if (!childArgv.length) { console.error('usage: cortextrace ci [--agent TYPE] -- <command> [args]'); process.exit(1); }
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { runCi } = await import('./integrations/ci.ts');
+  const { SYSTEM_CHANGE } = await import('./core/config.ts');
+  // a throw-away data dir per job (ephemeral runners); no TCP API, so parallel jobs on one runner cannot collide
+  const dir = values['data-dir'] ?? mkdtempSync(join(tmpdir(), 'cortextrace-ci-'));
+  if (!existsSync(join(dir, 'config.json'))) writeFileSync(join(dir, 'config.json'), JSON.stringify({ api: { tcp_enabled: false }, monitoring: { otlp: { enabled: false } } }), { mode: 0o600 });
+  const rt = await startRuntime({ dataDir: dir, collectors: false, headless: true });
+  try {
+    const policy = process.env.CORTEXTRACE_POLICY_FILE;
+    if (policy) {
+      try { rt.engine.savePolicies(readFileSync(policy, 'utf8'), 'CI policy bundle', SYSTEM_CHANGE); } catch (e) { console.error(`policy bundle rejected: ${(e as Error).message}`); await rt.stop(); process.exit(4); }
+    }
+    const run = await runCi({ engine: rt.engine, command: childArgv, agent: values.agent, fetch: (u, i) => fetch(u, i), serverUrl: process.env.CORTEXTRACE_SERVER_URL ?? null, failOnDeny: process.env.CORTEXTRACE_FAIL_ON_DENY ? process.env.CORTEXTRACE_FAIL_ON_DENY !== 'false' : undefined });
+    if (run.denied > 0) console.error(`cortextrace: ${run.denied} action${run.denied === 1 ? '' : 's'} denied by the gate during this job${run.exit_code === 3 ? ' (failing the job; set ci.fail_on_deny=false to only report)' : ''}`);
+    process.exitCode = run.exit_code;
+  } finally {
+    await rt.stop();
+    if (!values['data-dir']) rmSync(dir, { recursive: true, force: true });
+  }
 } else if (cmd === 'policy' && (sub === 'lint' || sub === 'test') && arg) {
   // Offline: needs no engine. Files are never loaded live; `policy apply` stores them.
   const { parsePolicies, shadowed, evaluate } = await import('./gate/policy.ts');
@@ -164,6 +267,16 @@ if (cmd === 'engine') {
   const payload = isApply ? { yaml: readFileSync(arg, 'utf8'), comment: values.comment, ...(values.reason ? { reason: values.reason } : {}) } : { reason: values.reason };
   const r = await controlCall(path, payload, readFileSync(tokenFile, 'utf8').trim());
   if (r.status === 200) console.log(r.text);
+  else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
+} else if (cmd === 'consent' && sub === 'accept') {
+  if (!values.reason) { console.error('--reason is required'); process.exit(1); }
+  const tokenFile = join(dataDir, 'control.token');
+  if (!existsSync(tokenFile)) { console.error('No headless engine is running for this data directory (control.token missing). With the desktop app, consent in the app.'); process.exit(1); }
+  const token = readFileSync(tokenFile, 'utf8').trim();
+  const notice = JSON.parse((await controlGet('/api/v2/consent/notice')).text || '{}');
+  const choices = Object.fromEntries((notice.items ?? []).map((i: { id: string }) => [i.id, true]));
+  const r = await controlCall('/api/v2/consent', { choices, reason: values.reason, notice_version: notice.version }, token);
+  if (r.status === 200) console.log(`accepted notice ${notice.version} on behalf of the service account`);
   else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
 } else if (cmd === 'alerts' && sub === 'ack' && arg) {
   const tokenFile = join(dataDir, 'control.token');
@@ -204,6 +317,20 @@ function controlCall(path: string, payload: unknown, token: string) {
     });
     r.on('error', (e) => resolve({ status: 0, text: e.message }));
     r.end(body);
+  });
+}
+
+/** GET on the read router over the user-only socket (API token from tokens.json). */
+function controlGet(path: string) {
+  const { api } = JSON.parse(readFileSync(join(dataDir, 'tokens.json'), 'utf8')) as { api: string };
+  return new Promise<{ status: number; text: string }>((resolve) => {
+    const r = request({ socketPath: socketPath(dataDir), path, method: 'GET', headers: { authorization: `Bearer ${api}` } }, (m) => {
+      let t = '';
+      m.on('data', (c) => (t += c));
+      m.on('end', () => resolve({ status: m.statusCode ?? 0, text: t }));
+    });
+    r.on('error', (e) => resolve({ status: 0, text: e.message }));
+    r.end();
   });
 }
 

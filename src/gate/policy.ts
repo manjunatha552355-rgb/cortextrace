@@ -46,11 +46,11 @@ export type GatePolicy = z.infer<typeof gatePolicySchema>;
  * Accepts only patterns that a backtracking engine runs in linear time on our capped inputs: no backreferences, no
  * lookaround, and no quantified group that itself contains a quantifier (the (a+)+ family). Inputs are capped at 4 KB.
  */
-export function regexProblem(src: string): string | null {
+export function regexProblem(src: string, flags = ''): string | null {
   if (src.length > 500) return 'regex longer than 500 characters';
   if (/\\[1-9]|\\k</.test(src)) return 'backreferences are not allowed (RE2 subset)';
   if (/\(\?<?[=!]/.test(src)) return 'lookahead and lookbehind are not allowed (RE2 subset)';
-  try { new RegExp(src); } catch (e) { return `invalid regex: ${(e as Error).message}`; }
+  try { new RegExp(src, flags); } catch (e) { return `invalid regex: ${(e as Error).message}`; }
   // Track, per open group, whether it contains a quantifier; a quantifier right after such a group is nested.
   const stack: boolean[] = [];
   let lastGroupHadQuant = false;
@@ -111,13 +111,20 @@ export function evalCond(r: ActionRequest, c: Cond): boolean {
 }
 
 /** Scope entries: `*`, globs on agent type, `user:<id>`, `device:<id>`. Groups and tags resolve with fleet identity (M4). */
-const scopeHit = (pats: string[] | undefined, value: string | null, prefix: string) =>
-  !pats || pats.length === 0 || pats.some((p) => p === '*' || (value != null && (p.startsWith(`${prefix}:`) ? globMatch(value, p.slice(prefix.length + 1)) : prefix === 'agent' && globMatch(value, p))));
+/**
+ * Resolves `group:<name>` and `account:<company|personal|unknown>` user-scope entries (item 51) from identity data the
+ * engine owns. Unset (endpoints without identity data): such entries never match.
+ */
+export type ScopeResolver = (pattern: string, r: ActionRequest) => boolean;
+let scopeResolver: ScopeResolver | null = null;
+export function setScopeResolver(fn: ScopeResolver | null) { scopeResolver = fn; }
+const scopeHit = (pats: string[] | undefined, value: string | null, prefix: string, r?: ActionRequest) =>
+  !pats || pats.length === 0 || pats.some((p) => p === '*' || (prefix === 'user' && r && /^(group|account):/.test(p) ? !!scopeResolver?.(p, r) : value != null && (p.startsWith(`${prefix}:`) ? globMatch(value, p.slice(prefix.length + 1)) : prefix === 'agent' && globMatch(value, p))));
 
 export function policyMatches(p: GatePolicy, r: ActionRequest): boolean {
   const { scope, match, conditions } = p.spec;
   if (!scopeHit(scope.agents, r.agent_type, 'agent')) return false;
-  if (!scopeHit(scope.users, r.user_id, 'user')) return false;
+  if (!scopeHit(scope.users, r.user_id, 'user', r)) return false;
   if (!scopeHit(scope.devices, r.device_id, 'device')) return false;
   if (match.action && !match.action.includes(r.kind)) return false;
   if (match.target && !match.target.some((t) => t.startsWith('regex:') ? !regexProblem(t.slice(6)) && rx(t.slice(6)).test(r.target.slice(0, MAX_INPUT)) : globMatch(r.target, t))) return false;

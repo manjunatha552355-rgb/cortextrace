@@ -3,6 +3,8 @@
 // Pure data.
 export const PAGE_STRINGS = {
   'pg.agents.loading': 'Loading…',
+  'pg.agents.identity': 'Identity',
+  'pg.settings.backups': 'Backups',
   'pg.agents.running_now': 'Running now',
   'pg.agents.installed': 'Installed',
   'pg.agents.observed_historically': 'Observed historically',

@@ -3,6 +3,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, SEVERITIES, agentName, fmtAgo, fmtDateTime } from '../lib.ts';
 import { VerifyBadge } from './audit.tsx';
 import { GateSettings } from './gate.tsx';
+import { PrivacyConsent, BackupsTab } from './governance.tsx';
 import { Card, Switch, Segmented, AgentChip, Logo, Empty, mutate, ipcMessage, ThemePicker, LOCALES, t, queryGate, useConfirm } from '../ui.tsx';
 
 /** Per-user display preferences kept on this device (item 59). */
@@ -32,7 +33,7 @@ function ListField({ value, onCommit, placeholder }: { value: string[]; onCommit
 }
 
 const TABS = [
-  { id: 'general', label: t('pg.settings.general_2') }, { id: 'integrations', label: t('pg.settings.integrations') }, { id: 'privacy', label: t('pg.settings.privacy_2') },
+  { id: 'general', label: t('pg.settings.general_2') }, { id: 'integrations', label: t('pg.settings.integrations') }, { id: 'privacy', label: t('pg.settings.privacy_2') }, { id: 'backups', label: t('pg.settings.backups') },
   { id: 'gate', label: t('pg.settings.gate') }, { id: 'detection', label: t('pg.settings.detection_alerts') }, { id: 'security', label: t('pg.settings.security_2') }, { id: 'data', label: t('pg.settings.data_2') }, { id: 'custom', label: t('pg.settings.custom_agents_2') }, { id: 'about', label: t('pg.settings.about_2') },
 ];
 
@@ -68,6 +69,8 @@ export function SettingsPage({ route, nav }: PageProps) {
         </Card>
       )}
       {tab === 'integrations' && <IntegrationsTab data={data} update={update} />}
+      {tab === 'privacy' && <PrivacyConsent cfg={c} />}
+      {tab === 'backups' && <BackupsTab />}
       {tab === 'privacy' && (
         <Card title={t('pg.settings.privacy')} sub={t('pg.settings.everything_stays_on_this_device')}>
           <Row label={t('pg.settings.prompts')} desc={t('pg.settings.metadata_keeps_length_and_a')}>

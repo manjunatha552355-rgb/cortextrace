@@ -41,6 +41,7 @@ const SECURITY: Record<Auth, Json[]> = {
   device: [{ deviceMtls: [] }], user: [{ oidc: ['openid'] }], api_key: [{ apiKey: [] }], none: [], signed_callback: [],
 };
 const json = (schema: Json) => ({ 'application/json': { schema } });
+const form = (schema: Json) => ({ 'application/x-www-form-urlencoded': { schema } });
 const errorRef = { $ref: '#/components/responses/Error' };
 
 function operation(r: FleetRoute): Json {
@@ -73,7 +74,7 @@ function operation(r: FleetRoute): Json {
   };
   if (r.description) op.description = r.description;
   if (r.step_up) op['x-step-up'] = true;
-  if (r.body) op.requestBody = { required: true, content: json(js(r.body, 'input')) };
+  if (r.body) op.requestBody = { required: true, content: (r.form ? form : json)(js(r.body, 'input')) };
   if (r.op === 'stream') op['x-websocket'] = { topics: STREAM_TOPICS, client: { $ref: '#/components/schemas/StreamClientMessage' }, server: { $ref: '#/components/schemas/StreamServerMessage' } };
   return op;
 }

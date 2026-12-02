@@ -12,12 +12,16 @@ import { AuditPage } from './pages/audit.tsx';
 import { GateModal, ApprovalsPage, DecisionsPage, GatePoliciesPage, NetworkControlPage } from './pages/gate.tsx';
 import { OverviewPage } from './pages/overview.tsx';
 import { LivePage } from './pages/live.tsx';
+import { McpToolsPage, PackagesPage, ClassificationPage, AiProvidersPage, ThreatIntelPage } from './pages/supply.tsx';
 import { AgentsPage, SessionsPage, SessionDetailPage } from './pages/agents.tsx';
 import { ThreatsPage, PoliciesPage } from './pages/threats.tsx';
 import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/explore.tsx';
 import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
+import { SecretsPage, RedactionToast } from './pages/secrets.tsx';
+import { ConsentScreen, ConsentBanner, ConsentAdminPage, EscalationsPage } from './pages/governance.tsx';
+import { RulesPage, PosturePage, IdentityPage, NotificationsPage, SiemPage, AiInventoryPage, ConnectorsPage } from './pages/integrations.tsx';
 
 export interface Route { page: string; params: Record<string, string> }
 export interface PageProps {
@@ -56,6 +60,8 @@ export function App() {
   const [shortcutsOn, setShortcutsOn] = useState(() => pref('ct.shortcuts', 'on') !== 'off');
   const setView = (v: View) => { setViewState(v); localStorage.setItem('ct.view', v); };
   const { data: cfg, refetch: refetchCfg } = useQuery<any>('config.get', null, { interval: 10_000 });
+  const { data: consent, refetch: refetchConsent } = useQuery<any>('consent.status', null, { interval: 5_000 });
+  const [deferred, setDeferred] = useState(false);
   const { data: sys } = useQuery<any>('system', null, { interval: 15_000 });
   const { data: openAlerts } = useQuery<any[]>('alerts', { status: 'open', from: Date.now() - 86400_000 }, { interval: 10_000 });
 
@@ -110,6 +116,7 @@ export function App() {
     else if (GO[target]) nav(GO[target]!);
   }, shortcutsOn && !onboarding);
 
+
   const paused = cfg?.config?.monitoring?.paused;
   const degraded = sys && (sys.collectors.some((c: any) => c.state === 'degraded') || !sys.database.ok || cfg?.startup_errors?.length);
   const props: PageProps = { route, nav, range, from, to };
@@ -118,8 +125,16 @@ export function App() {
   useEffect(() => { document.title = `${pageTitle} · CorteXtrace`; }, [pageTitle]);
 
   if (onboarding) {
-    return <><ReasonHost /><Onboarding cfg={cfg} done={async () => { await invoke('config.update', { patch: { ui: { onboarded: true } } }); await refetchCfg(); }} /></>;
+    return <><ReasonHost /><Onboarding cfg={cfg} done={async () => {
+      await invoke('config.update', { patch: { ui: { onboarded: true } } });
+      // Personal mode (v1): the notice is acknowledged once at onboarding for the record; it never gates collection.
+      if (consent?.needs_prompt && !consent.blocking) await invoke('consent.give', { choices: { [consent.notice.items[0].id]: true }, notice_version: consent.notice.version }).catch(() => undefined);
+      await refetchCfg(); await refetchConsent();
+    }} /></>;
   }
+  // Item 76: on managed devices nothing is collected and nothing else is shown until the notice is answered.
+  if (consent?.needs_prompt && consent.blocking && !deferred) return <><ReasonHost /><ConsentScreen status={consent} onAnswered={() => { setDeferred(true); void refetchConsent(); }} /></>;
+
 
   let page: ReactNode;
   const explorer = EXPLORERS[route.page];
@@ -142,14 +157,29 @@ export function App() {
     case 'analytics': page = <AnalyticsPage {...props} />; break;
     case 'health': page = <HealthPage {...props} />; break;
     case 'settings': page = <SettingsPage {...props} />; break;
+    case 'consent': page = <ConsentAdminPage {...props} />; break;
+    case 'escalations': page = <EscalationsPage {...props} />; break;
     case 'audit': page = <AuditPage {...props} />; break;
     case 'approvals': page = <ApprovalsPage {...props} />; break;
     case 'decisions': page = <DecisionsPage {...props} />; break;
     case 'gate-policies': page = <GatePoliciesPage {...props} />; break;
     case 'network-control': page = <NetworkControlPage {...props} />; break;
+    case 'secrets': page = <SecretsPage {...props} />; break;
+    case 'mcp-tools': page = <McpToolsPage {...props} />; break;
+    case 'packages': page = <PackagesPage {...props} />; break;
+    case 'classification': page = <ClassificationPage {...props} />; break;
+    case 'ai-providers': page = <AiProvidersPage {...props} />; break;
+    case 'threat-intel': page = <ThreatIntelPage {...props} />; break;
+    case 'posture': page = <PosturePage {...props} />; break;
+    case 'rules': page = <RulesPage {...props} />; break;
+    case 'identity': page = <IdentityPage {...props} />; break;
+    case 'ai-inventory': page = <AiInventoryPage {...props} />; break;
+    case 'notifications': page = <NotificationsPage {...props} />; break;
+    case 'siem': page = <SiemPage {...props} />; break;
+    case 'connectors': page = <ConnectorsPage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <HomePage {...props} />;
   }
-  const showRange = allowed && !['home', 'incident', 'reports', 'help', 'settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = allowed && !['home', 'incident', 'reports', 'help', 'settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'mcp-tools', 'packages', 'classification', 'ai-providers', 'threat-intel', 'secrets', 'consent', 'escalations', 'posture', 'rules', 'identity', 'ai-inventory', 'notifications', 'siem', 'connectors'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
   const palette: PaletteItem[] = [
     ...pages.map((i) => ({ id: `go-${i.id}`, label: i.label, group: 'Go to', run: () => nav(i.id) })),
     { id: 'act-pause', label: paused ? 'Resume monitoring' : 'Pause monitoring', group: 'Action', run: () => { void mutate('config.update', { patch: { monitoring: { paused: !paused } } }).then(() => refetchCfg()); } },
@@ -200,12 +230,14 @@ export function App() {
           {showRange && <Segmented label="Time range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={changeRange} />}
         </header>
         {!online && <><StateView state={{ kind: 'offline', last_sync_at: lastOnline.current }}>{null}</StateView><div className="banner" role="status">{t('state.offline.local')}</div></>}
+        <ConsentBanner status={consent} nav={nav} />
         {paused && <div className="banner warn" role="status">Monitoring is paused. Collectors, hooks and OTLP ingestion are discarding events until you resume.</div>}
         {!paused && cfg?.startup_errors?.map((e: string) => <div key={e} className="banner warn" role="status">{e}</div>)}
         {sys && !sys.database.ok && <div className="banner warn" role="alert">Database integrity problem detected ({sys.database.detail}). A fresh database is in use; the damaged file was preserved at {sys.database.recovered_from ?? 'its original location'}.</div>}
         <main className="content" id="main-content" tabIndex={-1} key={route.page + (route.params.id ?? '')}>{page}</main>
         <ReasonHost />
         <GateModal />
+        <RedactionToast />
         <CommandPalette open={paletteOpen} items={palette} onClose={() => setPaletteOpen(false)} />
         <ShortcutSheet open={helpOpen} onClose={() => setHelpOpen(false)} extra={route.page === 'approvals' ? [{ title: 'Approval inbox', shortcuts: INBOX_SHORTCUTS }] : []} />
       </div>

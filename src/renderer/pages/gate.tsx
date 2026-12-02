@@ -3,6 +3,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtDateTime, fmtAgo, agentName } from '../lib.ts';
 import { PolicyBuilder, PolicyTemplates } from './policy-builder.tsx';
 import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage, ApprovalInbox, t, queryGate, useConfirm, Skeleton, StateView, supportId, STRINGS_EN, type StringKey, type InboxItem } from '../ui.tsx';
+import { SecretLifetime } from './secrets.tsx';
 
 export interface ApprovalRow {
   approval_id: string; created_at: number; expires_at: number; status: string; kind: string; severity: any; risk_score: number;
@@ -66,6 +67,7 @@ function ActionView({ a }: { a: ApprovalRow }) {
       <div className="gate-head"><AgentChip type={a.agent_type} /><SevBadge s={a.severity} /><span className="dim">{kindLabel(a.kind)}</span></div>
       <pre className="json gate-target" data-testid="gate-target">{a.request.target}</pre>
       {a.request.workspace && <div className="dim mono" style={{ fontSize: 12 }}>in {a.request.workspace}</div>}
+      {a.kind === 'secret_request' && <SecretLifetime approvalId={a.approval_id} asked={Number(a.request.arguments.ttl_s) || 900} />}
     </>
   );
 }

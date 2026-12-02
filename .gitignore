@@ -7,3 +7,4 @@ e2e-screenshots/
 product-release/build/
 build/icon.png
 build/tray*.png
+deploy/secrets/
