@@ -12,7 +12,8 @@ import { Db } from './db.ts';
 import { Tenancy } from './tenancy.ts';
 import { deviceHandlers, type Pki } from './routes/devices.ts';
 import { identityHandlers } from './routes/identity.ts';
-import { policyHandlers } from './routes/policy.ts';
+import { policyHandlers, registerBundleLongPoll } from './routes/policy.ts';
+import { roleHandlers } from './custom-roles.ts';
 import { commandHandlers } from './routes/commands.ts';
 import { ingest } from './routes/ingest.ts';
 import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
@@ -66,11 +67,14 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     ...deviceHandlers({ tenancy, pki: () => pkiInfo }),
     ...identityHandlers({ tenancy, ready: async () => { try { await o.db.tx('', (q) => q('SELECT 1')); return { database: true }; } catch { return { database: false }; } } }),
     ...policyHandlers({ tenancy }),
+    ...roleHandlers(),
     ...commandHandlers(),
     ...ingest,
     ...auditHandlers({ tenancy }),
     ...approvalHandlers({ tenancy }),
   });
+
+  registerBundleLongPoll(app);
 
   const maintain = async (now: number) => {
     await tickAll(o.db, tenancy, now, (t) => app.services.notifyBundles?.(t));

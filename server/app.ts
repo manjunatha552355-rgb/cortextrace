@@ -91,6 +91,8 @@ export class FleetApp {
   readonly handlers: Partial<Record<string, Handler>> = {};
   /** extra state handlers share (CA, signing, watchers) */
   readonly services: Record<string, any> = {};
+  /** run after authentication and validation but before the request's transaction opens (long-poll waits must not hold a connection) */
+  readonly preflight: Record<string, (a: { principal: Principal; query: any }) => Promise<void>> = {};
   now: () => number;
   log: NonNullable<AppOptions['log']>;
   private deviceCache = new Map<string, { at: number; p: Principal | null; reason: string }>();
@@ -142,7 +144,12 @@ export class FleetApp {
       const raw = route.method === 'get' || route.method === 'delete' ? Buffer.alloc(0) : decodeBody(req, route.op === 'ingestEvents');
       if (route.body) {
         let parsed: unknown;
-        try { parsed = raw.length ? JSON.parse(raw.toString('utf8')) : {}; } catch { throw new ApiError(400, 'bad_request', 'body is not valid JSON'); }
+        if (route.form) {
+          if (!/^application\/x-www-form-urlencoded/i.test(req.headers['content-type'] ?? '')) throw new ApiError(415, 'unsupported_encoding', 'Content-Type must be application/x-www-form-urlencoded');
+          parsed = Object.fromEntries(new URLSearchParams(raw.toString('utf8')));
+        } else {
+          try { parsed = raw.length ? JSON.parse(raw.toString('utf8')) : {}; } catch { throw new ApiError(400, 'bad_request', 'body is not valid JSON'); }
+        }
         body = parse(route.body, parsed);
       }
       const key = req.headers['idempotency-key'];
@@ -152,6 +159,7 @@ export class FleetApp {
       const handler = this.handlers[route.op];
       if (!handler) throw new ApiError(503, 'unavailable', `${route.op} is not available in this build`);
 
+      await this.preflight[route.op]?.({ principal, query });
       const run = (q: Q, tenant: string) => {
         const store = pgConfigStore(q, tenant);
         const ctx: Ctx = {

@@ -1,12 +1,12 @@
 // Custom roles (item 19): a named list of permissions, where a permission is a route operation (`op`) of the frozen
 // route table, so a custom role can only ever grant what an existing route offers. An `effect: 'deny'` role removes
 // operations from everything else the user has (spec edge case: union of roles, except explicit deny roles).
-// Bound with role = `custom:<role_id>` in role_bindings. The CRUD routes (/v2/roles) and the `custom:` value in the
-// role-binding body are not in the frozen contract: this is the service, the routes are a contract change request.
+// Bound with role = `custom:<role_id>` in role_bindings. The CRUD routes (/v2/roles, decision WSC-19) are served by
+// roleHandlers(); the `custom:` value in the role-binding body is not in the contract, so binding is a service call.
 import { FLEET_ROUTES } from '../src/contracts/fleet.ts';
-import { ApiError, notFound } from './app.ts';
+import { ApiError, bindingsFor, notFound, reply, type Handler } from './app.ts';
 import { randomId } from './crypto.ts';
-import type { Db } from './db.ts';
+import type { Db, Q } from './db.ts';
 import { pgConfigStore } from './storage/pg-config-store.ts';
 
 /**
@@ -17,6 +17,29 @@ import { pgConfigStore } from './storage/pg-config-store.ts';
 export const ASSIGNABLE_OPS: ReadonlySet<string> = new Set(
   FLEET_ROUTES.filter((r) => r.auth.includes('user') && r.tag !== 'auth' && r.tag !== 'tenants' && !(r.roles.length === 1 && r.roles[0] === 'owner') && r.op !== 'stream').map((r) => r.op),
 );
+
+/** Operations only an owner or admin may call: a deny role over these must never take them from every administrator. */
+const ADMIN_ONLY: ReadonlySet<string> = new Set(FLEET_ROUTES.filter((r) => ASSIGNABLE_OPS.has(r.op) && r.roles.length > 0 && r.roles.every((x) => x === 'owner' || x === 'admin')).map((r) => r.op));
+
+/**
+ * Item 19 edge case: the tenant always keeps an administrator. An owner/admin subject is neutralised when a deny role
+ * bound to it (for a person: to them or to a group they are in, by SCIM) takes away an admin-only operation. Throws
+ * 409 (rolling the surrounding transaction back) when no enabled administrator is left unaffected.
+ */
+async function assertAdminRemains(q: Q): Promise<void> {
+  const admins = (await q<{ subject: string }>(`SELECT DISTINCT subject FROM role_bindings WHERE role IN ('owner','admin')`)).map((r) => r.subject);
+  const denies = await q<{ subject: string; permissions: string[] }>(`SELECT b.subject, c.permissions FROM role_bindings b JOIN custom_roles c ON b.role = 'custom:' || c.role_id WHERE c.effect = 'deny' AND c.deleted_at IS NULL`);
+  const takes = (perms: string[]) => perms.some((p) => ADMIN_ONLY.has(p));
+  for (const subject of admins) {
+    if (subject.startsWith('user:')) {
+      const uid = subject.slice(5);
+      const u = (await q<{ disabled: boolean }>('SELECT disabled FROM users WHERE user_id = $1', [uid]))[0];
+      if (!u || u.disabled) continue;
+      if (!takes((await bindingsFor(q, uid, [])).denied_ops)) return;
+    } else if (!denies.some((d) => d.subject === subject && takes(d.permissions))) return;
+  }
+  throw new ApiError(409, 'conflict', 'this change would leave the tenant without an administrator who can still use every admin operation');
+}
 
 export interface CustomRole { role_id: string; name: string; effect: 'allow' | 'deny'; permissions: string[]; created_by: string; created_at: number; updated_at: number }
 const view = (r: Record<string, any>): CustomRole => ({ role_id: r.role_id, name: r.name, effect: r.effect, permissions: r.permissions, created_by: r.created_by, created_at: Number(r.created_at), updated_at: Number(r.updated_at) });
@@ -51,6 +74,7 @@ export async function updateRole(db: Db, tenantId: string, by: string, roleId: s
     const next = { name: b.name ?? cur.name, effect: b.effect ?? cur.effect, permissions: b.permissions ? [...new Set(b.permissions)].sort() : cur.permissions };
     check(next.name, next.effect, next.permissions);
     await q('UPDATE custom_roles SET name = $2, effect = $3, permissions = $4, updated_at = $5 WHERE role_id = $1', [roleId, next.name, next.effect, JSON.stringify(next.permissions), now]);
+    await assertAdminRemains(q);
     await pgConfigStore(q, tenantId).appendAudit({ actor: { type: 'user', id: by, role: null, via: 'fleet' }, action: 'role.updated', category: 'identity', target: roleId, subject: next.name, tenant_id: tenantId,
       before: { name: cur.name, effect: cur.effect, permissions: cur.permissions }, after: next });
     return view((await q('SELECT * FROM custom_roles WHERE role_id = $1', [roleId]))[0]!);
@@ -79,7 +103,29 @@ export async function bindCustomRole(db: Db, tenantId: string, by: string, roleI
     if (!(await q('SELECT 1 FROM custom_roles WHERE role_id = $1 AND deleted_at IS NULL', [roleId]))[0]) throw notFound('role not found');
     const id = randomId('rb_');
     await q('INSERT INTO role_bindings (binding_id, subject, role, scope_type, scope_id, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)', [id, subject, `custom:${roleId}`, scope.type, scope.type === 'tenant' ? null : scope.id, by, now]);
+    await assertAdminRemains(q);
     await pgConfigStore(q, tenantId).appendAudit({ actor: { type: 'user', id: by, role: null, via: 'fleet' }, action: 'role_binding.created', category: 'identity', target: id, subject, tenant_id: tenantId, after: { role: `custom:${roleId}`, scope } });
     return id;
   });
+}
+
+const roleRow = (r: Record<string, any>) => view(r);
+export function roleHandlers(): Record<string, Handler> {
+  const user = (ctx: Parameters<Handler>[0]) => {
+    if (ctx.principal.kind !== 'user') throw new ApiError(403, 'forbidden', 'this route needs a signed-in person');
+    return ctx.principal;
+  };
+  return {
+    async listRoles(ctx) {
+      const limit = ctx.query.limit ?? 100;
+      const rows = await ctx.q('SELECT * FROM custom_roles WHERE deleted_at IS NULL AND role_id > $1 ORDER BY role_id LIMIT $2', [ctx.query.cursor ?? '', limit + 1]);
+      return { items: rows.slice(0, limit).map(roleRow), next_cursor: rows.length > limit ? rows[limit - 1]!.role_id : null };
+    },
+    async createRole(ctx) { return reply(201, await createRole(ctx.app.db, ctx.principal.tenant_id, user(ctx).user_id, ctx.body, ctx.app.now())); },
+    async updateRole(ctx) {
+      if (ctx.body.name === undefined && ctx.body.effect === undefined && ctx.body.permissions === undefined) throw new ApiError(422, 'validation_failed', 'nothing to change');
+      return updateRole(ctx.app.db, ctx.principal.tenant_id, user(ctx).user_id, ctx.params.id!, ctx.body, ctx.app.now());
+    },
+    async deleteRole(ctx) { await deleteRole(ctx.app.db, ctx.principal.tenant_id, user(ctx).user_id, ctx.params.id!, ctx.app.now()); return null; },
+  };
 }

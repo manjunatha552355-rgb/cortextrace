@@ -2,13 +2,14 @@
 // A bundle is the tenant's current policies + managed settings, compiled for one scope, content-addressed and signed
 // with the tenant's Ed25519 key. Rollout is staged by a deterministic per-device bucket; a worker (rollout.ts) advances
 // stages and rolls back automatically when the block rate rises above a multiple of the baseline.
+import { createHash } from 'node:crypto';
 import { stringify as yamlStringify } from 'yaml';
 import { checkChange, ChangeRefused } from '../../src/core/config.ts';
 import { actionFromEvent, actionRequestSchema } from '../../src/gate/action.ts';
 import { evaluate, parsePolicies, restrictiveness, shadowed, yamlSha256 } from '../../src/gate/policy.ts';
 import { policyBundleSchema } from '../../src/contracts/policy.ts';
 import { signEnvelope } from '../../src/fleet/envelope.ts';
-import { ApiError, notFound, changeCtx, reply, type Ctx, type Handler } from '../app.ts';
+import { ApiError, notFound, changeCtx, reply, type Ctx, type FleetApp, type Handler } from '../app.ts';
 import { randomId } from '../crypto.ts';
 import type { Tenancy } from '../tenancy.ts';
 import { touchDevice } from './devices.ts';
@@ -70,6 +71,62 @@ async function bundleStatusDoc(q: Q, row: Record<string, any>) {
     return { percent: s.percent, state: state as 'pending' | 'active' | 'done' | 'rolled_back', applied, pending: cohort.length - applied - errors, errors };
   });
   return { ...bundleView(row), stages, block_rate: ro?.last_block_rate ?? null, baseline_block_rate: ro?.baseline_block_rate ?? null };
+}
+
+/** The signed bundles that apply to one device now: per scope the newest one it is in the cohort for. null: no such device. */
+export async function deviceBundleSet(q: Q, deviceId: string): Promise<unknown[] | null> {
+  const dv = (await q<{ device_id: string; tags: string[]; groups: string[] }>('SELECT device_id, tags, groups, status FROM devices WHERE device_id = $1', [deviceId]))[0];
+  if (!dv) return null;
+  const rows = await q(`SELECT * FROM bundles WHERE status IN ('rolling_out','active') ORDER BY sequence DESC`);
+  const out: unknown[] = [];
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const sk = `${r.scope_type}:${r.scope_id}`;
+    const applies = r.scope_type === 'tenant' || (r.scope_type === 'group' && dv.groups.includes(r.scope_id)) || (r.scope_type === 'device_tag' && dv.tags.includes(r.scope_id)) || (r.scope_type === 'device' && r.scope_id === dv.device_id);
+    if (!applies || seen.has(sk)) continue;
+    // in rollout only the cohort gets the new bundle; everyone else keeps the active one (next row of this scope)
+    if (r.status === 'rolling_out') {
+      const ro = r.rollout as RolloutDoc;
+      const c = cohortFor(dv, r.sha256, ro.stages);
+      if (c < 0 || c > ro.current) continue;
+    }
+    seen.add(sk);
+    out.push(r.envelope);
+  }
+  return out;
+}
+/** WSC-18: a stable token for "this exact set of bundles" (hashes only, order independent). */
+export const bundleSetVersion = (envs: unknown[]) => createHash('sha256').update(envs.map((e) => (e as { sha256: string }).sha256).sort().join(',')).digest('hex');
+
+/**
+ * WSC-18: bundle long-poll. Called before the request's transaction opens, so a waiting device never holds a database
+ * connection: each check is its own short transaction. Returns when the device's bundle set differs from `have`, when
+ * `wait` seconds are over, or at once when `have` is absent. A local bundle change wakes waiters immediately; a change made
+ * on another node is seen at the next 5-second check (the 60-second distribution target holds).
+ * ponytail: unbounded waiters per node (a socket each); add a cap and 503 + Retry-After when one node holds more than ~50k.
+ */
+export function registerBundleLongPoll(app: FleetApp, pollMs = 5000) {
+  const waiters = new Map<string, Set<() => void>>();
+  app.services.notifyBundles = (tenant: string) => {
+    // wake after the writer's transaction has committed
+    setTimeout(() => { for (const w of [...(waiters.get(tenant) ?? [])]) w(); }, 100).unref();
+  };
+  app.preflight.getDeviceBundles = async ({ principal, query }) => {
+    if (principal.kind !== 'device' || !query.wait || !query.have) return;
+    const end = Date.now() + query.wait * 1000;
+    for (;;) {
+      const envs = await app.db.tx(principal.tenant_id, (q) => deviceBundleSet(q, principal.device_id));
+      if (!envs || bundleSetVersion(envs) !== query.have) return;
+      const left = end - Date.now();
+      if (left <= 0) return;
+      await new Promise<void>((resolve) => {
+        const set = waiters.get(principal.tenant_id) ?? waiters.set(principal.tenant_id, new Set()).get(principal.tenant_id)!;
+        const done = () => { clearTimeout(t); set.delete(done); resolve(); };
+        const t = setTimeout(done, Math.min(left, pollMs));
+        set.add(done);
+      });
+    }
+  };
 }
 
 export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler> {
@@ -186,25 +243,9 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
     async getDeviceBundles(ctx) {
       const p = ctx.principal as Extract<Ctx['principal'], { kind: 'device' }>;
       await touchDevice(ctx.q, p.device_id, ctx.app.now());
-      const dv = (await ctx.q<{ device_id: string; tags: string[]; groups: string[] }>('SELECT device_id, tags, groups, status FROM devices WHERE device_id = $1', [p.device_id]))[0];
-      if (!dv) throw notFound('device not found');
-      const rows = await ctx.q(`SELECT * FROM bundles WHERE status IN ('rolling_out','active') ORDER BY sequence DESC`);
-      const out: unknown[] = [];
-      const seen = new Set<string>();
-      for (const r of rows) {
-        const sk = `${r.scope_type}:${r.scope_id}`;
-        const applies = r.scope_type === 'tenant' || (r.scope_type === 'group' && dv.groups.includes(r.scope_id)) || (r.scope_type === 'device_tag' && dv.tags.includes(r.scope_id)) || (r.scope_type === 'device' && r.scope_id === dv.device_id);
-        if (!applies || seen.has(sk)) continue;
-        // in rollout only the cohort gets the new bundle; everyone else keeps the active one (next row of this scope)
-        if (r.status === 'rolling_out') {
-          const ro = r.rollout as RolloutDoc;
-          const c = cohortFor(dv, r.sha256, ro.stages);
-          if (c < 0 || c > ro.current) continue;
-        }
-        seen.add(sk);
-        out.push(r.envelope);
-      }
-      return { bundles: out };
+      const out = await deviceBundleSet(ctx.q, p.device_id);
+      if (!out) throw notFound('device not found');
+      return { bundles: out, version: bundleSetVersion(out) };
     },
     async reportBundleState(ctx) {
       const p = ctx.principal as Extract<Ctx['principal'], { kind: 'device' }>;

@@ -10,6 +10,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - Routes for devices, enrolment, policies, signed policy bundles (staged rollout, automatic rollback), fleet commands (kill, lock, wipe, isolate, release with second approver and typed confirmation), ingest (gzip and zstd, de-duplication, quotas), a query API with a cost guard, audit verify and export, the approvals inbox, API keys, role bindings and OIDC sign-in.
 - Endpoint client and agent (`src/fleet/`): `cortextrace engine --enrol`, signed bundle and command verification with rollback and replay protection, event shipping; `cortextrace verify <file>`; config keys `fleet.*`, `kill.fleet_requires_second_approver`, `self_protect.level`.
 - Uninstall tokens and silent-device detection (item 31).
+- Contract additions (decisions WSC-17 to WSC-19, all additive): uninstall-token routes (item 31), bundle long-poll for devices (`?wait=`, `have`, `version`), custom and deny role routes with a last-administrator guard (item 19).
 
 ## [Unreleased] - v2.0 STEP 1 Contracts
 

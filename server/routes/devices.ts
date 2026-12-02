@@ -129,6 +129,17 @@ export function deviceHandlers(d: { tenancy: Tenancy; pki: () => Pki }): Record<
       return { items: rows.slice(0, limit).map((r) => deviceView(r, now)), next_cursor: rows.length > limit ? rows[limit - 1]!.device_id : null };
     },
     async getDevice(ctx) { return deviceView(await loadDevice(ctx, ctx.params.id!), ctx.app.now()); },
+    async issueUninstallToken(ctx) {
+      await loadDevice(ctx, ctx.params.id!); // 404 for another tenant's or an invisible device
+      return issueUninstallToken(ctx, ctx.params.id!, ctx.body.reason);
+    },
+    async consumeUninstallToken(ctx) {
+      const p = ctx.principal as Extract<typeof ctx.principal, { kind: 'device' }>;
+      ctx.app.rateLimit(`uninstall:${p.device_id}`, 10);
+      if (!(await consumeUninstallToken(ctx.q, p.device_id, ctx.body.token, ctx.app.now()))) throw new ApiError(403, 'forbidden', 'uninstall token unknown, used, expired or issued for another device');
+      await ctx.audit({ action: 'device.uninstall_token_used', category: 'protection', target: p.device_id, subject: p.device_id });
+      return { valid: true as const };
+    },
     async revokeDevice(ctx) {
       const dev = await loadDevice(ctx, ctx.params.id!);
       const now = ctx.app.now();
@@ -146,7 +157,7 @@ export async function touchDevice(q: Q, deviceId: string, now: number) {
   await q('UPDATE devices SET last_seen = $2 WHERE device_id = $1 AND (last_seen IS NULL OR last_seen < $3)', [deviceId, now, now - 60_000]);
 }
 
-// ---------- item 31: uninstall tokens (the HTTP routes are a contract change request; the service is ready) ----------
+// ---------- item 31: uninstall tokens (routes added by decision WSC-17) ----------
 export const UNINSTALL_TOKEN_TTL_MS = 30 * 60_000;
 
 /** Issues a one-time, time-limited uninstall token for one device; stored hashed, shown once, audited. */

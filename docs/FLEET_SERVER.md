@@ -44,6 +44,12 @@ First start creates the root and issuing CA (keys sealed with the KEK under `dat
 
 `POST /v2/commands` with `type: kill` and a selector. Above 10 devices it needs `typed_confirmation` (the number of devices) and a second approver (`kill.fleet_requires_second_approver`); the approver calls `POST /v2/commands/{id}/approve`. Devices stop the matching sessions through the same code as the local kill switch and report a result per device.
 
+## Uninstall tokens, bundle long-poll, custom roles
+
+- `POST /v2/devices/{id}/uninstall-token` (owner or admin, recent re-authentication, `reason` required) returns a one-time token valid 30 minutes; the device presents it with `POST /v2/devices/self/uninstall-token/consume`. Both calls are audited. Decision WSC-17.
+- `GET /v2/devices/self/bundles?wait=30&have=<version>` holds the request until the device's bundle set differs from `have` (the `version` of the previous answer) or the wait ends; without `wait` it answers at once. Decision WSC-18.
+- `/v2/roles` creates, lists, changes and deletes custom roles. A role lists route operations; `effect: deny` removes them from everything else a person has. Roles cannot contain identity operations, and a change that would leave no administrator able to use every admin operation is refused. Decision WSC-19.
+
 ## Limits of this build
 
 gRPC streaming, SAML, SCIM, the break-glass account, ClickHouse, Docker Compose and Helm packaging, KMS/HSM key custody, and the uninstall-token routes (contract change request) are not built; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-14) and `docs/V2_MANUAL_CHECKS.md`.
