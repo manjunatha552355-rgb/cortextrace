@@ -58,6 +58,9 @@ const HELP = `cortextrace (headless)
                                        store policies through a running headless engine
   cortextrace sessions kill <session-id> --reason TEXT
                                        kill a session through a running headless engine
+  cortextrace consent accept --reason TEXT
+                                       headless engine in managed mode: an admin accepts the
+                                       notice on behalf of the service account (all items)
   cortextrace alerts ack <alert-id> [--reason TEXT]
                                        acknowledge an alert through a running headless engine
                                        (user-only socket + per-run control token; not available
@@ -205,6 +208,16 @@ if (cmd === 'engine') {
   const r = await controlCall(path, payload, readFileSync(tokenFile, 'utf8').trim());
   if (r.status === 200) console.log(r.text);
   else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
+} else if (cmd === 'consent' && sub === 'accept') {
+  if (!values.reason) { console.error('--reason is required'); process.exit(1); }
+  const tokenFile = join(dataDir, 'control.token');
+  if (!existsSync(tokenFile)) { console.error('No headless engine is running for this data directory (control.token missing). With the desktop app, consent in the app.'); process.exit(1); }
+  const token = readFileSync(tokenFile, 'utf8').trim();
+  const notice = JSON.parse((await controlGet('/api/v2/consent/notice')).text || '{}');
+  const choices = Object.fromEntries((notice.items ?? []).map((i: { id: string }) => [i.id, true]));
+  const r = await controlCall('/api/v2/consent', { choices, reason: values.reason, notice_version: notice.version }, token);
+  if (r.status === 200) console.log(`accepted notice ${notice.version} on behalf of the service account`);
+  else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
 } else if (cmd === 'alerts' && sub === 'ack' && arg) {
   const tokenFile = join(dataDir, 'control.token');
   if (!existsSync(tokenFile)) {
@@ -244,6 +257,20 @@ function controlCall(path: string, payload: unknown, token: string) {
     });
     r.on('error', (e) => resolve({ status: 0, text: e.message }));
     r.end(body);
+  });
+}
+
+/** GET on the read router over the user-only socket (API token from tokens.json). */
+function controlGet(path: string) {
+  const { api } = JSON.parse(readFileSync(join(dataDir, 'tokens.json'), 'utf8')) as { api: string };
+  return new Promise<{ status: number; text: string }>((resolve) => {
+    const r = request({ socketPath: socketPath(dataDir), path, method: 'GET', headers: { authorization: `Bearer ${api}` } }, (m) => {
+      let t = '';
+      m.on('data', (c) => (t += c));
+      m.on('end', () => resolve({ status: m.statusCode ?? 0, text: t }));
+    });
+    r.on('error', (e) => resolve({ status: 0, text: e.message }));
+    r.end();
   });
 }
 

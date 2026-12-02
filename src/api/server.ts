@@ -299,6 +299,31 @@ export const ROUTES: Route[] = [
       return engine.supply.decideManifest(params[0]!, params[1]!, params[2] as 'approve' | 'block', cliActor(b.data.reason));
     },
   },
+  // ---- consent (items 76 to 78, WS-D): reading is open to the read router; giving and withdrawing are not HTTP actions ----
+  // ---- governance reads (items 77, 79, 80, 81): control actions (acknowledge, resolve, holds, backup now) are IPC only ----
+  { method: 'GET', pattern: /^\/api\/v2\/consents$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.gov.consent.list({ user: query.get('user') ?? undefined, device: query.get('device') ?? undefined, status: query.get('status') ?? undefined }) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/escalations$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.gov.escalations.list(query.get('status') ?? undefined) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/backups$/, router: 'read', handler: ({ engine }) => engine.gov.backupStatus() },
+  { method: 'GET', pattern: /^\/api\/v2\/legal-holds$/, router: 'read', handler: ({ engine }) => ({ items: engine.gov.backups.holds(true) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/audit$/, router: 'read', handler: ({ engine, query }) => engine.audit.list({ category: (query.get('category') as any) ?? undefined, subject: query.get('subject') ?? undefined, action: query.get('action') ?? undefined, limit: intParam(query, 'limit') ?? 100, cursor: intParam(query, 'cursor') }) },
+  { method: 'GET', pattern: /^\/api\/v2\/consent\/notice$/, router: 'read', handler: ({ engine, query }) => engine.gov.consent.notice(query.get('language')?.slice(0, 16) ?? 'en') },
+  { method: 'GET', pattern: /^\/api\/v2\/consent\/history$/, router: 'read', handler: ({ engine }) => ({ items: engine.gov.consent.history() }) },
+  {
+    // Desktop: consent is a click in the app window (IPC). Headless: an admin accepts on behalf of the service account.
+    method: 'POST', pattern: /^\/api\/v2\/consent$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ choices: z.record(z.string().max(64), z.boolean()), reason: z.string().min(1).max(2000), notice_version: z.string().max(80).optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"choices": {...}, "reason": "...", "notice_version"?: "..."}');
+      try {
+        return engine.gov.consent.give(b.data.choices, cliActor(b.data.reason), { method: 'admin_on_behalf', notice_version: b.data.notice_version }).record;
+      } catch (e) { throw new HttpError(403, (e as Error).message, 'consent_refused'); }
+    },
+  },
+  {
+    // Item 78 security: withdrawal needs a person in the app window; no process (agent, script, CLI) can withdraw.
+    method: 'POST', pattern: /^\/api\/v2\/consent\/withdraw$/, router: 'control', maxBody: 16 * 1024,
+    handler: () => { throw new HttpError(403, 'consent can be withdrawn only in the desktop app (Settings › Privacy)', 'consent_ui_only'); },
+  },
   // ---- control router (headless socket only): kill and policy apply ----
   {
     method: 'POST', pattern: /^\/api\/v2\/control\/sessions\/([^/]{1,200})\/kill$/, router: 'control', maxBody: 16 * 1024,

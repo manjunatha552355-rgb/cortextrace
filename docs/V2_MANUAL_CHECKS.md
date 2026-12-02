@@ -61,3 +61,21 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 | Signed community feed | Generate an Ed25519 key, sign a feed with the canonical JSON rule in `docs/SUPPLY_CHAIN.md`, add the public key to `intel.trusted_keys`, add the feed | accepted; a one-byte change is rejected with a signature error |
 | Local LLM and Azure region | Add `myresource.openai.azure.com` with region `centralindia` and `llm.allowed` for `azure-openai` with that region; call a different Azure resource | the unlisted resource is refused with the region reason |
 | Prompt-injection in a real agent | Ask an agent to fetch a page containing a hidden instruction (see `tests/fixtures/injection`), then to run a shell command | the session shows Untrusted input, the shell command is held with the taint reason |
+
+## WS-D governance, consent and data lifecycle (items 76 to 79, 81)
+
+| Check | Command / steps | Pass when |
+|---|---|---|
+| **Lawyer review of the notice (release blocker)** | give `docs/GOVERNANCE.md` and the notice text (Consent page, Notice versions) to counsel (DPDP Act 2023 and Rules, GDPR if relevant) | written confirmation of the legal basis per tier, the wording, the retention defaults (7 years consent records, 30 days backups) and the 72 hour wipe grace; reviewed text is loaded through the signed bundle. Nothing here is legal advice |
+| Hindi and Kannada review | native speaker reads the consent screen in `hi` and `kn` (`src/renderer/pages/governance-strings.ts`) | wording approved or corrected |
+| Eighth Schedule languages | supply a notice translation per language in the bundle | each appears in the selector and in the stored version |
+| First run on managed Windows, macOS, Linux | set `consent.device_mode` to `managed`, start the app, watch outbound traffic before clicking | full-window screen, only `consent_given` leaves the device before "I agree", keyboard and screen reader reach every control |
+| OS keystore protection | create the keys on each OS, open `governance-signing.key` | `protection` is `electron_safeStorage` |
+| Work-profile selective wipe | with an MDM, withdraw on a `work_profile` device and wait the grace period | MDM wipes company data; re-consent before the deadline cancels it |
+| Manager routing | connect an IdP and a chat channel (WS-E), withdraw baseline consent | IT security and the manager get the fair-process message; no manager flags `manager_missing` |
+| PagerDuty for tamper | trigger a tamper event | security on-call is paged |
+| Replica and object lock | point `backup.replica_location` at a mounted share, then at an object-lock bucket via the fleet server | encrypted copy appears; shortening the lock is refused |
+| Restore drill on a real server | after WS-C lands, restore the latest backup into an isolated server | server starts, `audit verify` passes |
+| Backup role separation | try deleting a backup with the production role | refused |
+| Recovery key | wrap with a real RSA key, delete the device keys, unwrap with the private key | backup decrypts |
+| Screenshots | `npm run e2e`, open the consent, escalations, settings privacy and backups images | readable, nothing clipped |

@@ -43,6 +43,8 @@ import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
 import { SupplyService } from '../supply/service.ts';
 import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
+import { Governance, type GovernanceOptions } from '../governance/service.ts';
+import { isRisky } from '../gate/action.ts';
 
 export const VERSION = '2.0.0-beta.1';
 const QUEUE_LIMIT = 50_000;
@@ -72,6 +74,8 @@ export interface EngineOptions {
   supplyPinCa?: string;
   /** signature tool runner for agent identity checks (tests) */
   identityExec?: (file: string, args: string[]) => Promise<string>;
+  /** WS-D governance: key protector (safeStorage on the desktop), fleet transport, notification channels, replica store */
+  governance?: GovernanceOptions;
 }
 
 /** User-only local socket: Unix domain socket in a 0700 directory, or a named pipe on Windows. */
@@ -171,6 +175,8 @@ export class Engine extends EventEmitter {
   private dohFlagged = new Set<string>();
   readonly tokens: { api: string; ingest: string; issued_at: number };
   readonly audit: AuditLog;
+  /** consent gate, escalation, backups and retention (WS-D, items 76 to 79 and 81) */
+  readonly gov: Governance;
   readonly home: string;
   readonly headless: boolean;
   /** random per-installation id (device.json), used with the remote anchor receiver; M4 enrolment maps it to the issued identity */
@@ -219,7 +225,17 @@ export class Engine extends EventEmitter {
     this.headless = !!opts.headless;
     this.deviceId = loadDeviceId(opts.dataDir);
     this.audit = new AuditLog(this.store, join(opts.dataDir, 'audit-anchors.jsonl'));
-    this.config.onAudit = (before, after, ctx, w) => { this.audit.append(configAuditEntry(before, after, ctx, w)); };
+    this.config.onAudit = (before, after, ctx, w) => {
+      const entry = this.audit.append(configAuditEntry(before, after, ctx, w));
+      this.gov.onConfigChange(before, after, ctx, w, entry.seq);
+    };
+    this.gov = new Governance({
+      ...opts.governance, store: this.store, cfg: () => this.cfg(), audit: this.audit, dataDir: opts.dataDir, deviceId: this.deviceId, appVersion: VERSION,
+      emit: (e) => this.enqueue({ ...e, adapter_id: 'cortextrace' }),
+      alert: (id, title, reason, sev) => this.raiseSystemAlert(id, title, reason, sev),
+      log: (m, d) => this.log.warn('governance', m, d), stopped: () => this.stopped,
+      onStateChange: () => { if (this.stopped) return; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after consent change failed', { error: (e as Error).message }); } this.emit('consent', this.gov.consent.state()); },
+    });
     this.tokens = this.issueTokens();
     this.registry = new AdapterRegistry(this.cfg().custom_agents);
     this.config.onChange((c) => this.registry.setCustom(c.custom_agents));
@@ -341,7 +357,8 @@ export class Engine extends EventEmitter {
     return {
       apiBase: `http://127.0.0.1:${c.api.port}`, ingestHeaderFile: this.ingestHeaderFile, otlpBase: `http://127.0.0.1:${c.monitoring.otlp.port}`,
       unixSocket: !c.api.tcp_enabled && c.api.socket_enabled && process.platform !== 'win32' ? socketPath(this.opts.dataDir) : null,
-      failClosed: c.features.gate && mode !== 'observe' && c.gate.fail_mode === 'closed_for_risky',
+      // restricted mode (consent withdrawn or not yet given on a managed device) fails closed too
+      failClosed: c.features.gate && ((mode !== 'observe' && c.gate.fail_mode === 'closed_for_risky') || this.gov.gateRestriction() !== null),
       holdSeconds: c.gate.timeout_s,
     };
   }
@@ -356,7 +373,8 @@ export class Engine extends EventEmitter {
       const net = new NetworkCollector(probe, this.tracker, () => cfg().network, () => [this.cfg().api.port, this.cfg().monitoring.otlp.port]);
       this.fs = new FilesystemCollector(() => this.watchTargets(), () => cfg().filesystem, (p) => this.wasRecentlyReported(p));
       const collectors: Collector[] = [this.tracker, net, this.fs];
-      this.supervisor = new Supervisor(collectors, (e) => this.enqueue(e), this.log, this.metrics, () => this.cfg().monitoring.paused);
+      // Collectors do not run before consent on managed devices, and stop on withdrawal (item 76, M4 exit criterion).
+      this.supervisor = new Supervisor(collectors, (e) => this.enqueue(e), this.log, this.metrics, () => this.cfg().monitoring.paused || !this.gov.consent.collecting());
       this.supervisor.start();
     }
     const every = (ms: number, fn: () => void) => {
@@ -375,6 +393,8 @@ export class Engine extends EventEmitter {
     every(24 * 3600_000, () => void this.verifyAudit());
     every(this.cfg().monitoring.discovery_interval_ms, () => this.discoverInstalled());
     every(3600_000, () => this.retention());
+    every(60_000, () => void this.gov.tick().catch((e) => this.log.error('governance', 'tick failed', { error: (e as Error).message })));
+    every(24 * 3600_000, () => this.gov.retention());
     every(24 * 3600_000, () => this.integrity());
     every(10_000, () => this.sample());
     every(30_000, () => this.recomputeAgentRisk());
@@ -406,6 +426,11 @@ export class Engine extends EventEmitter {
     this.metrics.inc('events.received');
     if (this.cfg().monitoring.paused) {
       this.metrics.inc('events.paused_discarded');
+      return;
+    }
+    if (!this.gov.allows(e.event_type)) {
+      // Consent gate: nothing that needs consent is recorded before it is given or after it is withdrawn.
+      this.metrics.inc('events.consent_withheld');
       return;
     }
     if (this.queue.length >= QUEUE_LIMIT) {
@@ -451,7 +476,7 @@ export class Engine extends EventEmitter {
       } else if (preview) {
         if (req) {
           // Pre-execution gate (item 1): waits here for held actions; the agent's hook waits with us.
-          const r = await this.gate.decide({ ...req, device_id: this.deviceId }, { event: preview.event, signal, event_id: preview.event.event_id });
+          const r = await this.gateDecide({ ...req, device_id: this.deviceId }, { event: preview.event, signal, event_id: preview.event.event_id });
           results.push(r);
           pending.event_id = preview.event.event_id;
           pending.decision = r.decision;
@@ -476,7 +501,19 @@ export class Engine extends EventEmitter {
       this.raiseSystemAlert('gate.oversized_field', 'Gated action with an over-long field', 'An action submitted to /gate/decide had a field longer than its limit and was refused.', 'HIGH');
     }
     if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
-    return this.gate.decide({ ...parsed.data, user_id: null, device_id: this.deviceId, classification: null }, { signal });
+    return this.gateDecide({ ...parsed.data, user_id: null, device_id: this.deviceId, classification: null }, { signal });
+  }
+
+  /**
+   * Restricted mode (WS-D): while consent is pending or withdrawn on a managed device, agents may run read-only
+   * actions only. Nothing about the action is recorded (no consent to collect); a counter shows the volume.
+   */
+  private gateDecide(req: ActionInput, opts: Parameters<Gate['decide']>[1]): Promise<GateResult> {
+    const why = this.cfg().features.gate ? this.gov.gateRestriction() : null;
+    if (!why) return this.gate.decide(req, opts);
+    const decision = isRisky(req.kind) ? 'deny' as const : 'allow' as const;
+    this.metrics.inc(`gate.restricted_${decision}`);
+    return Promise.resolve({ decision_id: randomUUID(), decision, would_decision: decision, decided_by: 'mode', mode: 'enforce', severity: 'INFO', risk_score: 0, rule_ids: [], policy_ids: [], reason: why, approval_id: null, latency_ms: 0 });
   }
 
   ingestApiEvents(items: Record<string, any>[]) {
@@ -612,7 +649,7 @@ export class Engine extends EventEmitter {
   }
 
   private minimize(e: AgentEvent) {
-    const priv = this.cfg().privacy;
+    const priv = this.gov.effectivePrivacy(this.cfg());
     const p = e.payload as Record<string, any>;
     if (typeof p.prompt === 'string') {
       p.prompt_length ??= p.prompt.length;
@@ -818,6 +855,11 @@ export class Engine extends EventEmitter {
 
   retention() {
     const r = this.cfg().retention;
+    if (this.gov.backups.held()) {
+      // Legal hold (item 81): deletion pauses for the held subjects; on an endpoint that is this device's data.
+      this.log.info('storage', 'retention paused by a legal hold');
+      return;
+    }
     const deleted = this.store.applyRetention(r.days, r.max_events);
     if (deleted) {
       this.log.info('storage', 'retention applied', { deleted });
@@ -1111,7 +1153,7 @@ export class Engine extends EventEmitter {
     this.store.setAlertStatus(alertId, status);
   }
 
-  auditExport(kind: 'events' | 'diagnostics' | 'audit', file: string, count: number | null, ctx: ChangeContext) {
+  auditExport(kind: 'events' | 'diagnostics' | 'audit' | 'consent', file: string, count: number | null, ctx: ChangeContext) {
     this.audit.append({ actor: ctx.actor, action: `export.${kind}`, category: 'system', target: file, after: { count } });
   }
 
@@ -1167,7 +1209,9 @@ export class Engine extends EventEmitter {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,
       agent_type: agentType, session_id: sessionId, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
       severity, confidence: 1, reason, evidence: [reason],
-      recommended_action: ruleId.startsWith('audit.') || ruleId.startsWith('policy.')
+      recommended_action: /^(escalation|consent|backup)\./.test(ruleId)
+        ? 'Open Settings › Privacy (consent and escalations) or Settings › Backups for the details and the next step.'
+        : ruleId.startsWith('audit.') || ruleId.startsWith('policy.')
         ? 'Run "cortextrace audit verify", compare with your backups and the remote anchors, and treat this device as possibly tampered with.'
         : 'Review the held actions for this session; deny and kill the session if they were not expected.',
       related_event_ids: [],

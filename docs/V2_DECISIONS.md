@@ -166,3 +166,29 @@ Contracts are listed in [V2_CONTRACTS.md](V2_CONTRACTS.md). From here on, changi
 | ID | Decision | Why |
 |---|---|---|
 | INT-1 | Wall-clock latency budgets (gate p99 < 15 ms, redaction p95 < 5 ms) are measured by `npm run bench:budgets` (tests/perf/budgets.bench.ts: one process, warm-up, 5,000 / 1,000 samples) and checked at every milestone gate; the functional tests keep the behaviour checks without timing asserts | root cause of two intermittent failures: `node --test` runs test files concurrently and other worktrees loaded the machine, so the in-suite p99 measured the scheduler; measured alone the values are 0.9 ms and 1.1 ms. Not a retry or a looser limit: the budgets are unchanged and still fail the gate |
+
+## WS-D governance, consent and data lifecycle
+
+| # | Decision | Rationale |
+|---|---|---|
+| WSD-1 | `consent.device_mode` (personal, managed, work_profile, headless) decides gating; personal stays v1 and never gates collection | personal mode unprivileged and unchanged |
+| WSD-2 | Before acknowledgement only `consent_given`, `consent_withdrawn` and `protection_disabled` events are recorded; collectors do not run | item 76 acceptance |
+| WSD-3 | Consent records are rows in `ws_d_consents` (append-only trigger) with one audit entry in the same transaction, signed by a device Ed25519 key | item 77: provable and offline verifiable |
+| WSD-4 | Device keys live in Electron safeStorage when available, else a user-only file | same class as other local secrets; no new dependency |
+| WSD-5 | Withdrawal has no HTTP route (always 403 `consent_ui_only`); desktop IPC only, one change per 10 minutes, refusals audited | item 78: no agent or script may withdraw |
+| WSD-6 | Giving consent over HTTP only on a headless engine over the control socket, by an admin, with a reason (`admin_on_behalf`) | item 76 service-account edge case |
+| WSD-7 | Restricted mode = collection off, gate allows read-only actions and denies risky ones | item 78.3, fail closed |
+| WSD-8 | Withdrawing content capture anonymises prompt and output text since consent unless a legal hold applies (audited as `data.deletion_paused`) | items 78.2 and 81 |
+| WSD-9 | Escalation routing is a pure function shared with the fleet server; the IdP manager is resolved server side | manager field exists only on the server (item 25) |
+| WSD-10 | System-caused failures notify IT only and group into one record per trigger per hour | item 79 edge case |
+| WSD-11 | Personal-mode devices never escalate | the device belongs to the user; v1 |
+| WSD-12 | Escalation messages use the frozen `AlertMessage` through `NotificationChannel`; delivery failure never loses the record | connectors contract; fair process |
+| WSD-13 | Backup = `VACUUM INTO` snapshot plus anchors and config, gzip, AES-256-GCM, data key wrapped by the device key and optionally an RSA recovery key | recovery after device loss |
+| WSD-14 | No human role may delete a backup; only the retention job, never under a hold; refusal audited | item 81 separation of duties |
+| WSD-15 | Restore drill runs in a temp directory and verifies the audit chain with backed-up anchors | item 81.4 |
+| WSD-16 | Audit retention is a signed cut in `ws_d_audit_cuts` (append-only); the verifier accepts a prefix gap only behind a valid cut | Q7 |
+| WSD-17 | Backup schedule `auto` = daily on managed devices, off in personal mode | v1 users see no change |
+| WSD-18 | Fleet delivery uses a persistent outbox with idempotency keys validated against frozen route bodies | offline withdrawal must sync |
+| WSD-19 | Governance UI strings live in `pages/governance-strings.ts` (en complete, hi and kn for the consent screen) | avoids conflicts in the shared catalogue |
+| WSD-20 | Default English notice is a labelled draft (`legal_review: pending`) shown with a banner until reviewed organisation text arrives | lawyer review before GA |
+| WSD-21 | Escalation acknowledge and resolve, holds and backup actions are desktop IPC only; HTTP has read routes only | no control over local HTTP |
