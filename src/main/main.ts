@@ -36,10 +36,13 @@ function showNotification(opts: Electron.NotificationConstructorOptions, onClick
 // so it never collides with the user's running monitor.
 if (process.env.CORTEXTRACE_HOME) app.setPath('userData', join(process.env.CORTEXTRACE_HOME, 'electron'));
 
-if (!app.requestSingleInstanceLock()) {
+// `Cortextrace --quit` asks the running instance to quit cleanly (scripts, installers): closing the window only hides it
+// to the tray. With no instance running, --quit exits without starting one.
+const QUIT_ARG = '--quit';
+if (!app.requestSingleInstanceLock() || process.argv.includes(QUIT_ARG)) {
   app.quit();
 } else {
-  app.on('second-instance', () => showWindow());
+  app.on('second-instance', (_e, argv) => (argv.includes(QUIT_ARG) ? app.quit() : showWindow()));
   app.whenReady().then(boot).catch((e) => {
     dialog.showErrorBox('Cortextrace failed to start', String(e?.stack ?? e));
     app.exit(1);
