@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 // Runtime code that ends up inside the application bundle.
-const bundled = ['zod', 'yaml', 'd3-force', 'd3-dispatch', 'd3-quadtree', 'd3-timer', 'react', 'react-dom', 'scheduler'];
+const bundled = ['zod', 'yaml', 'd3-force', 'd3-dispatch', 'd3-quadtree', 'd3-timer', 'react', 'react-dom', 'scheduler',
+  // WS-A: opt-in local interception CA (main process only) and its dependencies
+  '@peculiar/x509', '@peculiar/utils', '@peculiar/asn1-schema', '@peculiar/asn1-x509', '@peculiar/asn1-x509-attr', '@peculiar/asn1-x509-post-quantum', '@peculiar/asn1-cms', '@peculiar/asn1-csr',
+  '@peculiar/asn1-ecc', '@peculiar/asn1-pkcs9', '@peculiar/asn1-pkcs8', '@peculiar/asn1-pfx', '@peculiar/asn1-rsa', 'tsyringe', 'tslib'];
 const shipped = ['electron'];
 
 function info(name) {

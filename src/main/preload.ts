@@ -21,6 +21,11 @@ contextBridge.exposeInMainWorld('cortex', {
     ipcRenderer.on('gate', h);
     return () => ipcRenderer.removeListener('gate', h);
   },
+  onToast: (fn: (m: unknown) => void) => {
+    const h = (_e: unknown, m: unknown) => fn(m);
+    ipcRenderer.on('toast', h);
+    return () => ipcRenderer.removeListener('toast', h);
+  },
   onNavigate: (fn: (target: unknown) => void) => {
     const h = (_e: unknown, t: unknown) => fn(t);
     ipcRenderer.on('navigate', h);

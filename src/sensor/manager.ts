@@ -48,6 +48,8 @@ export interface SensorDeps {
   dnsObserver?: (name: string, pid: number | null, at: number) => void;
   /** item 69: user-level actions the sensor does not perform itself */
   handlers?: { lock?(message: string | null): Promise<void>; wipeSelective?(): Promise<{ removed: number }> };
+  /** items 75, 76 (WS-D): false while the privacy notice is unacknowledged or consent is withdrawn; the privileged channel then stays closed */
+  consentAllows?: () => boolean;
   clientOptions?: Partial<SensorClientOptions>;
   now?: () => number;
 }
@@ -85,6 +87,7 @@ export class SensorManager extends EventEmitter {
       this.refusedReason = `the privileged sensor is not used in ${trust.mode.replace('_', '-')} mode`;
       return false;
     }
+    if (this.d.consentAllows && !this.d.consentAllows()) { this.refusedReason = 'the consent notice has not been acknowledged on this device (or consent was withdrawn)'; return false; }
     this.refusedReason = null;
     const endpoint = c.sensor.endpoint ?? SENSOR_ENDPOINTS[process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'];
     const cl = new SensorClient({ endpoint, sensorKeys: trust.sensorKeys, deviceId: this.d.deviceId, osUser: trust.osUser, engineVersion: trust.engineVersion, ...this.d.clientOptions });
