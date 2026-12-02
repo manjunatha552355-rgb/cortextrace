@@ -9,6 +9,10 @@ import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
 import { killTree } from '../gate/kill.ts';
+import { startFleetLink, fleetDir } from '../fleet/link.ts';
+import { IntegrityMonitor, verifyManifest, type IntegrityResult } from '../fleet/integrity.ts';
+import { heartbeat, readRestarts } from '../fleet/watchdog.ts';
+import { createPublicKey } from 'node:crypto';
 import { ACTION_TARGET_MAX, actionFromEvent, actionRequestSchema, type ActionInput, type ActionRequest } from '../gate/action.ts';
 import { evaluate, policyMatches, parsePolicies, type GatePolicy } from '../gate/policy.ts';
 import type { Approval } from '../gate/approvals.ts';
@@ -299,6 +303,7 @@ export class Engine extends EventEmitter {
       audit: (a) => { this.audit.append(a); },
       alert: (ruleId, title, reason, severity, sessionId, agentType) => this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType),
       emit: (e) => this.enqueue({ ...e, adapter_id: e.agent_type }),
+      integrityFailure: () => this.selfIntegrity?.failure() ?? null,
       hasApprover: () => this.gateUi.attached,
       onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); },
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
@@ -399,17 +404,65 @@ export class Engine extends EventEmitter {
     every(10_000, () => this.sample());
     every(30_000, () => this.recomputeAgentRisk());
     this.supply.start(every);
-    this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir });
+    this.fleetLink = startFleetLink(this, { dir: fleetDir(this.opts.dataDir), version: VERSION });
+    this.startIntegrity();
+    this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir, fleet: !!this.fleetLink });
   }
 
   /** true from the start of stop(): work deferred from engine events must check it before touching the store */
   stopped = false;
+  fleetLink: ReturnType<typeof startFleetLink> = null;
+  selfIntegrity: IntegrityMonitor | null = null;
+
+  /**
+   * Item 31 (user space): when a managed install ships `<data>/fleet/integrity.json` ({ root, signed manifest, publisher_pem }),
+   * the app files and config.json are checked now and every 10 minutes. A mismatch is a CRITICAL audit entry, alert and
+   * `integrity_failed` event, and the gate refuses risky actions until it is repaired. Personal installs have no such file: unchanged.
+   * The watchdog's restart records (restarts.jsonl, same directory) are audited here too.
+   */
+  private startIntegrity() {
+    const dir = fleetDir(this.opts.dataDir);
+    const sys = { type: 'system' as const, id: 'self-protect', role: null, via: 'engine' };
+    try {
+      const restarts = readRestarts(dir, Number(this.audit.kvGet('watchdog.cursor') ?? 0));
+      for (const r of restarts.entries) this.audit.append({ actor: sys, action: 'protection.engine_restarted', category: 'protection', target: 'engine', reason: String(r.cause ?? r.event), after: { ...r, severity: r.event === 'gave_up' ? 'HIGH' : 'INFO' } });
+      this.audit.kvSet('watchdog.cursor', String(restarts.next));
+    } catch { /* no watchdog records */ }
+    const f = join(dir, 'integrity.json');
+    if (!existsSync(f)) return;
+    try {
+      const cfg = JSON.parse(readFileSync(f, 'utf8')) as { root: string; signed: never; publisher_pem: string };
+      const manifest = verifyManifest(cfg.signed, createPublicKey(cfg.publisher_pem));
+      if (!manifest) throw new Error('the integrity manifest signature is invalid');
+      this.selfIntegrity = new IntegrityMonitor({ root: cfg.root, manifest, configFile: this.config.path, stateFile: join(dir, 'integrity-state.json'), onChange: (r) => this.onIntegrity(r) });
+      this.config.onChange(() => this.selfIntegrity?.rebaselineConfig());
+      this.selfIntegrity.start();
+      const hb = setInterval(() => { try { heartbeat(dir); } catch { /* watchdog dir missing */ } }, 5_000);
+      hb.unref();
+      this.timers.push(hb);
+    } catch (e) {
+      // an unreadable or forged manifest is itself a failed check: fail closed
+      this.selfIntegrity = new IntegrityMonitor({ root: dir, manifest: { version: 1, created_at: 0, files: { 'integrity.json': '0'.repeat(64) } }, onChange: (r) => this.onIntegrity(r) }).start();
+      this.log.error('integrity', 'manifest unusable', { error: (e as Error).message });
+    }
+  }
+
+  private onIntegrity(r: IntegrityResult) {
+    if (this.stopped) return;
+    const sys = { type: 'system' as const, id: 'self-protect', role: null, via: 'engine' };
+    if (r.ok) { this.audit.append({ actor: sys, action: 'integrity.restored', category: 'protection', target: 'engine', after: { severity: 'INFO' } }); return; }
+    this.audit.append({ actor: sys, action: 'integrity.failed', category: 'protection', target: 'engine', reason: r.findings.map((f) => `${f.component}: ${f.detail}`).join('; '), after: { severity: 'CRITICAL', findings: r.findings } });
+    this.raiseSystemAlert('integrity.failed', 'CorteXtrace failed its integrity check', `${r.findings.map((x) => `${x.component} (${x.detail})`).join(', ')}. Risky agent actions are refused until this is repaired.`, 'CRITICAL');
+    for (const x of r.findings) this.enqueue({ event_type: 'integrity_failed', source: 'engine', agent_type: 'cortextrace', adapter_id: 'cortextrace', session_id: null, severity: 'CRITICAL', payload: { component: x.component.slice(0, 64), expected_sha256: x.expected && /^[0-9a-f]{64}$/.test(x.expected) ? x.expected : null, actual_sha256: x.actual && /^[0-9a-f]{64}$/.test(x.actual) ? x.actual : null, detail: x.detail } } as never);
+  }
 
   async stop() {
     this.stopped = true;
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
     this.gate.shutdown();
     await new Promise((r) => setImmediate(r));
+    this.fleetLink?.stop();
+    this.selfIntegrity?.stop();
     // Leases end with the engine: dynamic credentials are revoked at the vault (bounded: a slow vault cannot hold shutdown).
     await Promise.race([this.hub.shutdown().catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]);
     for (const t of this.timers) clearInterval(t);

@@ -127,7 +127,10 @@ export const bundleStatus = bundleSummary.extend({
   stages: z.array(z.strictObject({ percent: z.number().int(), state: z.enum(['pending', 'active', 'done', 'rolled_back']), applied: z.number().int(), pending: z.number().int(), errors: z.number().int() })),
   block_rate: z.number().nonnegative().nullable(), baseline_block_rate: z.number().nonnegative().nullable(),
 });
-export const deviceBundles = z.strictObject({ bundles: z.array(signedEnvelopeSchema).max(64) });
+/** `version` (WSC-18, additive): SHA-256 over the sorted envelope hashes; send it back as `have` with `wait` to long-poll. */
+export const deviceBundles = z.strictObject({ bundles: z.array(signedEnvelopeSchema).max(64), version: sha256.optional() });
+/** WSC-18 (additive): hold the request up to `wait` seconds while the bundle set still equals `have`; answers at once when it differs. */
+export const bundlePollQuery = z.strictObject({ wait: z.coerce.number().int().min(0).max(30).default(0), have: sha256.optional() });
 export const BUNDLE_APPLY_ERRORS = ['signature_invalid', 'sequence_rollback', 'schema_too_new', 'policy_invalid', 'sha256_mismatch', 'expired'] as const;
 export const bundleState = z.strictObject({
   states: z.array(z.strictObject({ bundle_sha256: sha256, sequence: z.number().int().positive(), applied_at: ms.nullable(), error: z.enum(BUNDLE_APPLY_ERRORS).nullable() })).min(1).max(64),
@@ -288,6 +291,19 @@ export const apiKeySchema = z.strictObject({
 export const roleBindingCreate = z.strictObject({ subject: z.string().min(1).max(200).regex(/^(user|group):.+$/), role: z.enum(ROLES), scope: z.strictObject({ type: z.enum(['tenant', 'device_group', 'business_unit']), id: id.nullable() }) });
 export const roleBinding = roleBindingCreate.extend({ binding_id: id, created_by: z.string(), created_at: ms });
 
+// ---------- additive changes after the freeze (decisions WSC-17 to WSC-20) ----------
+/** WSC-17: item 31 uninstall tokens. The token is shown once, stored hashed, valid 30 minutes, for one device, once. */
+export const uninstallTokenIssue = z.strictObject({ reason });
+export const uninstallTokenSchema = z.strictObject({ token: z.string().regex(/^ctu_[A-Za-z0-9_-]{32,128}$/), expires_at: ms });
+export const uninstallTokenConsume = z.strictObject({ token: z.string().min(32).max(256) });
+export const uninstallTokenResult = z.strictObject({ valid: z.literal(true) });
+/** WSC-19: custom and deny roles (item 19). A permission is a route `operationId` a signed-in person may call. */
+export const customRoleCreate = z.strictObject({ name: z.string().min(1).max(64), effect: z.enum(['allow', 'deny']).default('allow'), permissions: z.array(z.string().min(1).max(64)).min(1).max(200) });
+export const customRoleUpdate = z.strictObject({ name: z.string().min(1).max(64).optional(), effect: z.enum(['allow', 'deny']).optional(), permissions: z.array(z.string().min(1).max(64)).min(1).max(200).optional() });
+export const customRoleSchema = z.strictObject({ role_id: id, name: z.string(), effect: z.enum(['allow', 'deny']), permissions: z.array(z.string()), created_by: z.string(), created_at: ms, updated_at: ms });
+/** WSC-21: SAML 2.0 HTTP-POST binding; the IdP posts a form (not JSON) to the assertion consumer service. */
+export const samlAcsForm = z.strictObject({ SAMLResponse: z.string().min(1).max(262_144), RelayState: z.string().max(512).optional() });
+
 // ---------- query (item 21) ----------
 export const eventFilters = z.strictObject({
   agent_types: z.array(z.string().max(64)).max(50).optional(), device_ids: z.array(id).max(500).optional(), user_ids: z.array(id).max(500).optional(),
@@ -347,6 +363,8 @@ export interface FleetRoute {
   idempotency?: 'required' | 'optional';
   step_up?: boolean;
   description?: string;
+  /** body is application/x-www-form-urlencoded (SAML HTTP-POST binding) instead of JSON */
+  form?: boolean;
 }
 
 const R = { admin: ['owner', 'admin'] as Role[], policy: ['owner', 'admin', 'policy_admin'] as Role[], respond: ['owner', 'admin', 'responder'] as Role[], read: ['owner', 'admin', 'policy_admin', 'responder', 'analyst', 'auditor'] as Role[], audit: ['owner', 'admin', 'auditor'] as Role[], approve: ['owner', 'admin', 'responder', 'approver'] as Role[] };
@@ -363,6 +381,7 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/enrol', op: 'enrol', tag: 'enrolment', summary: 'Enrol a device: enrolment token and CSR in, 30-day device certificate out', items: [17], auth: ['none'], roles: [], body: enrolRequest, response: enrolResponse, status: 201, ...write, description: 'Server-authenticated TLS only (the device has no certificate yet). The token is the credential: single or multi-use with a device cap and expiry, bound to a tenant and tags. Rate limited per source address.' },
   { method: 'post', path: '/v2/devices/self/renew', op: 'renewCertificate', tag: 'enrolment', summary: 'Renew the device certificate (from 20 days into its 30)', items: [17], auth: ['device'], roles: [], body: renewRequest, response: certificateResponse, ...write },
   { method: 'get', path: '/v2/devices', op: 'listDevices', tag: 'devices', summary: 'Devices', items: [17, 63], auth: human, roles: R.read, query: deviceListQuery, response: page(deviceSchema) },
+  { method: 'post', path: '/v2/devices/{id}/uninstall-token', op: 'issueUninstallToken', tag: 'devices', summary: 'Issue a one-time uninstall token for one device (30 minutes; shown once)', items: [31], auth: ['user'], roles: R.admin, body: uninstallTokenIssue, response: uninstallTokenSchema, status: 201, step_up: true, ...write },
   { method: 'get', path: '/v2/devices/{id}', op: 'getDevice', tag: 'devices', summary: 'One device', items: [17, 63], auth: human, roles: R.read, response: deviceSchema },
   { method: 'post', path: '/v2/devices/{id}/revoke', op: 'revokeDevice', tag: 'devices', summary: 'Revoke a device certificate (refused within 60 s on every node)', items: [17], auth: human, roles: R.admin, body: z.strictObject({ reason }), response: deviceSchema, ...write },
   // policies
@@ -378,7 +397,8 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/bundles/{id}/rollout', op: 'rolloutBundle', tag: 'bundles', summary: 'Staged rollout (canary percentages, automatic rollback multiplier)', items: [18], auth: human, roles: R.policy, body: rolloutRequest, response: bundleStatus, ...write },
   { method: 'post', path: '/v2/bundles/{id}/rollback', op: 'rollbackBundle', tag: 'bundles', summary: 'Roll back to the previous bundle (re-signed with a higher sequence)', items: [18], auth: human, roles: R.policy, body: z.strictObject({ reason }), response: bundleStatus, ...write },
   { method: 'get', path: '/v2/bundles/{id}/status', op: 'getBundleStatus', tag: 'bundles', summary: 'Rollout progress and per-stage device counts', items: [18], auth: human, roles: R.read, response: bundleStatus },
-  { method: 'get', path: '/v2/devices/self/bundles', op: 'getDeviceBundles', tag: 'device-channel', summary: 'HTTPS fallback of PolicyService.Watch: the signed bundles that apply to this device', items: [18], auth: ['device'], roles: [], response: deviceBundles },
+  { method: 'get', path: '/v2/devices/self/bundles', op: 'getDeviceBundles', tag: 'device-channel', summary: 'HTTPS fallback of PolicyService.Watch: the signed bundles that apply to this device', items: [18], auth: ['device'], roles: [], query: bundlePollQuery, response: deviceBundles },
+  { method: 'post', path: '/v2/devices/self/uninstall-token/consume', op: 'consumeUninstallToken', tag: 'device-channel', summary: 'Present an uninstall token: valid for this device only, once, before it expires', items: [31], auth: ['device'], roles: [], body: uninstallTokenConsume, response: uninstallTokenResult, ...write },
   { method: 'post', path: '/v2/devices/self/bundle-state', op: 'reportBundleState', tag: 'device-channel', summary: 'Report applied bundle hashes and apply errors', items: [18], auth: ['device'], roles: [], body: bundleState, response: null, ...write },
   // commands
   { method: 'post', path: '/v2/commands', op: 'createCommand', tag: 'commands', summary: 'Fleet command: kill, lock, wipe, isolate, release (signed, second approver per TWO_PERSON_COMMANDS and above 10 devices)', items: [4, 69, 70], auth: human, roles: R.respond, body: commandCreate, response: commandSchema, status: 202, step_up: true, ...write },
@@ -423,6 +443,8 @@ export const FLEET_ROUTES: FleetRoute[] = [
   // identity, tenants, keys
   { method: 'get', path: '/v2/auth/oidc/login', op: 'oidcLogin', tag: 'auth', summary: 'Start OIDC (authorization code + PKCE; no implicit flow)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ tenant: id.optional(), return_to: z.string().max(2048).optional() }), response: 'redirect' },
   { method: 'get', path: '/v2/auth/oidc/callback', op: 'oidcCallback', tag: 'auth', summary: 'OIDC redirect URI (exact-match validation)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ code: z.string().max(4096), state: z.string().max(512) }), response: 'redirect' },
+  { method: 'get', path: '/v2/auth/saml/login', op: 'samlLogin', tag: 'auth', summary: 'Start SAML 2.0 sign-in (SP-initiated, HTTP-POST binding)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ tenant: id.optional(), return_to: z.string().max(2048).optional() }), response: 'redirect' },
+  { method: 'post', path: '/v2/auth/saml/acs', op: 'samlAcs', tag: 'auth', summary: 'SAML assertion consumer service (signed assertion required; replay refused)', items: [19], auth: ['none'], roles: [], body: samlAcsForm, form: true, response: 'redirect', idempotency: 'optional' },
   { method: 'post', path: '/v2/auth/switch-tenant', op: 'switchTenant', tag: 'auth', summary: 'Tenant switcher token exchange (audited in both tenants)', items: [20], auth: ['user'], roles: ROLES.slice(), body: switchTenant, response: tokenResponse, idempotency: 'optional' },
   { method: 'get', path: '/v2/me', op: 'getMe', tag: 'auth', summary: 'Roles, permissions and default view of the caller', items: [19, 58], auth: ['user'], roles: ROLES.slice(), response: meSchema },
   { method: 'get', path: '/v2/tenants', op: 'listTenants', tag: 'tenants', summary: 'Tenants (owner only; MSP parents see their children)', items: [20], auth: ['user'], roles: ['owner'], query: pageQuery, response: page(tenantSchema) },
@@ -434,6 +456,11 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/role-bindings', op: 'createRoleBinding', tag: 'auth', summary: 'Bind a role to a user or group, scoped', items: [19], auth: ['user'], roles: R.admin, body: roleBindingCreate, response: roleBinding, status: 201, step_up: true, ...write },
   { method: 'delete', path: '/v2/role-bindings/{id}', op: 'deleteRoleBinding', tag: 'auth', summary: 'Remove a role binding', items: [19], auth: ['user'], roles: R.admin, response: null, ...write },
   // stream
+  { method: 'get', path: '/v2/roles', op: 'listRoles', tag: 'auth', summary: 'Custom and deny roles', items: [19], auth: ['user'], roles: R.admin, query: pageQuery, response: page(customRoleSchema) },
+  { method: 'post', path: '/v2/roles', op: 'createRole', tag: 'auth', summary: 'Create a custom (allow) or deny role from route operations; identity operations are not assignable', items: [19], auth: ['user'], roles: R.admin, body: customRoleCreate, response: customRoleSchema, status: 201, step_up: true, ...write },
+  { method: 'put', path: '/v2/roles/{id}', op: 'updateRole', tag: 'auth', summary: 'Change a custom role (refused when it would leave the tenant without an administrator)', items: [19], auth: ['user'], roles: R.admin, body: customRoleUpdate, response: customRoleSchema, step_up: true, ...write },
+  { method: 'delete', path: '/v2/roles/{id}', op: 'deleteRole', tag: 'auth', summary: 'Delete a custom role; its bindings go with it', items: [19], auth: ['user'], roles: R.admin, response: null, step_up: true, ...write },
+
   { method: 'get', path: '/v2/stream', op: 'stream', tag: 'stream', summary: 'WebSocket upgrade; messages are streamClientMessage / streamServerMessage', items: [3, 53, 56], auth: human, roles: ROLES.slice(), response: null, description: `Topics: ${STREAM_TOPICS.join(', ')}. Server-side filtering per topic; role scoping applies to every message.` },
 ];
 

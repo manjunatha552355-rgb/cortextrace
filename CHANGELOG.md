@@ -39,6 +39,18 @@ See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md);
 - Escalation (item 79): routing, fair-process messages, acknowledgement SLA, exceptions, grouping of system-caused failures.
 - Encrypted backups, off-device replica, restore drills, legal holds and signed audit retention cuts (item 81).
 - Read routes `/api/v2/consents`, `/escalations`, `/backups`, `/legal-holds`, `/audit`, `/consent/notice`, `/consent/history`; Consent and Escalations pages; Settings > Backups. See [docs/GOVERNANCE.md](docs/GOVERNANCE.md).
+## [Unreleased] - WS-C Fleet server
+
+### Added
+- Self-hosted fleet server (`server/`): mutual TLS 1.3 only, internal root and issuing CA, 30-day device certificates renewed from day 20, hashed enrolment tokens, per-device revocation that bites within the 15 s auth cache.
+- Postgres schema with forced row-level security on every tenant table (tested on PGlite), per-tenant data and signing keys, crypto-shredding, MSP child tenants audited on both sides, reversible migrations.
+- Routes for devices, enrolment, policies, signed policy bundles (staged rollout, automatic rollback), fleet commands (kill, lock, wipe, isolate, release with second approver and typed confirmation), ingest (gzip and zstd, de-duplication, quotas), a query API with a cost guard, audit verify and export, the approvals inbox, API keys, role bindings and OIDC sign-in.
+- Endpoint client and agent (`src/fleet/`): `cortextrace engine --enrol`, signed bundle and command verification with rollback and replay protection, event shipping; `cortextrace verify <file>`; config keys `fleet.*`, `kill.fleet_requires_second_approver`, `self_protect.level`.
+- Uninstall tokens and silent-device detection (item 31).
+- Contract additions (decisions WSC-17 to WSC-19, all additive): uninstall-token routes (item 31), bundle long-poll for devices (`?wait=`, `have`, `version`), custom and deny role routes with a last-administrator guard (item 19).
+- SAML 2.0 single sign-on (item 19, WSC-20): SP-initiated, HTTP-POST binding, signed assertion required; unsigned, wrong audience, expired, replayed and signature-wrapped assertions are refused. Uses `@node-saml/node-saml` (devDependency).
+- ClickHouse `EventStore` adapter and `storage.events` backend switch (item 21, WSC-21): daily partitions, TTL from retention, batched inserts, cursor pages, typed query parameters; tested against an in-process fake and, with `CLICKHOUSE_URL`, a real server.
+- Signing keys outside the server (items 18 and 32, WSC-22): `Signer` with local, external-command and AWS KMS (SigV4 over fetch, no SDK) providers; `signing:` config; `signing_keys.provider`/`key_ref` (migration C).
 
 ## [Unreleased] - v2.0 STEP 1 Contracts
 

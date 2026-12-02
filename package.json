@@ -35,6 +35,9 @@
     "e2e": "node scripts/build.mjs && node scripts/e2e.mjs",
     "icons": "electron scripts/icons.cjs",
     "licenses": "node scripts/licenses.mjs",
+    "server": "node server/main.ts",
+    "sbom": "npm sbom --sbom-format cyclonedx > sbom.cdx.json && npm sbom --sbom-format spdx > sbom.spdx.json",
+    "bench:fleet": "node tests/perf/fleet-ingest.bench.ts",
     "contracts:gen": "node scripts/gen-contracts.ts",
     "dist": "node scripts/build.mjs && electron-builder --publish never",
     "dist:win": "node scripts/build.mjs && electron-builder --win --publish never",
@@ -42,9 +45,12 @@
     "dist:linux": "node scripts/build.mjs && electron-builder --linux --publish never"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.0",
+    "@node-saml/node-saml": "^5.2.0",
     "@peculiar/x509": "^3.1.0",
     "@types/d3-force": "^3.0.10",
     "@types/node": "^24.13.5",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
@@ -52,10 +58,13 @@
     "electron": "^44.12.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "pg": "^8.23.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "reflect-metadata": "^0.2.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
+    "xml-crypto": "^6.4.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }
