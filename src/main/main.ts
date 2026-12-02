@@ -15,7 +15,8 @@ import { actionHash } from '../gate/action.ts';
 import { isTrustedRendererUrl } from './trust.ts';
 import { shimCommand } from '../supply/mcp.ts';
 
-const DEV_URL = process.env.CORTEXTRACE_DEV_URL;
+// Dev server only for source runs: a packaged build ignores the variable, so it cannot widen IPC trust or the CSP.
+const DEV_URL = app.isPackaged ? undefined : process.env.CORTEXTRACE_DEV_URL;
 let rt: Runtime | null = null;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
