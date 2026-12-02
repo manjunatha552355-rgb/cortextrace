@@ -231,6 +231,10 @@ CREATE TABLE break_glass (tenant_id text PRIMARY KEY, secret_hash text NOT NULL,
   created_by text NOT NULL, created_at bigint NOT NULL, last_used_at bigint);
 ${IDENTITY_TENANT_TABLES.map(rls).join('\n')}
 `,
+  // ==== WS-C third pass, migration C (items 18, 32): signing keys held outside the server (KMS, HSM, command). ====
+  `
+ALTER TABLE signing_keys ALTER COLUMN private_sealed DROP NOT NULL, ADD COLUMN provider text NOT NULL DEFAULT 'local', ADD COLUMN key_ref text;
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -245,4 +249,7 @@ DELETE FROM ct_migrations WHERE id = 3;`,
   `DROP TABLE IF EXISTS ${IDENTITY_TENANT_TABLES.join(', ')};
 ALTER TABLE users DROP COLUMN IF EXISTS external_id, DROP COLUMN IF EXISTS scim_managed;
 DELETE FROM ct_migrations WHERE id = 4;`,
+  `UPDATE signing_keys SET private_sealed = '' WHERE private_sealed IS NULL;
+ALTER TABLE signing_keys ALTER COLUMN private_sealed SET NOT NULL, DROP COLUMN IF EXISTS provider, DROP COLUMN IF EXISTS key_ref;
+DELETE FROM ct_migrations WHERE id = 5;`,
 ];

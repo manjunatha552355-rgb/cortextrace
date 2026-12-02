@@ -4,7 +4,7 @@
 // 10-minute cancel window during which they are not delivered. Control reaches devices only over the mTLS device channel.
 import { randomBytes } from 'node:crypto';
 import { CRITICAL_COMMANDS, TWO_PERSON_COMMANDS, type CommandType } from '../../src/contracts/fleet.ts';
-import { signEnvelope } from '../../src/fleet/envelope.ts';
+import { signEnvelopeWith } from '../../src/fleet/envelope.ts';
 import { ApiError, notFound, deviceVisibility, reply, type Ctx, type Handler } from '../app.ts';
 import { randomId } from '../crypto.ts';
 import type { Tenancy } from '../tenancy.ts';
@@ -43,12 +43,13 @@ async function queueMessages(q: Q, tenancy: Tenancy, tenantId: string, row: Reco
   for (let i = 0; i < ids.length; i += 200) {
     const chunk = ids.slice(i, i + 200);
     const p: unknown[] = [];
-    const values = chunk.map((deviceId) => {
-      const env = signEnvelope('command', {
-        command_id: row.command_id, tenant_id: tenantId, type: row.type, device_ids: [deviceId], device_tags: [], session_ids: sel.session_ids ?? [], agent_types: sel.agent_types ?? [],
-        params: row.params, issued_by: row.issued_by, approved_by: approvedBy, reason: row.reason, issued_at: now, expires_at: Number(row.expires_at), nonce: randomBytes(16).toString('hex'),
-      }, key.key_id, key.private);
-      p.push(deviceId, 'command', row.command_id, JSON.stringify(env), visibleAt, row.expires_at);
+    // one envelope per device; signed concurrently because an external signer (KMS) answers over the network
+    const envs = await Promise.all(chunk.map((deviceId) => signEnvelopeWith('command', {
+      command_id: row.command_id, tenant_id: tenantId, type: row.type, device_ids: [deviceId], device_tags: [], session_ids: sel.session_ids ?? [], agent_types: sel.agent_types ?? [],
+      params: row.params, issued_by: row.issued_by, approved_by: approvedBy, reason: row.reason, issued_at: now, expires_at: Number(row.expires_at), nonce: randomBytes(16).toString('hex'),
+    }, key)));
+    const values = chunk.map((deviceId, i) => {
+      p.push(deviceId, 'command', row.command_id, JSON.stringify(envs[i]), visibleAt, row.expires_at);
       const b = p.length - 6;
       return `($${b + 1},$${b + 2},$${b + 3},$${b + 4},$${b + 5},$${b + 6})`;
     });

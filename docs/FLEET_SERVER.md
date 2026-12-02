@@ -44,6 +44,18 @@ First start creates the root and issuing CA (keys sealed with the KEK under `dat
 
 `POST /v2/commands` with `type: kill` and a selector. Above 10 devices it needs `typed_confirmation` (the number of devices) and a second approver (`kill.fleet_requires_second_approver`); the approver calls `POST /v2/commands/{id}/approve`. Devices stop the matching sessions through the same code as the local kill switch and report a result per device.
 
+## Signing keys in KMS or an HSM
+
+```yaml
+signing:
+  provider: aws_kms                  # local (default) | command | aws_kms
+  aws_kms: { region: eu-west-1, key_id: "alias/cortextrace-{tenant_id}" }   # Ed25519 key (ECC_NIST_EDWARDS25519); AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN from the environment
+# provider: command
+# command: { path: /usr/local/bin/ct-hsm-sign, args: [--tenant, "{tenant_id}"], env: [HSM_PIN] }   # `<cmd> public-key` and `<cmd> sign` (message on stdin, base64 on stdout)
+```
+
+New tenants (and a rotated key) get their key from the provider; the private key is never stored in Postgres. Every signature is verified against the public key before it is used. To move an existing tenant, rotate its signing key; the old public key stays published so endpoints keep verifying older envelopes. Decision WSC-22.
+
 ## Events in ClickHouse (large installs)
 
 ```yaml
@@ -80,7 +92,7 @@ Register `https://fleet.example.com:8443/v2/auth/saml/acs` as the assertion cons
 
 ## Limits of this build
 
-gRPC streaming, SAML, SCIM, the break-glass account, ClickHouse, Docker Compose and Helm packaging, KMS/HSM key custody, and the uninstall-token routes (contract change request) are not built; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-14) and `docs/V2_MANUAL_CHECKS.md`.
+gRPC streaming is not served (the HTTPS channel with long-poll replaces it, WSC-5, WSC-18). AWS credentials for KMS come from environment variables only. Real ClickHouse, KMS, HSM, SAML IdPs and Helm installs are manual checks; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-22) and `docs/V2_MANUAL_CHECKS.md`.
 
 ## Benchmarks
 

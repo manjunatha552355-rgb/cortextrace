@@ -13,6 +13,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - Contract additions (decisions WSC-17 to WSC-19, all additive): uninstall-token routes (item 31), bundle long-poll for devices (`?wait=`, `have`, `version`), custom and deny role routes with a last-administrator guard (item 19).
 - SAML 2.0 single sign-on (item 19, WSC-20): SP-initiated, HTTP-POST binding, signed assertion required; unsigned, wrong audience, expired, replayed and signature-wrapped assertions are refused. Uses `@node-saml/node-saml` (devDependency).
 - ClickHouse `EventStore` adapter and `storage.events` backend switch (item 21, WSC-21): daily partitions, TTL from retention, batched inserts, cursor pages, typed query parameters; tested against an in-process fake and, with `CLICKHOUSE_URL`, a real server.
+- Signing keys outside the server (items 18 and 32, WSC-22): `Signer` with local, external-command and AWS KMS (SigV4 over fetch, no SDK) providers; `signing:` config; `signing_keys.provider`/`key_ref` (migration C).
 
 ## [Unreleased] - v2.0 STEP 1 Contracts
 

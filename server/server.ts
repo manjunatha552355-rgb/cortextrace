@@ -68,7 +68,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
   });
   if (chCfg) await chFor('_schema')!.ensureSchema(); // fail at start, not on the first batch
   const pki = o.pki ?? await loadOrCreatePki(o.config.tls.cert_file ? null : join(o.config.data_dir, 'ca'), o.kek);
-  const tenancy = new Tenancy(o.kek);
+  const tenancy = new Tenancy(o.kek, { signing: o.config.signing, fetch: o.fetch, now: o.now });
   const app = new FleetApp({ db: o.db, config: o.config, now: o.now, log: o.log });
   app.services.tenancy = tenancy;
   app.services.clickhouse = chFor;

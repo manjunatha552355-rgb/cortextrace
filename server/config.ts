@@ -41,6 +41,19 @@ export const serverConfigSchema = z.strictObject({
     idp_entity_id: z.string().min(1), idp_sso_url: https, idp_cert_pem: z.string().min(1), sp_entity_id: z.string().min(1),
     groups_attribute: z.string().default('groups'), group_roles: z.record(z.string(), z.enum(ROLES)).default({}),
   }).nullable().default(null),
+  /** items 18, 32: where bundle/command signing keys live. `local` = sealed software key (default). Changing it only affects keys made afterwards: rotate to switch a tenant. */
+  signing: z.strictObject({
+    provider: z.enum(['local', 'command', 'aws_kms']).default('local'),
+    /** provider: command. argv = [...args, "public-key" | "sign"]; message on stdin, base64 on stdout (see server/signer.ts) */
+    command: z.strictObject({ path: z.string().min(1), args: z.array(z.string()).default([]), env: z.array(z.string()).default([]), timeout_s: z.number().int().min(1).max(120).default(10) }).nullable().default(null),
+    /** provider: aws_kms. `key_id` may contain {tenant_id} (for example alias/cortextrace-{tenant_id}); credentials from the named env vars */
+    aws_kms: z.strictObject({
+      region: z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/), key_id: z.string().min(1).max(2048),
+      endpoint: z.string().url().nullable().default(null),
+      access_key_id_env: z.string().default('AWS_ACCESS_KEY_ID'), secret_access_key_env: z.string().default('AWS_SECRET_ACCESS_KEY'), session_token_env: z.string().default('AWS_SESSION_TOKEN'),
+    }).nullable().default(null),
+  }).refine((s) => s.provider !== 'command' || s.command, { message: 'signing.provider: command needs signing.command', path: ['command'] })
+    .refine((s) => s.provider !== 'aws_kms' || s.aws_kms, { message: 'signing.provider: aws_kms needs signing.aws_kms', path: ['aws_kms'] }).prefault({}),
   /** item 19: off by default; needs a registered hardware key (WebAuthn) and the recovery secret; every use is CRITICAL */
   break_glass: z.strictObject({
     enabled: z.boolean().default(false), session_minutes: z.number().int().min(5).max(120).default(30),

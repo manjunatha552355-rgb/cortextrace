@@ -8,7 +8,7 @@ import { checkChange, ChangeRefused } from '../../src/core/config.ts';
 import { actionFromEvent, actionRequestSchema } from '../../src/gate/action.ts';
 import { evaluate, parsePolicies, restrictiveness, shadowed, yamlSha256 } from '../../src/gate/policy.ts';
 import { policyBundleSchema } from '../../src/contracts/policy.ts';
-import { signEnvelope } from '../../src/fleet/envelope.ts';
+import { envelopeSha256, signEnvelopeWith } from '../../src/fleet/envelope.ts';
 import { ApiError, notFound, changeCtx, reply, type Ctx, type FleetApp, type Handler } from '../app.ts';
 import { randomId } from '../crypto.ts';
 import type { Tenancy } from '../tenancy.ts';
@@ -205,9 +205,8 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
         notice: null, privileged_mode: null, sections: {},
       };
       // the bundle id is derived from the signed content so it is stable and content-addressed; sequence is part of the content
-      const probe = signEnvelope('policy_bundle', bundleBody, key.key_id, key.private);
-      const bundle = policyBundleSchema.parse({ ...bundleBody, bundle_id: `b_${probe.sha256.slice(0, 20)}` });
-      const env = signEnvelope('policy_bundle', bundle, key.key_id, key.private);
+      const bundle = policyBundleSchema.parse({ ...bundleBody, bundle_id: `b_${envelopeSha256(bundleBody).slice(0, 20)}` });
+      const env = await signEnvelopeWith('policy_bundle', bundle, key);
       await ctx.q(`INSERT INTO bundles (bundle_id, sha256, sequence, scope_type, scope_id, priority, envelope, status, created_by, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'built',$8,$9,$9)`,
         [bundle.bundle_id, env.sha256, seq, b.scope.type, b.scope.id, b.priority, JSON.stringify(env), ctx.principal.id, now]);
       await ctx.audit({ action: 'bundle.built', category: 'policy', target: bundle.bundle_id, subject: `${b.scope.type}:${b.scope.id}`, reason: b.comment, after: { sha256: env.sha256, sequence: seq, policies: pols.length } });

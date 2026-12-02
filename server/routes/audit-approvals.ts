@@ -2,7 +2,7 @@
 import { createHash, randomBytes, sign } from 'node:crypto';
 import { GENESIS_HASH, type AuditEntry } from '../../src/core/schema.ts';
 import { entryHash } from '../../src/storage/audit.ts';
-import { signEnvelope } from '../../src/fleet/envelope.ts';
+import { signEnvelopeWith } from '../../src/fleet/envelope.ts';
 import { ApiError, notFound, reply, type Ctx, type Handler, type Principal } from '../app.ts';
 import type { Tenancy } from '../tenancy.ts';
 import type { Q } from '../db.ts';
@@ -44,7 +44,7 @@ export function auditHandlers(d: { tenancy: Tenancy }): Record<string, Handler> 
       const digest = createHash('sha256').update(lines.join('\n')).digest('hex');
       // the trailer signs the digest of every line above it
       const trailer = { type: 'signature', key_id: key.key_id, alg: 'Ed25519', count: lines.length, sha256: digest, head_hash: rows.at(-1)?.entry.hash ?? GENESIS_HASH,
-        signature: sign(null, Buffer.from(`cortextrace/audit_export/v1\n${digest}`), key.private).toString('base64') };
+        signature: (await key.sign(Buffer.from(`cortextrace/audit_export/v1\n${digest}`))).toString('base64') };
       await ctx.audit({ action: 'audit.exported', category: 'system', target: 'server', after: { from: ctx.query.from, to: ctx.query.to, count: lines.length } });
       ctx.raw = { status: 200, headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' }, body: `${[...lines, JSON.stringify(trailer)].join('\n')}\n` };
       return null;
@@ -97,7 +97,7 @@ export function approvalHandlers(d: { tenancy: Tenancy }): Record<string, Handle
       [row.approval_id, verdict === 'deny' ? 'denied' : 'approved', p.user_id, reason, now]))[0];
     if (!won) throw new ApiError(409, 'conflict', 'someone else decided first');
     const key = await d.tenancy.signingKey(ctx.q, p.tenant_id);
-    const env = signEnvelope('approval_verdict', { approval_id: row.approval_id, device_id: row.device_id, tenant_id: p.tenant_id, verdict, approver: p.user_id, reason, decided_at: now, expires_at: now + 600_000, nonce: randomBytes(16).toString('hex') }, key.key_id, key.private);
+    const env = await signEnvelopeWith('approval_verdict', { approval_id: row.approval_id, device_id: row.device_id, tenant_id: p.tenant_id, verdict, approver: p.user_id, reason, decided_at: now, expires_at: now + 600_000, nonce: randomBytes(16).toString('hex') }, key);
     await ctx.q(`INSERT INTO device_messages (device_id, kind, ref_id, envelope, created_at, expires_at) VALUES ($1,'approval_verdict',$2,$3,$4,$5)`, [row.device_id, row.approval_id, JSON.stringify(env), now, now + 600_000]);
     await ctx.audit({ action: `approval.${verdict === 'deny' ? 'denied' : 'approved'}`, category: 'protection', target: row.approval_id, subject: row.device_id, reason, after: { verdict, severity: row.severity } });
     return approvalView(won, now);

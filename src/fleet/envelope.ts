@@ -4,13 +4,24 @@ import { createHash, createPrivateKey, createPublicKey, sign, verify, type KeyOb
 import { canonical } from '../storage/audit.ts';
 import { signedEnvelopeSchema, signingMessage, type SignedEnvelope, type SignedPayloadType } from '../contracts/policy.ts';
 
+const wrap = (type: SignedPayloadType, bytes: Buffer, keyId: string, sig: Buffer): SignedEnvelope => ({
+  envelope_version: 1, payload_type: type, payload: bytes.toString('base64'), sha256: createHash('sha256').update(bytes).digest('hex'),
+  signature: { alg: 'Ed25519', key_id: keyId, value: sig.toString('base64') },
+});
+
 export function signEnvelope(type: SignedPayloadType, payload: unknown, keyId: string, privateKey: KeyObject): SignedEnvelope {
   const bytes = Buffer.from(canonical(payload), 'utf8');
-  return {
-    envelope_version: 1, payload_type: type, payload: bytes.toString('base64'), sha256: createHash('sha256').update(bytes).digest('hex'),
-    signature: { alg: 'Ed25519', key_id: keyId, value: sign(null, signingMessage(type, bytes), privateKey).toString('base64') },
-  };
+  return wrap(type, bytes, keyId, sign(null, signingMessage(type, bytes), privateKey));
 }
+
+/** Same envelope signed by a key that may live elsewhere (KMS, HSM, command): the server's path (server/signer.ts). */
+export async function signEnvelopeWith(type: SignedPayloadType, payload: unknown, key: { key_id: string; sign(message: Buffer): Promise<Buffer> }): Promise<SignedEnvelope> {
+  const bytes = Buffer.from(canonical(payload), 'utf8');
+  return wrap(type, bytes, key.key_id, await key.sign(signingMessage(type, bytes)));
+}
+
+/** The `sha256` an envelope of this payload will carry (a hash of the content, independent of the signature). */
+export const envelopeSha256 = (payload: unknown) => createHash('sha256').update(Buffer.from(canonical(payload), 'utf8')).digest('hex');
 
 export type OpenResult = { ok: true; payload: unknown; sha256: string } | { ok: false; error: 'signature_invalid' | 'sha256_mismatch' };
 

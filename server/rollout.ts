@@ -2,7 +2,7 @@
 import type { ClickHouseEvents } from './storage/clickhouse-event-store.ts';
 import { createHash } from 'node:crypto';
 import { policyBundleSchema } from '../src/contracts/policy.ts';
-import { signEnvelope } from '../src/fleet/envelope.ts';
+import { envelopeSha256, signEnvelopeWith } from '../src/fleet/envelope.ts';
 import { ApiError } from './app.ts';
 import type { Db, Q } from './db.ts';
 import type { Tenancy } from './tenancy.ts';
@@ -58,9 +58,9 @@ export async function rollbackTo(q: Q, tenancy: Tenancy, tenantId: string, row: 
   const old = JSON.parse(Buffer.from(prev.envelope.payload, 'base64').toString('utf8'));
   const seq = Number((await q<{ n: number }>('SELECT MAX(sequence) + 1 AS n FROM bundles WHERE scope_type = $1 AND scope_id = $2', [row.scope_type, row.scope_id]))[0]!.n);
   const draft = { ...old, sequence: seq, created_at: now, created_by: by, bundle_id: 'pending' };
-  const id = `b_${signEnvelope('policy_bundle', draft, key.key_id, key.private).sha256.slice(0, 20)}`;
+  const id = `b_${envelopeSha256(draft).slice(0, 20)}`;
   const bundle = policyBundleSchema.parse({ ...draft, bundle_id: id });
-  const env = signEnvelope('policy_bundle', bundle, key.key_id, key.private);
+  const env = await signEnvelopeWith('policy_bundle', bundle, key);
   await q(`UPDATE bundles SET status = 'rolled_back', updated_at = $2 WHERE bundle_id = $1`, [row.bundle_id, now]);
   await q(`UPDATE bundles SET status = 'superseded', updated_at = $3 WHERE scope_type = $1 AND scope_id = $2 AND status = 'active'`, [row.scope_type, row.scope_id, now]);
   await q(`INSERT INTO bundles (bundle_id, sha256, sequence, scope_type, scope_id, priority, envelope, status, created_by, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$9)`,

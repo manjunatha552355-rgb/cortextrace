@@ -1,7 +1,17 @@
-# WS-C handoff
+# WS-C handoff (fleet server) - current state
 
-Done: PKI + envelopes, Postgres schema with RLS (PGlite in tests), server pipeline (server/app.ts), routes (devices, identity+OIDC, policy+bundles+rollout, commands, ingest+query, audit, approvals), mTLS listener (server/server.ts), workers (rollout tick, expiry, silent devices), endpoint client/agent/link (src/fleet), enrol and verify CLI, uninstall-token service, artefact verification, docs/FLEET_SERVER.md, decisions WSC-1..16, manual checks, changelog.
+Done: PKI and signed envelopes, Postgres schema with forced RLS (PGlite in tests), request pipeline (server/app.ts), routes (devices, enrolment, identity + OIDC + SAML, policy, bundles, rollout, commands, ingest, query, audit, approvals), mTLS listener (server/server.ts), workers (rollout tick, expiry, silent devices, retention), endpoint client/agent/link/buffer (src/fleet), enrol and verify CLI, docs/FLEET_SERVER.md, decisions WSC-1..22, manual checks, changelog.
 
-Tests: tests/wsc-*.test.ts (fixture in tests/wsc-fixture.ts). Benchmark: npm run bench:fleet.
+Second and third pass, all built and tested:
+- Identity: SCIM 2.0 users and groups, custom and deny roles with CRUD routes and a last-administrator guard (WSC-19), sealed break-glass account with WebAuthn, SAML 2.0 SP login (WSC-20, @node-saml/node-saml), shared sign-in tail with OIDC.
+- Self-protection: signed-manifest integrity monitor, watchdog with heartbeat, offline event buffer.
+- Retention archive (sealed export to the BlobStore, verify, then delete).
+- Uninstall-token routes (WSC-17), bundle long-poll (WSC-18).
+- ClickHouse EventStore and `storage.events` switch (WSC-21), Signer interface with local, command and AWS KMS providers (WSC-22).
+- Packaging: deploy/ (Dockerfile, Compose, Helm chart, example config).
 
-Not built (see decisions WSC-5, 6, 14): gRPC, SAML, SCIM, break-glass, ClickHouse, Compose/Helm, KMS, uninstall-token routes (contract change request), console screens (item 17/18/19/20/21 UI belongs to the console workstream; the data routes exist), consent/escalation/backups/legal-hold/CI-token/integration/stream routes (other workstreams, answer 503).
+Tests: tests/wsc-*.test.ts (fixture tests/wsc-fixture.ts; fakes: tests/clickhouse-fake.ts, tests/kms-fake.ts, tests/saml-idp.ts, tests/signer-command-stub.ts). Benchmark: npm run bench:fleet. The one test skipped by design runs against a real ClickHouse when CLICKHOUSE_URL is set.
+
+Contract changes made after the freeze are all additive and logged: WSC-17 to WSC-20 (routes, schemas, optional `FleetRoute.form`); pins.json and docs/fleet-openapi.json regenerated.
+
+Not built: gRPC streaming (WSC-5); AWS KMS instance-profile/web-identity credentials; ClickHouse archive-before-delete (TTL only); console screens (console workstream); consent, escalation, backups, legal-hold, CI-token, integration callback and stream routes (other workstreams, answer 503). Needing real infrastructure (manual checks): real Postgres, ClickHouse, KMS/HSM, SAML IdPs, SCIM IdP, hardware WebAuthn key, Helm/Compose installs, TPM device keys, platform signing.
