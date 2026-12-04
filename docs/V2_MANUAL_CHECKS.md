@@ -26,6 +26,23 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 
 `npm test` and `npm run e2e` already run on Windows, macOS and Linux in CI (`.github/workflows/ci.yml`).
 
+## WS-G: advanced detection
+
+### Sandbox on Linux (item 39)
+Needs `bwrap`. Run `cortextrace sandbox run --profile standard -- sh -c 'cat ~/.ssh/id_rsa; curl -m 3 https://example.com'`. Pass: both fail (no such file, no network); a write inside the project works. `--profile strict` merges only the files you accept.
+### Sandbox on macOS (item 39)
+Run the same command with `sandbox-exec` present. Pass: `~/.ssh` unreadable, non-proxy hosts unreachable, project writable. Strict mode in a VM (Virtualization framework) is not implemented: check the documented limit.
+### Sandbox on Windows (item 39)
+Automated (tests/wsg-sandbox.test.ts, runs on Windows only): `~/.ssh` denied, project writable, loopback blocked.
+### Canary service callback and DNS (item 38)
+With a real canary service: relay a signed callback to `/api/v2/control/canaries/callback` using `canary-callback.secret`. Pass: CRITICAL alert and audit entry. DNS-lookup triggers need the sensor (M8).
+### Browser extension (item 43)
+Load `extension/` unpacked in Chrome/Edge/Firefox, register `extension/native-host.json` pointing at `cortextrace native-host`. Pass: a Playwright login on a configured sensitive domain is blocked; CDP detection with `chrome --remote-debugging-port=9222` raises browser automation events on each OS.
+### Air-gapped network namespace (item 46)
+`unshare -n` run of `npm test` on Linux. Pass: green; tampered bundle rejected.
+### Rollback on large trees (item 44)
+Snapshot a 2 GB workspace; pass: cap respected (`rollback.max_bytes_per_session`), restore byte-identical. APFS/Btrfs/ReFS copy-on-write snapshots are not used.
+
 ## WS-F: UI screens (items 52 to 61)
 
 These need a person, a screen reader or a real display. Record the date, the build and who ran them.

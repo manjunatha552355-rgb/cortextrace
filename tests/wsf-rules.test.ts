@@ -16,6 +16,8 @@ const DESTRUCTIVE: Record<string, boolean> = {
   // pages from M1 to M5: removals and revocations of secrets, connectors, destinations and rules
   'broker.vault_remove': true, 'redaction.ca_remove': true, 'connector.remove': true, 'siem.remove': true, 'identity.revoke': true,
   'labels.remove': false, 'classification.remove': false, 'llm.remove': false,
+  // WS-G pages (M7): canary removal, budget removal, session resume, restore and sandbox merge
+  'canaries.retire': true, 'budget.remove': true, 'session.resume': false, 'rollback.run': true, 'sandbox.merge': true,
 };
 
 test('destructive IPC calls sit behind the confirmation dialog with a reason (and a typed phrase for the critical ones)', () => {

@@ -5,6 +5,7 @@ import { userInfo } from 'node:os';
 import { gunzip, inflate as inflateFn } from 'node:zlib';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { WSG_ROUTES } from './wsg-routes.ts';
 import { HttpError, VERSION, type Engine } from '../core/engine.ts';
 import { SEVERITIES, EVENT_TYPES, AGENT_EVENT_TYPES, DATA_CLASSES, DECISIONS, type EventType } from '../core/schema.ts';
 import { OPENAPI } from './openapi.ts';
@@ -20,7 +21,7 @@ import { BrokerError } from '../broker/broker.ts';
  */
 type Router = 'meta' | 'ingest' | 'read' | 'control';
 
-interface Route {
+export interface Route {
   method: 'GET' | 'POST';
   pattern: RegExp;
   router: Router;
@@ -163,6 +164,7 @@ export const ROUTES: Route[] = [
       return engine.closeProxySession(decodeURIComponent(params[0]!), b.data.token);
     },
   },
+  ...WSG_ROUTES,
   // ---- secrets broker (item 5) and redaction (item 8) ----
   {
     method: 'POST', pattern: /^\/api\/v2\/broker\/request$/, router: 'ingest', maxBody: 8 * 1024,
