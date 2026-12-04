@@ -6400,7 +6400,7 @@
         ],
         "parameters": [
           {
-            "$ref": "#/components/parameters/IdempotencyKeyOptional"
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
