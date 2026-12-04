@@ -66,6 +66,9 @@
       "name": "tenants"
     },
     {
+      "name": "dashboard"
+    },
+    {
       "name": "stream"
     }
   ],
@@ -9958,17 +9961,25 @@
                             "pattern": "^(user|group):.+$"
                           },
                           "role": {
-                            "type": "string",
-                            "enum": [
-                              "owner",
-                              "admin",
-                              "policy_admin",
-                              "responder",
-                              "analyst",
-                              "approver",
-                              "auditor",
-                              "executive",
-                              "developer"
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "owner",
+                                  "admin",
+                                  "policy_admin",
+                                  "responder",
+                                  "analyst",
+                                  "approver",
+                                  "auditor",
+                                  "executive",
+                                  "developer"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "pattern": "^custom:[A-Za-z0-9._-]{1,120}$"
+                              }
                             ]
                           },
                           "scope": {
@@ -10115,17 +10126,25 @@
                       "pattern": "^(user|group):.+$"
                     },
                     "role": {
-                      "type": "string",
-                      "enum": [
-                        "owner",
-                        "admin",
-                        "policy_admin",
-                        "responder",
-                        "analyst",
-                        "approver",
-                        "auditor",
-                        "executive",
-                        "developer"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "admin",
+                            "policy_admin",
+                            "responder",
+                            "analyst",
+                            "approver",
+                            "auditor",
+                            "executive",
+                            "developer"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^custom:[A-Za-z0-9._-]{1,120}$"
+                        }
                       ]
                     },
                     "scope": {
@@ -10241,17 +10260,25 @@
                     "pattern": "^(user|group):.+$"
                   },
                   "role": {
-                    "type": "string",
-                    "enum": [
-                      "owner",
-                      "admin",
-                      "policy_admin",
-                      "responder",
-                      "analyst",
-                      "approver",
-                      "auditor",
-                      "executive",
-                      "developer"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "owner",
+                          "admin",
+                          "policy_admin",
+                          "responder",
+                          "analyst",
+                          "approver",
+                          "auditor",
+                          "executive",
+                          "developer"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^custom:[A-Za-z0-9._-]{1,120}$"
+                      }
                     ]
                   },
                   "scope": {
@@ -10903,14 +10930,205 @@
         "x-step-up": true
       }
     },
+    "/v2/dashboard/summary": {
+      "get": {
+        "operationId": "getDashboardSummary",
+        "summary": "Fleet counts, pending approvals and alerts by severity (aggregates only; includes the executive role)",
+        "tags": [
+          "dashboard"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Fleet counts, pending approvals and alerts by severity (aggregates only; includes the executive role)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "devices": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "active": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "online": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "silent": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "isolated": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "at_risk": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "no_bundle": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "active",
+                        "online",
+                        "silent",
+                        "isolated",
+                        "at_risk",
+                        "no_bundle"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "approvals": {
+                      "type": "object",
+                      "properties": {
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "waiting_over_15m": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "oldest_at": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "pending",
+                        "waiting_over_15m",
+                        "oldest_at"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "alerts_24h": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "enum": [
+                          "INFO",
+                          "LOW",
+                          "MEDIUM",
+                          "HIGH",
+                          "CRITICAL"
+                        ]
+                      },
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    }
+                  },
+                  "required": [
+                    "generated_at",
+                    "devices",
+                    "approvals",
+                    "alerts_24h"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "openid"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-auth": [
+          "user",
+          "api_key"
+        ],
+        "x-roles": [
+          "owner",
+          "admin",
+          "policy_admin",
+          "responder",
+          "analyst",
+          "auditor",
+          "executive"
+        ],
+        "x-items": [
+          52,
+          58
+        ]
+      }
+    },
     "/v2/stream": {
       "get": {
         "operationId": "stream",
-        "summary": "WebSocket upgrade; messages are streamClientMessage / streamServerMessage",
+        "summary": "Live feed: Server-Sent Events (text/event-stream); each message is a streamServerMessage",
         "tags": [
           "stream"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "topics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
         "responses": {
           "101": {
             "description": "Switching Protocols (WebSocket)"
@@ -10958,7 +11176,7 @@
           53,
           56
         ],
-        "description": "Topics: events, approvals, alerts, incidents, devices, commands, bundles, escalations, posture. Server-side filtering per topic; role scoping applies to every message.",
+        "description": "Topics served: events, alerts (events at MEDIUM and above), approvals; the others in events, approvals, alerts, incidents, devices, commands, bundles, escalations, posture answer 422 until they have a producer. ?topics=a,b picks topics (default: every served topic the caller may read). Role and device scoping apply to every message; a person who may read none gets 403. seq is per connection and gap-free; the connection closes after 10 minutes and the client reconnects (the session is checked again). Clients that cannot stream poll the list routes.",
         "x-websocket": {
           "topics": [
             "events",

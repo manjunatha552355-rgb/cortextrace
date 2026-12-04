@@ -2,6 +2,7 @@
 import { ApiError, notFound, deviceVisibility, type Ctx, type Handler } from '../app.ts';
 import { decodeCursor, encodeCursor, filterSql, pgEventStore } from '../storage/pg-event-store.ts';
 import { touchDevice } from './devices.ts';
+import { SEVERITIES } from '../../src/core/schema.ts';
 import { MAX_ID_PARAM, type ChFilter, type ClickHouseEvents } from '../storage/clickhouse-event-store.ts';
 
 /** The tenant's ClickHouse event store when `storage.events: clickhouse`, else null (Postgres). */
@@ -65,6 +66,17 @@ async function chPage(_ctx: Ctx, ch: ClickHouseEvents, f: ChFilter, cursor: stri
   catch (e) { if ((e as { code?: string }).code === 'bad_request') throw new ApiError(400, 'bad_request', 'invalid cursor'); throw e; }
 }
 
+/** Event counts by severity between `from` and `to` for what the principal may see (aggregate only; the dashboard summary uses it). */
+export async function severityCounts(ctx: Ctx, from: number, to: number): Promise<Record<string, number>> {
+  const out: Record<string, number> = {};
+  const ch = chOf(ctx);
+  if (ch) { for (const b of await ch.groupCount(await chFilter(ctx, {}, from, to), ['severity'])) out[String(b.key.severity)] = (out[String(b.key.severity)] ?? 0) + b.count; return out; }
+  const p: unknown[] = [];
+  const w = where(ctx, {}, from, to, p);
+  for (const r of await ctx.q<{ s: number; n: number }>(`SELECT sev AS s, count(*)::int AS n FROM events ${w.length ? `WHERE ${w.join(' AND ')}` : ''} GROUP BY sev`, p)) out[SEVERITIES[r.s]!] = r.n;
+  return out;
+}
+
 export const ingest: Record<string, Handler> = {
   async ingestEvents(ctx) {
     const p = ctx.principal;
@@ -110,6 +122,8 @@ export const ingest: Record<string, Handler> = {
       await touchDevice(ctx.q, p.device_id, now);
     }
     ctx.app.metrics.ingested += inserted;
+    // live feed (WSC-28): after commit; a redelivered event is published again and the console de-duplicates by event_id
+    ctx.afterCommit(() => { for (const e of ok) { ctx.app.services.publish?.(p.tenant_id, 'events', e); if (SEVERITIES.indexOf(e.severity) >= SEVERITIES.indexOf('MEDIUM')) ctx.app.services.publish?.(p.tenant_id, 'alerts', e); } });
     return { accepted: inserted, duplicates: ok.length - inserted, rejected, acknowledged_seq: ack };
   },
 

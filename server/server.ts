@@ -18,6 +18,9 @@ import { roleHandlers } from './custom-roles.ts';
 import { commandHandlers } from './routes/commands.ts';
 import { ingest } from './routes/ingest.ts';
 import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
+import { dashboardHandlers } from './routes/dashboard.ts';
+import { consentHandlers } from './routes/consent.ts';
+import { registerStream } from './stream.ts';
 import { tickAll } from './rollout.ts';
 import { reseal } from './break-glass.ts';
 import { archiveExpiredEvents, sweepArchive } from './archive.ts';
@@ -86,11 +89,14 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     ...samlHandlers(),
     ...commandHandlers(),
     ...ingest,
+    ...dashboardHandlers,
+    ...consentHandlers,
     ...auditHandlers({ tenancy }),
     ...approvalHandlers({ tenancy }),
   });
 
   registerBundleLongPoll(app);
+  registerStream(app);
 
   const maintain = async (now: number) => {
     await tickAll(o.db, tenancy, now, (t) => app.services.notifyBundles?.(t), chFor);
@@ -177,6 +183,13 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
           const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : v]));
           const r: Req = { method: req.method ?? 'GET', url: req.url ?? '/', headers, body: Buffer.concat(chunks), client_cert_fingerprint: peer?.raw ? certFingerprint(peer.raw) : null, client_cert_authorized: sock.authorized, remote: req.socket.remoteAddress ?? '' };
           const out = await app.handle(r);
+          if (out.stream) {
+            // live response: headers now, chunks as they are published, until the feed ends or the client leaves
+            res.writeHead(out.status, { 'strict-transport-security': 'max-age=63072000; includeSubDomains', 'x-content-type-options': 'nosniff', ...out.headers });
+            const stop = out.stream((c) => { res.write(c); }, () => { res.end(); });
+            res.on('close', stop);
+            return;
+          }
           res.writeHead(out.status, { 'strict-transport-security': 'max-age=63072000; includeSubDomains', 'x-content-type-options': 'nosniff', ...out.headers }).end(out.body);
         });
       });

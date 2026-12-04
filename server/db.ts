@@ -100,7 +100,9 @@ const BASE_TENANT_TABLES = [
 ] as const;
 /** WS-C second pass (migration B): SCIM groups, custom roles, break-glass account. */
 const IDENTITY_TENANT_TABLES = ['scim_groups', 'scim_group_members', 'custom_roles', 'break_glass'] as const;
-export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES] as const;
+/** WSC-30: consent records shipped by devices (item 77), append-only. */
+const CONSENT_TENANT_TABLES = ['consents'] as const;
+export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES, ...CONSENT_TENANT_TABLES] as const;
 
 const rls = (t: string) => `
 ALTER TABLE ${t} ALTER COLUMN tenant_id SET DEFAULT current_setting('app.tenant_id', true);
@@ -235,6 +237,14 @@ ${IDENTITY_TENANT_TABLES.map(rls).join('\n')}
   `
 ALTER TABLE signing_keys ALTER COLUMN private_sealed DROP NOT NULL, ADD COLUMN provider text NOT NULL DEFAULT 'local', ADD COLUMN key_ref text;
 `,
+  // ==== WSC-30, migration D (item 77): consent records from devices, append-only like the audit chain. ====
+  `
+CREATE TABLE consents (tenant_id text NOT NULL, consent_id text NOT NULL, status text NOT NULL, device_id text NOT NULL, user_id text NOT NULL, notice_version text NOT NULL,
+  record jsonb NOT NULL, audit_seq bigint NOT NULL, received_at bigint NOT NULL, PRIMARY KEY (tenant_id, consent_id, status));
+CREATE INDEX consents_user ON consents (tenant_id, user_id, received_at DESC);
+${CONSENT_TENANT_TABLES.map(rls).join('\n')}
+REVOKE UPDATE, DELETE ON consents FROM ct_app;
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -252,4 +262,6 @@ DELETE FROM ct_migrations WHERE id = 4;`,
   `UPDATE signing_keys SET private_sealed = '' WHERE private_sealed IS NULL;
 ALTER TABLE signing_keys ALTER COLUMN private_sealed SET NOT NULL, DROP COLUMN IF EXISTS provider, DROP COLUMN IF EXISTS key_ref;
 DELETE FROM ct_migrations WHERE id = 5;`,
+  `DROP TABLE IF EXISTS ${CONSENT_TENANT_TABLES.join(', ')};
+DELETE FROM ct_migrations WHERE id = 6;`,
 ];
