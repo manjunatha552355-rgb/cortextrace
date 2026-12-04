@@ -1,8 +1,9 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { app, safeStorage, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
 import { deployPackages } from '../integrations/mdm.ts';
 import { listWorkloads } from '../integrations/ci.ts';
 import { join } from 'node:path';
-import { writeFileSync, appendFileSync } from 'node:fs';
+import { writeFileSync, appendFileSync, readFileSync, statSync } from 'node:fs';
 import { startRuntime, type Runtime } from '../runtime.ts';
 import type { StreamBatch } from '../core/engine.ts';
 import { RULES } from '../detection/rules.ts';
@@ -15,6 +16,8 @@ import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
 import { actionHash, actionRequestSchema } from '../gate/action.ts';
 import { isTrustedRendererUrl } from './trust.ts';
+import { CANARY_KINDS } from '../detection/canary.ts';
+import { PROFILES } from '../sandbox/sandbox.ts';
 import { shimCommand } from '../supply/mcp.ts';
 
 // Dev server only for source runs: a packaged build ignores the variable, so it cannot widen IPC trust or the CSP.
@@ -184,6 +187,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   w.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
   w.webContents.on('render-process-gone', (_e, d) => errors.push(`renderer gone: ${d.reason}`));
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
+  progress('window loaded');
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
@@ -209,9 +213,10 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await shot('00-window-minimized');
   w.restore();
   progress('minimized capture ok');
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,endpoint,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,endpoint,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors,canaries,sandbox,usage,behaviour,browser,updates').split(',');
   await wait(2500);
   await shot('00-onboarding');
+  progress('onboarding captured');
   // CORTEXTRACE_E2E_THEME=dark|high-contrast re-runs the a11y checks (contrast) in another theme
   rt!.engine.config.update({ ui: { onboarded: true, ...(process.env.CORTEXTRACE_E2E_THEME ? { theme: process.env.CORTEXTRACE_E2E_THEME as 'dark' } : {}) } });
   w.webContents.reload();
@@ -228,6 +233,9 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await w.webContents.executeJavaScript(`location.hash = '#/${pages[0]}'`);
   for (const t0 = Date.now(); Date.now() - t0 < PAGE_READY_MAX_MS; await wait(100)) { const pr = await w.webContents.executeJavaScript(probeJs); if (!pr.busy && pr.text >= 20) break; }
   let prevPage = pages[0]!.split('?')[0]!;
+  progress('first page ready');
+  // main-process event-loop delay per page: tells a blocked main process apart from a starved renderer
+  const loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable();
   for (const [i, p] of pages.entries()) {
     const samePage = p.split('?')[0] === prevPage; // a tab switch keeps the same <main>
     prevPage = p.split('?')[0]!;
@@ -247,7 +255,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     const a11y = await w.webContents.executeJavaScript('window.__cortexA11y ? window.__cortexA11y() : []');
     results.push({ page: p, text: probe.text, title: probe.title, sidebar: probe.sidebar, ready, ms, a11y });
     await shot(`${String(i + 1).padStart(2, '0')}-${p}`);
-    progress(`page ${p}`);
+    progress(`page ${p} ${ms} ms ready=${ready} main-loop-max=${Math.round(loop.max / 1e6)} ms`); loop.reset();
   }
   // item 57: the incident page for the first real incident, in the same checks
   const firstAlert = rt!.engine.store.listAlerts({ limit: 1 })[0];
@@ -459,6 +467,31 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'egress.enforce': z.object({ accept: z.array(z.object({ scope: z.string().min(1).max(64), host: z.string().min(1).max(253), port: z.number().int().min(1).max(65535), source: z.enum(['learned', 'template']) })).max(2000), reason }),
   'egress.blocked': none,
   'egress.request_access': z.object({ blocked_id: s }),
+  // WS-G
+  baselines: z.object({ scope: s.optional(), prefix: s.optional() }),
+  'anomaly.feedback': z.object({ scope: s, feature: z.string().min(1).max(64), value: s, reason }),
+  canaries: none,
+  'canaries.deploy': z.object({ kinds: z.array(z.enum(CANARY_KINDS)).max(8).optional(), reason }),
+  'canaries.retire': z.object({ reason }),
+  usage: z.object({ group_by: z.enum(['user', 'agent', 'model', 'session', 'day']).optional(), from: n.optional(), to: n.optional() }),
+  budgets: none,
+  'budget.save': z.object({ budget_id: s.optional(), scope_type: z.enum(['user', 'agent', 'team', 'project']), scope_id: z.string().min(1).max(500), period: z.enum(['daily', 'monthly']), limit_usd: z.number().positive().max(1e9), hard_stop: z.boolean(), reason }),
+  'budget.remove': z.object({ budget_id: s, reason }),
+  'session.pause': z.object({ session_id: s, reason }),
+  'session.resume': z.object({ session_id: s, reason }),
+  snapshots: z.object({ session_id: s }),
+  'rollback.plan': z.object({ session_id: s, scope: z.enum(['session', 'point', 'files']), point: n.optional(), files: z.array(z.string().max(4096)).max(10_000).optional() }),
+  'rollback.run': z.object({ session_id: s, scope: z.enum(['session', 'point', 'files']), point: n.optional(), files: z.array(z.string().max(4096)).max(10_000).optional(), reason, confirm: z.literal(true) }),
+  replay: z.object({ session_id: s, after_ts: n.optional(), limit: n.optional() }),
+  'replay.content': z.object({ session_id: s, blob: z.string().length(64), reason }),
+  'sandbox.status': none,
+  'sandbox.run': z.object({ profile: z.enum(PROFILES).optional(), command: z.array(z.string().min(1).max(4096)).min(1).max(64), project: z.string().min(1).max(1024), agent_type: z.string().max(64).regex(/^[a-zA-Z0-9._-]+$/).optional(), reason }),
+  'sandbox.changes': z.object({ run_id: s }),
+  'sandbox.merge': z.object({ run_id: s, accept: z.array(z.string().max(4096)).max(100_000), reason }),
+  'sandbox.stop': z.object({ run_id: s }),
+  'pick.folder': none,
+  'offline.bundles': none,
+  'offline.import': z.object({ reason }),
   // WS-B
   'mcp.list': none, 'mcp.get': z.object({ server_id: s }),
   'mcp.set_status': z.object({ server_id: s, status: z.enum(['allowed', 'blocked', 'pending_review', 'allowed_on_selected']), scope: z.object({ devices: z.array(z.string().max(128)).max(500).optional(), groups: z.array(z.string().max(128)).max(100).optional() }).default({}), reason }),
@@ -653,6 +686,36 @@ function registerIpc() {
     'egress.enforce': ({ accept, reason: r }) => e().enforceEgress(accept, asUser(r)),
     'egress.blocked': () => e().blockedConnections(),
     'egress.request_access': ({ blocked_id }) => e().requestEgressAccess(blocked_id),
+    // ---- WS-G: every state change below is a control action (admin and reason, audited) and exists only here and on the control socket ----
+    baselines: ({ scope, prefix }) => (scope ? e().adv.model.summary(scope) : { scopes: e().adv.model.listScopes(prefix ?? '') }),
+    'anomaly.feedback': ({ scope, feature, value, reason: r }) => e().adv.markExpected(scope, feature, value, asUser(r)),
+    canaries: () => e().adv.canaryList(),
+    'canaries.deploy': ({ kinds, reason: r }) => e().adv.deployCanaries(asUser(r), kinds),
+    'canaries.retire': ({ reason: r }) => e().adv.retireCanaries(asUser(r)),
+    usage: ({ group_by, from, to }) => { const t = to ?? Date.now(), f = from ?? t - 30 * 86400_000; return { group_by: group_by ?? 'agent', from: f, to: t, items: e().adv.usage.summary({ group_by: group_by ?? 'agent', from: f, to: t }), daily: e().adv.usage.daily(f, t), paused: e().adv.pausedSessions() }; },
+    budgets: () => e().adv.usage.budgets().map((b) => ({ ...b, spent_usd: e().adv.usage.spent(b) })),
+    'budget.save': ({ reason: r, ...b }) => e().adv.saveBudget(b, asUser(r)),
+    'budget.remove': ({ budget_id, reason: r }) => e().adv.removeBudget(budget_id, asUser(r)),
+    'session.pause': ({ session_id, reason: r }) => e().adv.pauseSession(session_id, asUser(r)),
+    'session.resume': ({ session_id, reason: r }) => e().adv.resumeSession(session_id, asUser(r)),
+    snapshots: ({ session_id }) => e().adv.snapshots(session_id),
+    'rollback.plan': ({ session_id, scope, point, files }) => e().adv.rollbackPlan(session_id, scope, { point, files }),
+    'rollback.run': ({ session_id, scope, point, files, reason: r }) => e().adv.rollback(session_id, scope, { point, files }, asUser(r)),
+    replay: ({ session_id, after_ts, limit }) => e().adv.replay(session_id, { after_ts, limit }),
+    'replay.content': ({ session_id, blob, reason: r }) => e().adv.replayContent(session_id, blob, asUser(r)),
+    'sandbox.status': () => e().adv.sandboxStatus(),
+    'sandbox.run': ({ reason: r, ...i }) => e().adv.sandboxRun(i, asUser(r)),
+    'sandbox.changes': ({ run_id }) => e().adv.sandboxChanges(run_id),
+    'sandbox.merge': ({ run_id, accept, reason: r }) => e().adv.sandboxMerge(run_id, accept, asUser(r)),
+    'sandbox.stop': ({ run_id }) => e().adv.sandboxStop(run_id),
+    'pick.folder': async () => { const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0] ?? null; },
+    'offline.bundles': () => ({ air_gapped: e().cfg().mode.air_gapped, bundles: e().adv.bundles() }),
+    'offline.import': async ({ reason: r }) => {
+      const pick = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'CorteXtrace bundle', extensions: ['ctbundle', 'json'] }] });
+      if (pick.canceled || !pick.filePaths[0]) return null;
+      if (statSync(pick.filePaths[0]).size > 16 * 1024 * 1024) throw new Error('bundle is too large');
+      return e().adv.importBundle(readFileSync(pick.filePaths[0], 'utf8'), asUser(r));
+    },
     // ---- WS-B (items 9 to 14, 16, 40, 42, 45). State changes are audited in the service; weakenings need an admin and a reason. ----
     'mcp.list': () => e().supply.mcp.list(),
     'mcp.get': ({ server_id }) => { const m = e().supply.mcp; const sv = m.get(server_id); return sv ? { ...sv, tools: m.tools(server_id), manifests: m.manifests(server_id), snapshots: m.snapshots(server_id), verdict: m.shimVerdict(server_id) } : null; },

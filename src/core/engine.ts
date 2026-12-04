@@ -4,7 +4,7 @@ import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } fr
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext, type ReportSchedule } from './config.ts';
+import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, internalHostAllowed, SYSTEM_CHANGE, type Config, type ChangeContext, type ReportSchedule } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
@@ -37,6 +37,7 @@ import { AdapterRegistry, scanMcpConfigs, genericEvent } from '../adapters/regis
 import type { HookContext, HookDecision } from '../adapters/types.ts';
 import { normalizeOtlpLogs, normalizeOtlpMetrics, normalizeOtlpTraces } from '../adapters/otlp.ts';
 import { Detector, summaryOf, effectivePolicies } from '../detection/detector.ts';
+import { Advanced } from './advanced.ts';
 import { computeRisk } from '../detection/risk.ts';
 import { attackIds } from '../detection/mitre.ts';
 import { AlertManager } from '../detection/alerts.ts';
@@ -174,6 +175,8 @@ export class Engine extends EventEmitter {
   readonly metrics = new Metrics();
   readonly registry: AdapterRegistry;
   readonly detector: Detector;
+  /** WS-G: anomaly, canaries, usage, browser automation, rollback snapshots, sandbox */
+  readonly adv: Advanced;
   readonly alerts: AlertManager;
   readonly policies: PolicyStore;
   readonly gate: Gate;
@@ -266,6 +269,7 @@ export class Engine extends EventEmitter {
       if (next !== gateShape) { gateShape = next; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after gate change failed', { error: (e as Error).message }); } }
     });
     this.detector = new Detector(this.store, () => this.cfg());
+    this.adv = new Advanced(this);
     this.policies = new PolicyStore(this.store);
     this.policies.onIntegrityProblem = (m) => this.raiseSystemAlert('policy.integrity', 'Gate policy failed its integrity check', m);
     this.policies.reload();
@@ -337,6 +341,7 @@ export class Engine extends EventEmitter {
       checks: (req, ev) => this.supply.gateChecks(req, ev),
       classify: (req) => this.supply.classify(req),
       decided: (req, r) => this.supply.decided(req, r),
+      extra: (req, ev) => this.adv.gateExtra(req, ev),
     });
   }
 
@@ -519,6 +524,7 @@ export class Engine extends EventEmitter {
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
     this.sensor.stop();
     this.gate.shutdown();
+    this.adv.stopAll();
     await new Promise((r) => setImmediate(r));
     done('gate');
     this.fleetLink?.stop();
@@ -702,6 +708,7 @@ export class Engine extends EventEmitter {
   private buildEvent(p: Pending): { event: AgentEvent; agent: ReturnType<Engine['resolveAgent']> } | null {
     const agent = this.resolveAgent(p);
     const labels = new Set<string>(p.security_labels ?? []);
+    this.adv.labelCanaryKeys(p.payload, labels); // fingerprints of canary keys, computed before redaction
     const extra = compileUserPatterns(this.cfg().privacy.custom_patterns);
     const payload = redactValue(p.payload ?? {}, labels, extra) as Record<string, unknown>;
     const { agent_hint: _h, adapter_id: _a, ...rest } = p;
@@ -842,6 +849,7 @@ export class Engine extends EventEmitter {
       const extra = this.supply.onEvent(e);
       const out = this.detector.analyze(e);
       if (extra.length) out.detections.push(...extra);
+      try { out.detections.push(...this.adv.analyze(e, out.detections)); } catch (err) { this.log.error('detection', 'advanced detection failed', { error: (err as Error).message }); }
       this.exposure(e, out.detections);
       if (out.detections.length) {
         const top = out.detections.reduce((a, b) => (severityRank(b.severity) > severityRank(a.severity) ? b : a));
@@ -980,6 +988,7 @@ export class Engine extends EventEmitter {
   /** Applies the retention settings. A person asking for it (desktop button) is recorded with their reason, even when nothing was old enough to delete. */
   retention(ctx: ChangeContext = SYSTEM_CHANGE) {
     const r = this.cfg().retention;
+    try { this.adv.snaps.gc(); } catch (e) { this.log.warn('rollback', 'snapshot cleanup failed', { error: (e as Error).message }); }
     if (this.gov.backups.held()) {
       // Legal hold (item 81): deletion pauses for the held subjects; on an endpoint that is this device's data.
       this.log.info('storage', 'retention paused by a legal hold');
@@ -1389,12 +1398,15 @@ export class Engine extends EventEmitter {
   }
 
   /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
+  userName() { return userName(); }
+  writeSecret(file: string, content: string) { writeSecretFile(file, content); }
+
   /** Alert raised by engine components (integrations): stored as a detection and processed like any other. */
   systemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType);
   }
 
-  private raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
+  raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     const d: Detection = {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,
       agent_type: agentType, session_id: sessionId, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
@@ -1498,6 +1510,7 @@ export class Engine extends EventEmitter {
     const { survivors } = await killTree(pids, cfg.kill.grace_s * 1000);
     if (survivors.length) this.log.warn('kill', 'processes survived the kill', { sessionId, survivors });
     this.enqueue({ event_type: 'agent_stopped', source: 'engine', agent_type: s.agent_type, adapter_id: s.agent_type, session_id: sessionId, severity: 'MEDIUM', payload: { killed: true, by: ctx.actor.id, reason: ctx.reason, pids, survivors } });
+    this.adv.afterKill(sessionId);
     return { session_id: sessionId, pids, survivors, soft: pids.length === 0 };
   }
 
@@ -1627,6 +1640,8 @@ export class Engine extends EventEmitter {
     const cfg = this.cfg();
     if (!cfg.features.egress) return { allowed: true, reason: 'egress control disabled' };
     if (this.gate.isKilled(sess.session_id)) return { allowed: false, reason: 'this session was killed' };
+    // item 46: in air-gapped mode nothing leaves for the internet, even if an egress rule would allow it
+    if (cfg.mode.air_gapped && !internalHostAllowed(host, cfg.mode.internal_hosts)) return { allowed: false, reason: 'air-gapped mode: only loopback and mode.internal_hosts are reachable' };
     const v = this.egress.check(sess.agent_type, host, port, cfg.egress.mode, cfg.egress.block_doh);
     if (v.doh && !this.dohFlagged.has(`${sess.agent_type}|${host}`)) {
       this.dohFlagged.add(`${sess.agent_type}|${host}`);

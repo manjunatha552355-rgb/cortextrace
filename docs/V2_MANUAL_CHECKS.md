@@ -105,6 +105,22 @@ Install the framework on a lab VM per OS (snapshot first): `Install-Module invok
 | WS-H-35 Enable and disable cycles | per OS VM, 5 times: enable privileged mode for the group, wait for Active, disable, run the uninstall | no residue: no driver (`fltmc`), no extension (`systemextensionsctl list`), no BPF programs (`bpftool prog`), no files under the sensor directories, no nftables table `cortextrace_iso`, no service; every step audited |
 | WS-H-36 Notice before collection | enable privileged mode and watch `GET /api/v2/events?types=sensor_event` while the notice is not yet accepted | no sensor event is stored before the consent record exists; the notice shown names every active capability, and DLP content inspection only after its own tick |
 | WS-H-37 No tamper by the user | as the normal user: stop the service, delete the binary, edit its config, try to unload the driver | all denied; an admin removal without a signed disabling bundle is reported as `protection_disabled` (tamper / process_stopped) |
+## WS-G: advanced detection
+
+### Sandbox on Linux (item 39)
+Needs `bwrap`. Run `cortextrace sandbox run --profile standard -- sh -c 'cat ~/.ssh/id_rsa; curl -m 3 https://example.com'`. Pass: both fail (no such file, no network); a write inside the project works. `--profile strict` merges only the files you accept.
+### Sandbox on macOS (item 39)
+Run the same command with `sandbox-exec` present. Pass: `~/.ssh` unreadable, non-proxy hosts unreachable, project writable. Strict mode in a VM (Virtualization framework) is not implemented: check the documented limit.
+### Sandbox on Windows (item 39)
+Automated (tests/wsg-sandbox.test.ts, runs on Windows only): `~/.ssh` denied, project writable, loopback blocked.
+### Canary service callback and DNS (item 38)
+With a real canary service: relay a signed callback to `/api/v2/control/canaries/callback` using `canary-callback.secret`. Pass: CRITICAL alert and audit entry. DNS-lookup triggers need the sensor (M8).
+### Browser extension (item 43)
+Load `extension/` unpacked in Chrome/Edge/Firefox, register `extension/native-host.json` pointing at `cortextrace native-host`. Pass: a Playwright login on a configured sensitive domain is blocked; CDP detection with `chrome --remote-debugging-port=9222` raises browser automation events on each OS.
+### Air-gapped network namespace (item 46)
+`unshare -n` run of `npm test` on Linux. Pass: green; tampered bundle rejected.
+### Rollback on large trees (item 44)
+Snapshot a 2 GB workspace; pass: cap respected (`rollback.max_bytes_per_session`), restore byte-identical. APFS/Btrfs/ReFS copy-on-write snapshots are not used.
 
 ## WS-F: UI screens (items 52 to 61)
 
