@@ -11166,17 +11166,15 @@
           "policy_admin",
           "responder",
           "analyst",
-          "approver",
           "auditor",
-          "executive",
-          "developer"
+          "approver"
         ],
         "x-items": [
           3,
           53,
           56
         ],
-        "description": "Topics served: events, alerts (events at MEDIUM and above), approvals; the others in events, approvals, alerts, incidents, devices, commands, bundles, escalations, posture answer 422 until they have a producer. ?topics=a,b picks topics (default: every served topic the caller may read). Role and device scoping apply to every message; a person who may read none gets 403. seq is per connection and gap-free; the connection closes after 10 minutes and the client reconnects (the session is checked again). Clients that cannot stream poll the list routes.",
+        "description": "Topics served: events, alerts (events at MEDIUM and above), approvals; the others in events, approvals, alerts, incidents, devices, commands, bundles, escalations, posture answer 422 until they have a producer. ?topics=a,b picks topics (default: every served topic the caller may read). Roles: those that may read events or approvals (an executive and a developer get 403); custom roles cannot hold this route and poll instead. Device scoping applies to every message. seq is per connection and gap-free; the connection closes after 10 minutes and the client reconnects (the session is checked again). Clients that cannot stream poll the list routes.",
         "x-websocket": {
           "topics": [
             "events",
