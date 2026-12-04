@@ -15977,7 +15977,7 @@
     "/v2/auth/oidc/callback": {
       "get": {
         "operationId": "oidcCallback",
-        "summary": "OIDC redirect URI (exact-match validation)",
+        "summary": "OIDC redirect URI (exact-match validation; accepts the extra iss and session_state parameters IdPs add, RFC 9207)",
         "tags": [
           "auth"
         ],
@@ -15985,7 +15985,7 @@
           {
             "name": "code",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "maxLength": 4096
@@ -15998,6 +15998,24 @@
             "schema": {
               "type": "string",
               "maxLength": 512
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "iss",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
             }
           }
         ],
