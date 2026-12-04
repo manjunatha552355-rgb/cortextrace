@@ -66,7 +66,7 @@ export const DESKTOP_NAV: Record<View, NavGroup[]> = {
     { group: 'My device', items: [D.home, D.sessions, D.approvals, D.decisions] },
     { group: 'Access', items: [D.egress, D.health, D.settings] },
   ],
-  executive: [{ group: 'Overview', items: [D.home, D.reports, D.compliance, D.analytics, D.settings] }],
+  executive: [{ group: 'Overview', items: [D.home, D.reports, D.analytics, D.settings] }],
   employee: [{ group: 'You', items: [D.home, D.threats, D.help, D.settings] }],
 };
 
@@ -91,8 +91,8 @@ export const navIds = (nav: NavGroup[]) => nav.flatMap((g) => g.items.map((i) =>
 export const viewAllows = (nav: Record<View, NavGroup[]>, view: View, page: string) => navIds(nav[view]).includes(page);
 /** The minimum role named on a permission-denied page for a page outside the current view. */
 export function requiredRoleFor(page: string): Role {
-  if (['reports', 'compliance'].includes(page)) return 'executive';
+  if (page === 'reports') return 'executive';
   if (['policies', 'gate-policies'].includes(page)) return 'policy_admin';
-  if (['settings', 'onboarding', 'secrets', 'consent', 'devices', 'audit', 'packages', 'classification', 'ai-providers', 'identity', 'notifications', 'siem', 'connectors', 'escalations', 'marketplace'].includes(page)) return 'admin';
+  if (['settings', 'onboarding', 'secrets', 'consent', 'devices', 'audit', 'packages', 'classification', 'ai-providers', 'identity', 'notifications', 'siem', 'connectors', 'escalations', 'marketplace', 'compliance'].includes(page)) return 'admin';
   return 'analyst';
 }
