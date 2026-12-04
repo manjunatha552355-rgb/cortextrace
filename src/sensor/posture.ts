@@ -40,7 +40,8 @@ export function evaluateChecks(os: Os, facts: Facts, cfg: CheckConfig): (CheckRe
 
 // ---------- 72. vulnerability matching ----------
 export interface Software { name: string; version: string | null; ecosystem?: string; kind?: 'app' | 'agent_extension' | 'mcp_package' | 'model_runtime' | 'package'; internet_facing?: boolean; privileged?: boolean }
-export interface Advisory { cve_id: string; name: string; ecosystem?: string; /** [introduced, fixed): fixed null = no fix yet */ ranges: { introduced: string; fixed: string | null }[]; cvss: number; epss: number; kev: boolean }
+export interface Advisory { cve_id: string; name: string; ecosystem?: string; /** [introduced, fixed): fixed null = no fix yet */ ranges: { introduced: string; fixed: string | null; /** inclusive end of the affected range, when the source gives one instead of a fix */ last_affected?: string | null }[]; cvss: number; epss: number; kev: boolean;
+  /** the product mapping was guessed (vendor not known): matches are `possible`, never `confirmed` */ inferred?: boolean }
 export interface VulnFinding { cve_id: string; software: string; version: string | null; cvss: number; epss: number; kev: boolean; confidence: 'confirmed' | 'possible'; priority: number; badges: ('Exploited' | 'Critical')[]; fixed_version: string | null; remediation: string; status: 'open' }
 
 const nums = (v: string) => (/^v?\d+(\.\d+)*([-+].*)?$/.test(v.trim()) ? v.trim().replace(/^v/, '').split(/[-+]/)[0]!.split('.').map(Number) : null);
@@ -63,8 +64,10 @@ export function matchVulns(inv: readonly Software[], adv: readonly Advisory[]): 
       if (a.name.toLowerCase() !== s.name.toLowerCase() || (a.ecosystem && s.ecosystem && a.ecosystem !== s.ecosystem)) continue;
       const hits = a.ranges.map((r) => {
         if (!s.version || !nums(s.version)) return { match: true, confidence: 'possible' as const, fixed: r.fixed };
-        const lo = cmpVersion(s.version, r.introduced), hi = r.fixed === null ? -1 : cmpVersion(s.version, r.fixed);
-        return { match: lo !== null && hi !== null && lo >= 0 && hi < 0, confidence: 'confirmed' as const, fixed: r.fixed };
+        const lo = cmpVersion(s.version, r.introduced);
+        const hi = r.last_affected != null ? cmpVersion(s.version, r.last_affected) : r.fixed === null ? -1 : cmpVersion(s.version, r.fixed);
+        const inRange = lo !== null && hi !== null && lo >= 0 && (r.last_affected != null ? hi <= 0 : hi < 0);
+        return { match: inRange, confidence: (a.inferred ? 'possible' : 'confirmed') as 'confirmed' | 'possible', fixed: r.fixed };
       }).find((h) => h.match);
       if (!hits) continue;
       const exposure = (s.internet_facing ? 15 : 0) + (s.privileged ? 10 : 0);

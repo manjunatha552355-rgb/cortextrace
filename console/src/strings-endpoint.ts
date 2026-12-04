@@ -124,6 +124,10 @@ export const ENDPOINT_STRINGS = {
   'ep.vuln.import_json': 'Bundle (JSON with advisories and, optionally, kev_cves)', 'ep.vuln.import_file': 'Load from a file',
   'ep.vuln.import_bad': 'The text is not a valid advisory bundle: {why}.', 'ep.vuln.imported': 'Imported {n} advisories; {m} marked as exploited; {d} devices matched again.',
   'ep.vuln.no_fix': 'No fix published',
+  'ep.vuln.feeds.title': 'Advisory sources', 'ep.vuln.feeds.held': '{n} advisories held for this tenant.',
+  'ep.vuln.feeds.off': 'Off. Import a bundle, or ask an admin to turn this source on in the server settings.', 'ep.vuln.feeds.never': 'On, has not run yet.',
+  'ep.vuln.feeds.ok': 'Last ran {time}: {n} advisories.', 'ep.vuln.feeds.errors': '{n} problems on the last run: {first}',
+  'ep.vuln.feeds.name.kev': 'CISA exploited list', 'ep.vuln.feeds.name.nvd': 'NVD', 'ep.vuln.feeds.name.osv': 'OSV', 'ep.vuln.feeds.name.epss': 'EPSS scores',
   // browser extensions
   'ep.ext.title': 'Browser extensions', 'ep.ext.sub': 'Extensions found on devices, with the risk the sensor scored. Blocking sends a browser policy in the next signed bundle.',
   'ep.ext.empty.title': 'No browser extensions are reported',

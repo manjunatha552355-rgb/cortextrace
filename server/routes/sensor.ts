@@ -8,6 +8,7 @@ import { ApiError, notFound, deviceVisibility, reply, type Ctx, type Handler } f
 import { randomId, sha256 } from '../crypto.ts';
 import type { Q } from '../db.ts';
 import { loadDevice } from './devices.ts';
+import { readFeedStatus } from '../feeds.ts';
 import { createCommand } from './commands.ts';
 import { CHECKS, healthScore, isStale, matchVulns, scoreExtension, type Advisory, type Extension, type Software } from '../../src/sensor/posture.ts';
 import { ALLOW_ONLY_MIN_AUDIT_MS } from '../../src/sensor/controls.ts';
@@ -448,6 +449,14 @@ export function sensorHandlers(): Record<string, Handler> {
       if (q.cve) add('upper(i.data->>\'cve_id\') = ?', q.cve.toUpperCase());
       const r = await listItems(ctx, 'vuln', { where, params, keyset: false, order: `(i.data->>'priority')::float DESC, i.device_id, i.key` }, q.limit ?? 100, q.cursor);
       return { items: r.items.map((x) => ({ device_id: x.device_id, hostname: x.hostname, software: x.data.software, version: x.data.version ?? null, cve_id: x.data.cve_id, cvss: x.data.cvss, epss: x.data.epss, kev: !!x.data.kev, confidence: x.data.confidence, priority: x.data.priority, badges: x.data.badges ?? [], fixed_version: x.data.fixed_version ?? null, remediation: x.data.remediation, status: x.data.status })), next_cursor: r.next_cursor };
+    },
+    async getFeedStatus(ctx) {
+      const vf = ctx.app.config.vulnerability_feeds, st = await readFeedStatus(ctx.q);
+      const on: Record<string, boolean> = { kev: vf.kev.enabled, nvd: vf.nvd.enabled, osv: vf.osv.enabled, epss: vf.epss.enabled };
+      return {
+        sources: (['kev', 'nvd', 'osv', 'epss'] as const).map((s) => { const x = st.find((y) => y.source === s); return { source: s, enabled: on[s]!, last_at: x?.at ?? null, advisories: x?.advisories ?? 0, errors: x?.errors ?? [] }; }),
+        advisories_held: Number((await ctx.q<{ n: number }>('SELECT count(*)::int AS n FROM sensor_advisories'))[0]!.n),
+      };
     },
     async importAdvisories(ctx) {
       const b = ctx.body, now = ctx.app.now();

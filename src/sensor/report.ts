@@ -29,8 +29,9 @@ export function inventory(db: DatabaseSync, deviceId: string): NonNullable<Senso
   const ifaces = Object.values(networkInterfaces()).flat().filter((i): i is NonNullable<typeof i> => !!i && !i.internal);
   let software: NonNullable<SensorStateReport['inventory']>['software'] = [];
   try {
-    const rows = db.prepare('SELECT kind, name, version FROM wse_inventory_items WHERE device_id = ? ORDER BY name LIMIT 2000').all(deviceId) as Row[];
-    software = rows.map((r) => ({ name: String(r.name).slice(0, 200), version: r.version == null ? null : String(r.version).slice(0, 64), kind: KIND[String(r.kind)] ?? 'app' }));
+    const rows = db.prepare('SELECT kind, name, vendor, version FROM wse_inventory_items WHERE device_id = ? ORDER BY name LIMIT 2000').all(deviceId) as Row[];
+    // packages are named `py:name` or `npm:name` by the inventory: that is the ecosystem OSV needs
+    software = rows.map((r) => { const n = String(r.name); const eco = n.startsWith('py:') ? 'PyPI' : n.startsWith('npm:') ? 'npm' : undefined; return { name: n.slice(0, 200), ...(r.vendor ? { vendor: String(r.vendor).slice(0, 100) } : {}), version: r.version == null ? null : String(r.version).slice(0, 64), kind: KIND[String(r.kind)] ?? 'app', ...(eco ? { ecosystem: eco } : {}) }; });
   } catch { /* the inventory table is created by WS-E migrations; an older database has none */ }
   let user = '';
   try { user = userInfo().username; } catch { /* no passwd entry (containers) */ }

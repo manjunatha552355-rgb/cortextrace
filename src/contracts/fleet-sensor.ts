@@ -22,7 +22,7 @@ export const inventoryReport = z.strictObject({
   hardware: z.strictObject({ model: text(200).nullable(), cpu: text(200).nullable(), cpu_cores: int.nullable(), ram_mb: int.nullable(), disk_gb: int.nullable(), serial_sha256: sha256.nullable() }),
   os: z.strictObject({ name: text(100), version: text(64), build: text(64).nullable(), last_boot: ms.nullable() }),
   users: z.array(text(200)).max(50), ips: z.array(text(64)).max(32), macs: z.array(text(32)).max(32), security_products: z.array(text(100)).max(20),
-  software: z.array(z.strictObject({ name: z.string().min(1).max(200), version: text(64).nullable(), kind: z.enum(SOFTWARE_KINDS).optional(), ecosystem: text(32).optional(), internet_facing: z.boolean().optional(), privileged: z.boolean().optional() })).max(2000),
+  software: z.array(z.strictObject({ name: z.string().min(1).max(200), vendor: text(100).nullable().optional(), version: text(64).nullable(), kind: z.enum(SOFTWARE_KINDS).optional(), ecosystem: text(32).optional(), internet_facing: z.boolean().optional(), privileged: z.boolean().optional() })).max(2000),
 });
 export const sensorStatusReport = z.strictObject({
   status: z.enum(SENSOR_STATUSES), version: text(32).nullable(), active: z.array(cap).max(5), missing_approvals: z.array(z.strictObject({ approval: text(64), detail: text(500) })).max(16),
@@ -132,9 +132,13 @@ export const vulnQuery = z.strictObject({
 export const advisoryImport = z.strictObject({
   advisories: z.array(z.strictObject({
     cve_id: z.string().regex(/^[A-Za-z0-9-]{3,40}$/), name: z.string().min(1).max(200), ecosystem: z.string().max(32).optional(),
-    ranges: z.array(z.strictObject({ introduced: z.string().max(64), fixed: z.string().max(64).nullable() })).min(1).max(20), cvss: z.number().min(0).max(10), epss: z.number().min(0).max(1), kev: z.boolean(),
+    ranges: z.array(z.strictObject({ introduced: z.string().max(64), fixed: z.string().max(64).nullable(), last_affected: z.string().max(64).nullable().optional() })).min(1).max(20), cvss: z.number().min(0).max(10), epss: z.number().min(0).max(1), kev: z.boolean(), inferred: z.boolean().optional(),
   })).max(5000),
   kev_cves: z.array(z.string().regex(/^[A-Za-z0-9-]{3,40}$/)).max(5000).default([]), reason: sensorReason,
+});
+export const feedStatusView = z.strictObject({
+  sources: z.array(z.strictObject({ source: z.enum(['kev', 'nvd', 'osv', 'epss']), enabled: z.boolean(), last_at: ms.nullable(), advisories: int, errors: z.array(z.string().max(400)).max(20) })),
+  advisories_held: int,
 });
 export const advisoryImportResult = z.strictObject({ imported: int, kev_marked: int, devices_rescanned: int });
 

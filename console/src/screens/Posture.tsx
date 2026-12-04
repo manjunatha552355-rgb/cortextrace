@@ -1,6 +1,7 @@
 // Vulnerabilities (item 72), browser extensions (item 73) and fleet compliance (item 64). Findings come from what devices
 // report and from advisories the admin imported; a possible match (imprecise version) is labelled, never shown as confirmed.
 import { useMemo, useState } from 'react';
+import { Card } from '../../../src/renderer/ui/components.tsx';
 import { ct, type ConsoleKey } from '../strings.ts';
 import { get, pageOf, post, allPages } from '../api.ts';
 import { useApp } from '../app-context.tsx';
@@ -9,6 +10,7 @@ import { navigate } from '../router.ts';
 import { can } from '../vm/permissions.ts';
 import { ApiFailure } from '../vm/errors.ts';
 import type { BrowserExtension, ChecksSummary, Vuln } from '../types.ts';
+import { relTime } from '../vm/format.ts';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { Field, PageHeader, Pill, StateView, failureState, Skeleton } from '../components/common.tsx';
 import { DataList, type Col } from '../components/DataList.tsx';
@@ -77,9 +79,28 @@ export function Vulnerabilities() {
           load={async () => ({ items: groupBy(await allPages(pageOf<Vuln>('/v2/vulnerabilities', { kev }), 20), by), next_cursor: null })}
           empty={{ title: ct('ep.vuln.empty.title'), cta: { label: ct('ep.cta.devices'), onClick: () => navigate('/devices') } }} toolbar={<Toolbar kev={kev} setKev={setKev} by={by} setBy={setBy} />} />
       )}
+      <Feeds key={rev} />
       <p className="muted">{ct('ep.vuln.empty_hint')}</p>
       {importing && <ImportDialog onClose={() => setImporting(false)} onDone={(m) => { setNote(m); setRev((n) => n + 1); }} />}
     </>
+  );
+}
+type FeedStatus = { sources: { source: 'kev' | 'nvd' | 'osv' | 'epss'; enabled: boolean; last_at: number | null; advisories: number; errors: string[] }[]; advisories_held: number };
+/** Which advisory sources are on, when each last ran and what failed: a failed pull is shown, never hidden. */
+function Feeds() {
+  const q = useAsync(() => get<FeedStatus>('/v2/vulnerabilities/feeds'), []);
+  if (!q.data) return null;
+  return (
+    <Card title={ct('ep.vuln.feeds.title')} sub={ct('ep.vuln.feeds.held', { n: q.data.advisories_held })}>
+      <ul className="checks">
+        {q.data.sources.map((s) => (
+          <li key={s.source}><strong>{ct(`ep.vuln.feeds.name.${s.source}` as ConsoleKey)}</strong>{' '}
+            {!s.enabled ? <span className="muted">{ct('ep.vuln.feeds.off')}</span> : s.last_at == null ? <span className="muted">{ct('ep.vuln.feeds.never')}</span> : <span>{ct('ep.vuln.feeds.ok', { time: relTime(s.last_at, Date.now()), n: s.advisories })}</span>}
+            {s.errors.length > 0 && <Pill tone="bad">{ct('ep.vuln.feeds.errors', { n: s.errors.length, first: s.errors[0]! })}</Pill>}
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 function Toolbar({ kev, setKev, by, setBy }: { kev: string; setKev: (v: string) => void; by: string; setBy: (v: 'none' | 'cve' | 'device') => void }) {

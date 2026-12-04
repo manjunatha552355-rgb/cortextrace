@@ -70,7 +70,7 @@ Every DNS lookup the sensor reports calls `engine.canaryDns(host, pid, at)`. The
 
 ## Not built here
 
-Live NVD and OSV feed pulls (the advisory import and the daily CISA KEV sync are built) and everything native: the sensor binaries, the signed driver and the sensor-side restore of quarantined files and the ransomware cache. See decisions WSH-24 to WSH-27 in `docs/V2_DECISIONS.md`; WSH-17 is superseded.
+Everything native: the sensor binaries, the signed driver and the sensor-side restore of quarantined files and the ransomware cache. See decisions WSH-24 to WSH-27 in `docs/V2_DECISIONS.md`; WSH-17 is superseded.
 
 ## Fleet side (WSH-24 to WSH-27)
 

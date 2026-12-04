@@ -4992,6 +4992,17 @@
                               "minLength": 1,
                               "maxLength": 200
                             },
+                            "vendor": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "maxLength": 100
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "version": {
                               "anyOf": [
                                 {
@@ -5646,6 +5657,17 @@
                                     "type": "string",
                                     "minLength": 1,
                                     "maxLength": 200
+                                  },
+                                  "vendor": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "maxLength": 100
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
                                   },
                                   "version": {
                                     "anyOf": [
@@ -10806,6 +10828,17 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "last_affected": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 64
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
                               }
                             },
                             "required": [
@@ -10826,6 +10859,9 @@
                           "maximum": 1
                         },
                         "kev": {
+                          "type": "boolean"
+                        },
+                        "inferred": {
                           "type": "boolean"
                         }
                       },
@@ -10864,6 +10900,135 @@
             }
           }
         }
+      }
+    },
+    "/v2/vulnerabilities/feeds": {
+      "get": {
+        "operationId": "getFeedStatus",
+        "summary": "Advisory feed sources: which are on, when each last ran, and what failed",
+        "tags": [
+          "sensor"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Advisory feed sources: which are on, when each last ran, and what failed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sources": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "source": {
+                            "type": "string",
+                            "enum": [
+                              "kev",
+                              "nvd",
+                              "osv",
+                              "epss"
+                            ]
+                          },
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "last_at": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "advisories": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "errors": {
+                            "maxItems": 20,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 400
+                            }
+                          }
+                        },
+                        "required": [
+                          "source",
+                          "enabled",
+                          "last_at",
+                          "advisories",
+                          "errors"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "advisories_held": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "sources",
+                    "advisories_held"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "openid"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-auth": [
+          "user",
+          "api_key"
+        ],
+        "x-roles": [
+          "owner",
+          "admin",
+          "policy_admin",
+          "responder",
+          "analyst",
+          "auditor"
+        ],
+        "x-items": [
+          72
+        ]
       }
     },
     "/v2/browser-extensions": {
