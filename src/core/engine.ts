@@ -55,6 +55,7 @@ import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.
 import { SensorManager } from '../sensor/manager.ts';
 import { loadSensorTrust } from '../sensor/trust.ts';
 import { buildSensorReport } from '../sensor/report.ts';
+import { HookIntegrity } from './hook-integrity.ts';
 import { SupplyService } from '../supply/service.ts';
 import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 import { Governance, type GovernanceOptions } from '../governance/service.ts';
@@ -305,8 +306,14 @@ export class Engine extends EventEmitter {
       deviceId: this.deviceId, cfg: () => this.cfg(), enqueue: (e) => this.enqueue(e), audit: (a) => this.audit.append(a),
       alert: (id, title, reason, sev) => this.raiseSystemAlert(id, title, reason, sev, null, 'device'), stopped: () => this.stopped, db: this.store.db,
       dnsObserver: (h, pid, at) => this.canaryDns?.(h, pid, at),
+      fileObserver: (p, pid) => this.hookIntegrity.onFileActivity(p, pid),
       consentAllows: () => this.gov.gateRestriction() === null,
       handlers: { wipeSelective: async () => { const r = this.gov.consent.wipeWorkProfile(); if (r.held) throw new Error('a legal hold pauses the wipe'); return { removed: r.deleted }; } },
+    });
+    this.hookIntegrity = new HookIntegrity({
+      adapters: () => this.registry.all(), home: () => this.home, audit: (a) => this.audit.append(a), stopped: () => this.stopped,
+      emit: (e) => this.enqueue({ ...e, adapter_id: 'cortextrace' }), alert: (id, title, reason) => this.raiseSystemAlert(id, title, reason, 'CRITICAL'),
+      escalate: (detail) => { if (this.cfg().consent.device_mode !== 'personal') this.gov.escalations.raise({ trigger: 'protection_disabled', user_id: this.gov.userId, device_id: this.deviceId, caused_by: 'unknown', detail }); },
     });
     this.alerts = new AlertManager(this.store, () => this.cfg(), this.log, join(opts.dataDir, 'alerts.jsonl'), (a, d) => {
       this.opts.notify?.(a, d);
@@ -425,6 +432,9 @@ export class Engine extends EventEmitter {
     };
     this.discoverInstalled();
     this.refreshHooks();
+    // item 31: hooks removed or altered by anything but CorteXtrace are a CRITICAL protection_disabled (also checked on the sensor's file events)
+    this.hookIntegrity.rebaseline();
+    every(15_000, () => this.hookIntegrity.check());
     void this.hub.broker.sweep().catch((e) => this.log.warn('broker', 'startup lease sweep failed', { error: (e as Error).message }));
     try { this.hub.scanRawKeys(); } catch (e) { this.log.warn('broker', 'raw-key scan failed', { error: (e as Error).message }); }
     every(this.cfg().broker.health_interval_s * 1000, () => void this.hub.broker.healthCheck().catch(() => {}));
@@ -475,6 +485,9 @@ export class Engine extends EventEmitter {
     if (this.stopped || this.cfg().consent.device_mode !== 'managed' || this.gov.gateRestriction() !== null) return null;
     return buildSensorReport({ db: this.store.db, deviceId: this.deviceId, status: this.sensor.status(), withInventory: true });
   }
+
+  /** item 31: notices hook entries removed or altered outside CorteXtrace */
+  readonly hookIntegrity: HookIntegrity;
 
   /** true from the start of stop(): work deferred from engine events must check it before touching the store */
   stopped = false;
@@ -1263,6 +1276,8 @@ export class Engine extends EventEmitter {
     }
     const r = install ? a.install(integrationId, this.home, this.hookContext()) : a.uninstall(integrationId, this.home);
     this.log.info('integrations', `${install ? 'install' : 'uninstall'} ${adapterId}/${integrationId}`, { file: r.file, backup: r.backup, ok: r.ok });
+    // our own audited change is the new expected state, so it is never flagged as tampering
+    this.hookIntegrity.rebaseline();
     this.audit.append({
       actor: ctx.actor, action: install ? 'integration.installed' : 'integration.removed', category: install ? 'system' : 'protection',
       target: `${adapterId}/${integrationId}`, subject: adapterId, after: { file: r.file, backup: r.backup, ok: r.ok }, reason: ctx.reason ?? null,
@@ -1295,6 +1310,8 @@ export class Engine extends EventEmitter {
         });
       }
     }
+    // a refresh rewrites our own entries (audited above): that is the new expected state
+    this.hookIntegrity?.rebaseline();
   }
 
   // ---------- governance (items 28, 34, 80) ----------

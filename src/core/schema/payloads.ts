@@ -160,6 +160,8 @@ export const PAYLOAD_SCHEMAS = {
     component: z.enum(['gate', 'egress', 'sensor', 'hooks', 'monitoring', 'audit', 'app']),
     route: z.enum(['setting', 'tamper', 'uninstall', 'process_stopped', 'hooks_removed', 'proxy_bypassed', 'heartbeat_lost']),
     by: z.enum(['user', 'admin', 'system', 'unknown']), audit_seq: z.number().int().positive().nullable(),
+    /** hooks_removed (WSH-30): the config file that changed, what happened to it and, when the sensor saw it, the process */
+    file: z.string().max(4096).optional(), change: z.enum(['removed', 'altered']).optional(), pid: z.number().int().optional(), process_name: z.string().max(200).optional(),
   }),
   /** item 31 */
   integrity_failed: z.strictObject({ component: z.string().max(64), expected_sha256: sha256.nullable(), actual_sha256: sha256.nullable(), detail: short }),

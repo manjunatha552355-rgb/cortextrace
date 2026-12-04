@@ -47,6 +47,8 @@ export interface SensorDeps {
   db: DatabaseSync;
   /** item 38 (WS-G): called for every DNS lookup the sensor reports, so a lookup of a canary hostname can trigger */
   dnsObserver?: (name: string, pid: number | null, at: number) => void;
+  /** every file_activity the sensor reports (hook integrity watches agent config paths) */
+  fileObserver?: (path: string, pid: number | null, op: string) => void;
   /** item 69: user-level actions the sensor does not perform itself */
   handlers?: { lock?(message: string | null): Promise<void>; wipeSelective?(): Promise<{ removed: number }> };
   /** items 75, 76 (WS-D): false while the privacy notice is unacknowledged or consent is withdrawn; the privileged channel then stays closed */
@@ -201,6 +203,7 @@ export class SensorManager extends EventEmitter {
     // detail rows (quarantine, mail verdicts, extensions) stay in the local tables and travel in the device report, not as events
     if ((RECORD_KINDS as readonly string[]).includes(kind)) { recordSensorRows(this.d.db, this.d.deviceId, kind, body, ev.observed_at_ms); return; }
     if (kind === 'ransomware_signal') recordSensorRows(this.d.db, this.d.deviceId, kind, body, ev.observed_at_ms);
+    if (kind === 'file_activity') this.d.fileObserver?.(String(body.path ?? ''), typeof body.pid === 'number' ? body.pid : null, String(body.op ?? ''));
     if (kind === 'dns_query') this.d.dnsObserver?.(String(body.name ?? ''), typeof body.pid === 'number' ? body.pid : null, ev.observed_at_ms);
     const out = toEngineEvent(ev);
     // item 67: a child of a flagged mail attachment is watched closely
