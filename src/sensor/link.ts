@@ -8,7 +8,7 @@ import type { SensorEventFrame, TelemetryKind } from './types.ts';
 const SOURCE: Record<TelemetryKind, Source> = {
   process_start: 'process', process_exit: 'process', image_load: 'process', privilege_change: 'process', script_activity: 'process', app_control: 'process',
   file_activity: 'filesystem', ransomware_signal: 'filesystem', registry_change: 'config',
-  network_connect: 'network', dns_query: 'network', dlp: 'engine', posture_check: 'engine', extension_change: 'engine', usb: 'engine',
+  network_connect: 'network', dns_query: 'network', dlp: 'engine', posture_check: 'engine', extension_change: 'engine', usb: 'engine', quarantine_record: 'engine', mail_verdict: 'engine', extension_record: 'engine',
 };
 
 /** Baseline severity of a telemetry body before rules run. */

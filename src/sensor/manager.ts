@@ -20,6 +20,7 @@ import { severityRank, type EventInput, type Severity } from '../core/schema.ts'
 import { SensorClient, type SensorClientOptions } from './client.ts';
 import { gateActivation, verifyEnvelope, type PinnedKeys } from './authority.ts';
 import { toEngineEvent, telemetryKind } from './link.ts';
+import { RECORD_KINDS, recordSensorRows } from './records.ts';
 import type { ActivationState, CapabilityReport, CommandResult, EnforcementCommand, SensorEventFrame } from './types.ts';
 
 export type DeviceMode = 'managed' | 'work_profile' | 'personal';
@@ -197,6 +198,9 @@ export class SensorManager extends EventEmitter {
     if (this.d.stopped()) return;
     const kind = telemetryKind(ev);
     const body = ev[kind] as unknown as Record<string, unknown>;
+    // detail rows (quarantine, mail verdicts, extensions) stay in the local tables and travel in the device report, not as events
+    if ((RECORD_KINDS as readonly string[]).includes(kind)) { recordSensorRows(this.d.db, this.d.deviceId, kind, body, ev.observed_at_ms); return; }
+    if (kind === 'ransomware_signal') recordSensorRows(this.d.db, this.d.deviceId, kind, body, ev.observed_at_ms);
     if (kind === 'dns_query') this.d.dnsObserver?.(String(body.name ?? ''), typeof body.pid === 'number' ? body.pid : null, ev.observed_at_ms);
     const out = toEngineEvent(ev);
     // item 67: a child of a flagged mail attachment is watched closely

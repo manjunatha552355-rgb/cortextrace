@@ -399,6 +399,15 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE sessions ADD COLUMN agent_account TEXT;
    ALTER TABLE sessions ADD COLUMN account_type TEXT;`,
   // ---------- end WS-E ----------
+  // ---- WS-H (WSH-28): detail the sensor reports for extensions and mail ----
+  `ALTER TABLE sensor_browser_extensions ADD COLUMN name TEXT;
+   ALTER TABLE sensor_browser_extensions ADD COLUMN install_source TEXT NOT NULL DEFAULT 'unknown';
+   ALTER TABLE sensor_browser_extensions ADD COLUMN publisher_verified INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE sensor_browser_extensions ADD COLUMN recent_owner_change INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE sensor_browser_extensions ADD COLUMN threat_intel_hit INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE sensor_browser_extensions ADD COLUMN sends_page_content_to_ai INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE sensor_mail_verdicts ADD COLUMN target_user TEXT;
+   ALTER TABLE sensor_mail_verdicts ADD COLUMN banner TEXT;`,
 ];
 
 export interface EventQuery {

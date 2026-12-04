@@ -206,7 +206,7 @@ test('DNS lookups reach the canary hook (item 38); ransomware signals ask the co
       r.sim.emitEvent('dns_query', { pid: 9, name: 'aws-keys.canary.example', qtype: 'A', answers: [] });
       await until(() => r.dns.length === 1);
       assert.deepEqual(r.dns, ['aws-keys.canary.example']);
-      r.sim.emitEvent('ransomware_signal', { pid: 9, signal: 'mass_rename', files_affected: 6, cached_files: 6 });
+      r.sim.emitEvent('ransomware_signal', { pid: 9, signal: 'mass_rename', files_affected: 6, cached_files: 6, process_chain: [] });
       await until(() => asked.length === 1);
       assert.ok(auditActions(e).includes('sensor.isolation_requested'));
       assert.equal(r.sim.state.isolated, false, 'the engine did not isolate on its own word');
@@ -238,5 +238,37 @@ test('restore_files (WSH-24): a quarantined file is restored by id and signed pa
       assert.equal(res.status, 'rejected');
       assert.match(res.detail, /no verified sensor/);
     } finally { await down.done(); }
+  });
+});
+
+test('detail rows (WSH-28): quarantine, mail verdict, extension and the ransomware process chain travel the sensor protocol into the local tables and the device report, not as events', async () => {
+  const { buildSensorReport } = await import('../src/sensor/report.ts');
+  await withEngine(async (e) => {
+    const r = await rig(e);
+    try {
+      r.m.start(r.trust);
+      await until(() => r.m.state === 'active');
+      r.sim.emitEvent('quarantine_record', { quarantine_id: 'q9', sha256: 'c'.repeat(64), original_path: '/home/a/x.exe', reason: 'ep.t1486', quarantined_at_ms: 1000, restored_at_ms: null, restored_by: null });
+      r.sim.emitEvent('mail_verdict', { message_id_hash: 'h'.repeat(16), sender_domain: 'paypa1.com', verdict: 'phishing', signals: ['lookalike of paypal.com'], action: 'tag', target_user: 'ann', banner: 'Looks like phishing' });
+      r.sim.emitEvent('extension_record', { browser: 'chrome', ext_id: 'abc', name: 'Page Reader AI', version: '1.0', permissions: ['<all_urls>', 'cookies'], install_source: 'sideload', publisher_verified: false, recent_owner_change: false, threat_intel_hit: false, sends_page_content_to_ai: true });
+      r.sim.emitEvent('ransomware_signal', { pid: 9, signal: 'mass_rename', files_affected: 6, cached_files: 6, process_chain: ['explorer.exe', 'evil.exe'] });
+      await until(() => (e.store.db.prepare('SELECT count(*) AS n FROM sensor_ransomware_events').get() as { n: number }).n === 1);
+      await until(() => (e.store.db.prepare('SELECT count(*) AS n FROM sensor_browser_extensions').get() as { n: number }).n === 1);
+      const rep = buildSensorReport({ db: e.store.db, deviceId: e.deviceId, status: r.m.status(), withInventory: false });
+      assert.equal(rep.quarantine![0]!.original_path, '/home/a/x.exe');
+      assert.equal(rep.mail_verdicts![0]!.target_user, 'ann');
+      assert.equal(rep.mail_verdicts![0]!.banner, 'Looks like phishing');
+      assert.equal(rep.extensions![0]!.name, 'Page Reader AI');
+      assert.equal(rep.extensions![0]!.sends_page_content_to_ai, true);
+      assert.equal(rep.extensions![0]!.install_source, 'sideload');
+      assert.deepEqual(rep.incidents![0]!.process_chain, ['explorer.exe', 'evil.exe']);
+      // a restore update changes the row; the detail rows are not events
+      r.sim.emitEvent('quarantine_record', { quarantine_id: 'q9', sha256: 'c'.repeat(64), original_path: '/home/a/x.exe', reason: 'ep.t1486', quarantined_at_ms: 1000, restored_at_ms: 2000, restored_by: 'u_resp' });
+      await until(() => (e.store.db.prepare('SELECT restored_at FROM sensor_quarantine').get() as { restored_at: number | null }).restored_at === 2000);
+      await until(() => e.store.db.prepare(`SELECT 1 FROM events WHERE event_type = 'sensor_event'`).get() !== undefined);
+      const types = (e.store.db.prepare(`SELECT json_extract(payload,'$.subtype') AS s FROM events WHERE event_type = 'sensor_event'`).all() as { s: string }[]).map((x) => x.s);
+      assert.ok(!types.some((s) => ['quarantine_record', 'mail_verdict', 'extension_record'].includes(s)), `shipped as events: ${types.join(',')}`);
+      assert.ok(types.includes('ransomware_signal'));
+    } finally { await r.done(); }
   });
 });

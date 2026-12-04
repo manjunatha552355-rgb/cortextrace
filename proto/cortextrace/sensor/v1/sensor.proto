@@ -149,6 +149,10 @@ message SensorEvent {
     ExtensionChange extension_change = 23;
     // becomes a removable_media event (item 66)
     UsbEvent usb = 24;
+    // detail rows the engine keeps locally and reports to the fleet (WSH-28); they are not shipped as events
+    QuarantineRecord quarantine_record = 25;
+    MailVerdictRecord mail_verdict = 26;
+    ExtensionRecord extension_record = 27;
   }
 }
 
@@ -258,6 +262,8 @@ message RansomwareSignal {
   string signal = 2;
   uint64 files_affected = 3;
   uint64 cached_files = 4;
+  // the process chain from the root to the writer (incident page, item 71)
+  repeated string process_chain = 5;
 }
 
 message ExtensionChange {
@@ -266,6 +272,42 @@ message ExtensionChange {
   string version = 3;
   string change = 4;
   repeated string permissions = 5;
+}
+
+// a file moved to (or restored from) the protected quarantine folder (item 62)
+message QuarantineRecord {
+  string quarantine_id = 1;
+  string sha256 = 2;
+  string original_path = 3;
+  string reason = 4;
+  int64 quarantined_at_ms = 5;
+  optional int64 restored_at_ms = 6;
+  optional string restored_by = 7;
+}
+
+// the verdict of one scored message: hashes and signals only, never content (item 67)
+message MailVerdictRecord {
+  string message_id_hash = 1;
+  string sender_domain = 2;
+  string verdict = 3;
+  repeated string signals = 4;
+  string action = 5;
+  optional string target_user = 6;
+  optional string banner = 7;
+}
+
+// one browser extension found in a profile: metadata only, never history or cookies (item 73)
+message ExtensionRecord {
+  string browser = 1;
+  string ext_id = 2;
+  string name = 3;
+  string version = 4;
+  repeated string permissions = 5;
+  string install_source = 6;
+  bool publisher_verified = 7;
+  bool recent_owner_change = 8;
+  bool threat_intel_hit = 9;
+  bool sends_page_content_to_ai = 10;
 }
 
 // names, sizes and hashes only, never content (item 66)

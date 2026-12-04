@@ -63,6 +63,10 @@ const sample = (k: string): Record<string, unknown> => ({
   network_connect: { network_connect: { pid: 9, direction: 'outbound', remote_ip: '203.0.113.9', remote_port: 443, protocol: 'tcp', host: null, bytes_out: 12 } },
   dlp: { dlp: { channel: 'clipboard', rule_id: 'dlp-1', action: 'warn', file_sha256: null, classification: 'confidential', destination: 'chat.example', justification_given: true } },
   posture_check: { posture_check: { check_id: 'firewall', status: 'pass', evidence: 'on' } },
+  quarantine_record: { quarantine_record: { quarantine_id: 'q1', sha256: H('b'), original_path: '/home/a/x.exe', reason: 'ep.rule', quarantined_at_ms: 5, restored_at_ms: null, restored_by: null } },
+  mail_verdict: { mail_verdict: { message_id_hash: 'h'.repeat(16), sender_domain: 'x.test', verdict: 'phishing', signals: ['a', 'b'], action: 'tag', target_user: null, banner: 'careful' } },
+  extension_record: { extension_record: { browser: 'chrome', ext_id: 'abc', name: 'N', version: '1', permissions: ['cookies'], install_source: 'sideload', publisher_verified: false, recent_owner_change: true, threat_intel_hit: false, sends_page_content_to_ai: true } },
+  ransomware_signal: { ransomware_signal: { pid: 9, signal: 'mass_rename', files_affected: 3, cached_files: 3, process_chain: ['a.exe', 'b.exe'] } },
   app_control: { app_control: { pid: 9, ppid: null, exe: '/x', sha256: H('a'), signer: null, user: null, rule_id: 'app-1', action: 'blocked', mode: 'block' } },
 } as Record<string, Record<string, unknown>>)[k] ?? (() => { throw new Error(`no sample for ${k}`); })();
 

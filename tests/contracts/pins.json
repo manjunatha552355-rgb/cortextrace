@@ -152,7 +152,7 @@
   "payload.secret_requested": "62a534f068bc465f",
   "payload.secret_revoked": "a0d2c9fa37c6b9a3",
   "payload.security_detection": "26ea32fbe1f690bb",
-  "payload.sensor_event": "2f6ff4bf2822dac0",
+  "payload.sensor_event": "569803685f307b28",
   "payload.session_completed": "a11c9667a095d115",
   "payload.session_started": "024987c63593ea5a",
   "payload.tool_call": "81053973be642452",
@@ -165,7 +165,7 @@
   "sensor.CommandResult": "a411cb59244bc34e",
   "sensor.EnforcementCommand": "ec25ed6cf49166fd",
   "sensor.FileTarget": "dd6aa9be3a51a595",
-  "sensor.Frame": "61485a79220352dc",
+  "sensor.Frame": "c59cb717b7cfb150",
   "sensor.Goodbye": "3569db82883ae8e3",
   "sensor.Heartbeat": "9c89385ecaf1a7db",
   "sensor.Hello": "10ce93655eabe23d",
@@ -174,7 +174,7 @@
   "sensor.MissingApproval": "98c192935eb3ad35",
   "sensor.PrivilegedActivation": "f5b513767c77d582",
   "sensor.ProcessTarget": "136888da43c411dd",
-  "sensor.SensorEvent": "06d2260ccdf55087",
+  "sensor.SensorEvent": "3c92419c8a3558b1",
   "sensor.UsbPolicy": "9fc9e7b40d7d3325",
   "signed_envelope": "377842a936a3a2cf"
 }
