@@ -3,7 +3,7 @@
 // shipped by devices, and legal holds with the retention rules they pause. Every change is audited; nothing is deleted.
 // The server does not restore backups or resolve IdP managers: the restore drill needs an isolated environment (still
 // 503 on POST /v2/backups/verify) and the manager comes from the identity connector on the device (item 25).
-import { createHash, createPublicKey } from 'node:crypto';
+import { createHash, createPublicKey, verify } from 'node:crypto';
 import { ApiError, deviceVisibility, notFound, reply, type Ctx, type Handler, type Principal } from '../app.ts';
 import type { Q } from '../db.ts';
 import { randomId } from '../crypto.ts';
@@ -63,6 +63,34 @@ export const governanceHandlers: Record<string, Handler> = {
     }
     await ctx.q('UPDATE devices SET governance_key_pem = $2, governance_key_fp = $3, governance_key_at = $4 WHERE device_id = $1', [p.device_id, ctx.body.public_key_pem, fp, ctx.app.now()]);
     await ctx.audit({ actor, action: 'device.governance_key_pinned', category: 'identity', target: p.device_id, subject: p.device_id, after: { fingerprint: fp } });
+    return { fingerprint: fp };
+  },
+
+  /**
+   * Key rotation (WSC-33): the device proves it still holds the pinned key by having it sign the new one. Without that proof
+   * (a stolen certificate, a cloned device) the key stays and the attempt is audited. Earlier keys are kept in
+   * `governance_key_history` for the record only: a leaked old key must not go on signing, so the device re-signs what it still has queued.
+   */
+  async rotateGovernanceKey(ctx) {
+    const p = ctx.principal as Device;
+    const b = ctx.body;
+    const actor = { type: 'device' as const, id: p.device_id, role: null, via: 'fleet' };
+    const fp = spkiFingerprint(b.new_public_key_pem);
+    if (!fp) throw new ApiError(422, 'validation_failed', 'new_public_key_pem must be an Ed25519 public key');
+    await touchDevice(ctx.q, p.device_id, ctx.app.now());
+    const cur = (await ctx.q<{ governance_key_pem: string | null; governance_key_fp: string | null; governance_key_history: string[] }>('SELECT governance_key_pem, governance_key_fp, governance_key_history FROM devices WHERE device_id = $1', [p.device_id]))[0];
+    if (!cur?.governance_key_pem) return refuse(ctx, 409, 'conflict', 'no governance key is pinned for this device yet: register one first');
+    if (cur.governance_key_fp === fp) return { fingerprint: fp }; // a retry of a rotation that already happened
+    let ok = false;
+    try { ok = verify(null, Buffer.from(`rotate-governance-key:${fp}`), createPublicKey(cur.governance_key_pem), Buffer.from(b.signature_by_old_key, 'base64')); } catch { ok = false; }
+    if (!ok) {
+      await ctx.audit({ actor, action: 'device.governance_key_rotation_refused', category: 'identity', target: p.device_id, subject: p.device_id, after: { pinned: cur.governance_key_fp, offered: fp, reason: 'the new key is not signed by the pinned key', severity: 'HIGH' } });
+      ctx.app.alert({ severity: 'HIGH', title: 'Governance key rotation refused', detail: `${p.device_id} offered a new key without proof of the pinned one`, tenant_id: p.tenant_id });
+      return refuse(ctx, 403, 'forbidden', 'rotation needs the new key signed by the key currently pinned for this device');
+    }
+    await ctx.q('UPDATE devices SET governance_key_pem = $2, governance_key_fp = $3, governance_key_at = $4, governance_key_history = $5 WHERE device_id = $1',
+      [p.device_id, b.new_public_key_pem, fp, ctx.app.now(), JSON.stringify([...cur.governance_key_history, cur.governance_key_pem])]);
+    await ctx.audit({ actor, action: 'device.governance_key_rotated', category: 'identity', target: p.device_id, subject: p.device_id, after: { from: cur.governance_key_fp, to: fp } });
     return { fingerprint: fp };
   },
 
@@ -157,6 +185,29 @@ export const governanceHandlers: Record<string, Handler> = {
   },
 
   // ---------- legal holds (item 81) ----------
+  /**
+   * A hold made on a device (WSC-33): the device names itself or a person, the server keeps the matching data too, so the hold cannot
+   * be defeated by the copy that lives here. The device is the only device scope it can name (its install id is not the fleet id).
+   * The server owns the record afterwards: a device can release only what it created, and only once.
+   */
+  async shipLegalHold(ctx) {
+    const p = ctx.principal as Device;
+    const b = ctx.body;
+    await touchDevice(ctx.q, p.device_id, ctx.app.now());
+    const scope = { ...b.scope, ...(b.scope.devices?.length ? { devices: [p.device_id] } : {}) };
+    const actor = { type: 'device' as const, id: p.device_id, role: null, via: 'fleet' };
+    const cur = (await ctx.q('SELECT * FROM legal_holds WHERE hold_id = $1', [b.hold_id]))[0];
+    if (cur && cur.source_device !== p.device_id) throw new ApiError(409, 'conflict', 'hold id belongs to another device or to the server');
+    if (!cur) {
+      await ctx.q('INSERT INTO legal_holds (hold_id, scope, reason, created_by, created_at, source_device) VALUES ($1,$2,$3,$4,$5,$6)', [b.hold_id, JSON.stringify(scope), b.reason, b.created_by, b.created_at, p.device_id]);
+      await ctx.audit({ actor, action: 'legal_hold.created', category: 'data_lifecycle', target: b.hold_id, subject: b.hold_id, after: { scope, source: 'device' }, reason: b.reason });
+    }
+    if (b.released_at != null && !(cur ?? {}).released_at) {
+      const r = (await ctx.q(`UPDATE legal_holds SET released_at = $2, released_by = $3, release_reason = 'released on the device' WHERE hold_id = $1 AND released_at IS NULL RETURNING hold_id`, [b.hold_id, b.released_at, `device:${p.device_id}`]))[0];
+      if (r) await ctx.audit({ actor, action: 'legal_hold.released', category: 'data_lifecycle', target: b.hold_id, subject: b.hold_id, reason: 'released on the device' });
+    }
+    return reply(201, holdView((await ctx.q('SELECT * FROM legal_holds WHERE hold_id = $1', [b.hold_id]))[0]!));
+  },
   async listLegalHolds(ctx) {
     const q = ctx.query;
     const p: unknown[] = [];

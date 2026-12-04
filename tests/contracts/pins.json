@@ -82,6 +82,7 @@
   "fleet.fleetCommandSchema": "88dc2d4a5531e6f6",
   "fleet.governanceKeyRegister": "bba17b9353a640e3",
   "fleet.governanceKeyResult": "734fa9ae8dcff80a",
+  "fleet.governanceKeyRotate": "777923af716a0c6c",
   "fleet.ingestBatch": "7ad066561341d0c9",
   "fleet.ingestResult": "a92fcfab7c4a0bb3",
   "fleet.jobAccepted": "29f51ab772cbf922",

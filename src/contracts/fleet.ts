@@ -331,6 +331,8 @@ export const INTEGRATION_TYPES = ['slack', 'teams', 'jira', 'servicenow', 'pager
 /** WSC-31: the device's governance signing key (Ed25519), pinned once over the authenticated channel; consent records are verified against it. */
 export const governanceKeyRegister = z.strictObject({ public_key_pem: pem('PUBLIC KEY') });
 export const governanceKeyResult = z.strictObject({ fingerprint: sha256 });
+/** WSC-33: rotating the pinned key: the new key, signed (as `rotate-governance-key:<sha256 of the new key's DER SPKI>`) by the key being replaced. */
+export const governanceKeyRotate = z.strictObject({ new_public_key_pem: pem('PUBLIC KEY'), signature_by_old_key: b64 });
 /** WSC-32: an escalation as the device raised it (routing already applied); the server keeps it and owns acknowledgement and SLA from then on. */
 export const escalationShip = escalationSchema.extend({ caused_by: z.enum(['user', 'admin', 'system', 'unknown']), flags: z.array(z.string().max(64)).max(16), group_count: z.number().int().positive() });
 /** WSC-28: aggregate-only read for the executive view (item 58) and the home screen (item 52). No device names, no event content. */
@@ -436,6 +438,8 @@ export const FLEET_ROUTES: FleetRoute[] = [
   // consent and escalation
   { method: 'post', path: '/v2/devices/self/consents', op: 'shipConsent', tag: 'device-channel', summary: 'Ship a consent record (append-only, linked into the audit chain)', items: [77, 78], auth: ['device'], roles: [], body: consentRecord, response: consentView, status: 201, ...write },
   { method: 'post', path: '/v2/devices/self/governance-key', op: 'registerGovernanceKey', tag: 'device-channel', summary: 'Pin the device governance signing key (set once; a different key later is refused and audited)', items: [77, 81], auth: ['device'], roles: [], body: governanceKeyRegister, response: governanceKeyResult, ...write },
+  { method: 'post', path: '/v2/devices/self/governance-key/rotate', op: 'rotateGovernanceKey', tag: 'device-channel', summary: 'Replace the pinned governance key; the new key must be signed by the current one (refused and audited otherwise)', items: [77, 81], auth: ['device'], roles: [], body: governanceKeyRotate, response: governanceKeyResult, ...write },
+  { method: 'post', path: '/v2/devices/self/legal-holds', op: 'shipLegalHold', tag: 'device-channel', summary: 'Ship a legal hold created or released on the device (the device is the only scope it can name; held data is kept on the server too)', items: [81], auth: ['device'], roles: [], body: legalHold, response: legalHold, status: 201, ...write },
   { method: 'post', path: '/v2/devices/self/escalations', op: 'shipEscalation', tag: 'device-channel', summary: 'Ship an escalation record raised on the device', items: [79], auth: ['device'], roles: [], body: escalationShip, response: escalationSchema, status: 201, ...write },
   { method: 'post', path: '/v2/devices/self/backups', op: 'shipBackupRun', tag: 'device-channel', summary: 'Ship the result of an endpoint log backup', items: [81], auth: ['device'], roles: [], body: backupRun, response: backupRun, status: 201, ...write },
   { method: 'get', path: '/v2/consents', op: 'listConsents', tag: 'consent', summary: 'Consent records (read-only for every role)', items: [77], auth: human, roles: ['owner', 'admin', 'auditor'], query: consentListQuery, response: page(consentView) },

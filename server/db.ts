@@ -262,6 +262,11 @@ ${GOVERNANCE_TENANT_TABLES.map(rls).join('\n')}
 -- holds and runs are never deleted by the application role (separation of duties, item 81)
 REVOKE DELETE ON escalations, backup_runs, legal_holds FROM ct_app;
 `,
+  // ==== WSC-33, migration F (item 81): earlier governance keys of a device (records signed before a rotation still verify), device-created legal holds. ====
+  `
+ALTER TABLE devices ADD COLUMN governance_key_history jsonb NOT NULL DEFAULT '[]';
+ALTER TABLE legal_holds ADD COLUMN source_device text;
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -284,4 +289,7 @@ DELETE FROM ct_migrations WHERE id = 6;`,
   `DROP TABLE IF EXISTS ${GOVERNANCE_TENANT_TABLES.join(', ')};
 ALTER TABLE devices DROP COLUMN IF EXISTS governance_key_pem, DROP COLUMN IF EXISTS governance_key_fp, DROP COLUMN IF EXISTS governance_key_at;
 DELETE FROM ct_migrations WHERE id = 7;`,
+  `ALTER TABLE legal_holds DROP COLUMN IF EXISTS source_device;
+ALTER TABLE devices DROP COLUMN IF EXISTS governance_key_history;
+DELETE FROM ct_migrations WHERE id = 8;`,
 ];

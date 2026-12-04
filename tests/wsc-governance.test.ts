@@ -295,3 +295,91 @@ test('escalations: the tenant SLA (escalation.ack_sla_h) the device applied is t
     assert.equal(re.sla_due_at, fx.clock.now + 72 * H);
   } finally { await fx.close(); }
 });
+
+// ---------- governance key rotation (WSC-33) ----------
+test('key rotation: only a new key signed by the pinned key replaces it; refusals are audited; the old key stops signing', async () => {
+  const fx = await fixture();
+  try {
+    const a = fx.tenants.a;
+    const auditor = await fx.user(a, ['auditor']);
+    const d1 = await fx.device(a), d2 = await fx.device(a);
+    const v1 = vault(), v2 = vault(), stranger = vault();
+    const rotate = (dev: Dev, body: unknown) => fx.api('POST', '/v2/devices/self/governance-key/rotate', { device: dev, body });
+    const ship = (dev: Dev, body: unknown) => fx.api('POST', '/v2/devices/self/consents', { device: dev, body });
+
+    // nothing pinned yet: rotation is not a way to pin a first key
+    const early = new KeyVault(mkdtempSync(join(tmpdir(), 'ct-gov-'))); dirs.push(early.dir);
+    early.publicKeyPem();
+    assert.equal((await rotate(d1, early.rotate())).status, 409);
+
+    await pin(fx, d1, v1); await pin(fx, d2, v2);
+    const oldRecord = signed(v1, { consent_id: 'c_old' });
+    const proof = v1.rotate();
+    // without proof of the pinned key: a key signed by someone else, or by the new key itself
+    assert.equal((await rotate(d1, { new_public_key_pem: proof.new_public_key_pem, signature_by_old_key: stranger.sign('rotate-governance-key:x') })).status, 403);
+    assert.equal((await rotate(d1, { new_public_key_pem: stranger.publicKeyPem(), signature_by_old_key: proof.signature_by_old_key })).status, 403, 'a proof is for one new key only');
+    // the proof of device 1 is worth nothing for device 2
+    assert.equal((await rotate(d2, proof)).status, 403);
+    assert.equal((await ship(d1, signed(v1, { consent_id: 'c_a' }))).status, 403, 'v1 now holds the NEW key locally, so this is signed by it: the server still pins the old one');
+
+    const ok = await rotate(d1, proof);
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal((await rotate(d1, proof)).status, 200, 'a retry of the same rotation is fine');
+    assert.equal((await ship(d1, signed(v1, { consent_id: 'c_new' }))).status, 201, 'signed by the new key');
+    assert.equal((await ship(d1, oldRecord)).status, 403, 'the old key no longer signs: a leaked key is not accepted after rotation');
+    assert.equal((await ship(d2, signed(v2, { consent_id: 'c_d2' }))).status, 201, 'the other device is unaffected');
+    const acts = await actions(fx, auditor.token);
+    assert.equal(acts.filter((x) => x === 'device.governance_key_rotation_refused').length, 3);
+    assert.ok(acts.includes('device.governance_key_rotated'));
+  } finally { await fx.close(); }
+});
+
+test('key rotation in the vault: proof, previous keys, restart-safe', () => {
+  const d = mkdtempSync(join(tmpdir(), 'ct-gov-')); dirs.push(d);
+  const v = new KeyVault(d);
+  const before = v.publicKeyPem();
+  const proof = v.rotate();
+  assert.notEqual(v.publicKeyPem(), before);
+  assert.equal(proof.new_public_key_pem, v.publicKeyPem());
+  assert.deepEqual(v.publicKeyPems(), [before, v.publicKeyPem()], 'cuts signed by the old key still verify');
+  const again = new KeyVault(d); // a restart
+  assert.equal(again.publicKeyPem(), v.publicKeyPem());
+  assert.deepEqual(again.pendingRotation(), proof, 'the proof survives until the server has it');
+  again.clearRotation();
+  assert.equal(again.pendingRotation(), null);
+});
+
+// ---------- legal holds made on a device (WSC-33) ----------
+test('device legal holds: shipped, scoped to the device itself, kept by the server (retention pauses), released only by their device', async () => {
+  const fx = await fixture();
+  try {
+    const a = fx.tenants.a;
+    const d1 = await fx.device(a), d2 = await fx.device(a);
+    const auditor = await fx.user(a, ['auditor']);
+    const ship = (dev: Dev, body: unknown) => fx.api('POST', '/v2/devices/self/legal-holds', { device: dev, body });
+    const hold = (o: Record<string, unknown> = {}) => ({ hold_id: 'h_dev', scope: { devices: ['install-id-of-the-engine'], users: ['u_held'] }, reason: 'case 7', created_by: 'os:alice', created_at: fx.clock.now, released_at: null, ...o });
+    const s = await ship(d1, hold());
+    assert.equal(s.status, 201, JSON.stringify(s.body));
+    assert.deepEqual(s.body.scope.devices, [d1.device_id], 'the device can only name itself');
+    assert.equal((await ship(d1, hold())).status, 201, 'a retry is accepted');
+    assert.equal((await ship(d2, hold())).status, 409, 'another device cannot take the id over');
+    assert.equal((await fx.api('GET', '/v2/legal-holds', { token: auditor.token })).body.items.length, 1);
+
+    // retention pauses for the held user and device
+    const old = fx.clock.now - (fx.config.retention.events_days + 5) * DAY;
+    const put = (id: string, user: string, device: string) => fx.db.tx(a, (q) => q(`INSERT INTO events (event_id, ts, device_id, user_id, agent_type, event_type, sev, summary, doc) VALUES ($1,$2,$3,$4,'claude-code','agent_started',0,'s',$5)`, [id, old, device, user, JSON.stringify({ event_id: id, tenant_id: a, timestamp: old })]));
+    await put('e_free', 'u_free', d2.device_id); await put('e_user', 'u_held', d2.device_id); await put('e_dev', 'u_z', d1.device_id);
+    await fx.srv.tick();
+    const left = async () => (await fx.db.tx(a, (q) => q('SELECT event_id FROM events ORDER BY event_id'))).map((r) => r.event_id as string);
+    assert.deepEqual(await left(), ['e_dev', 'e_user']);
+
+    assert.equal((await ship(d2, hold({ released_at: fx.clock.now }))).status, 409, 'another device cannot release it');
+    const rel = await ship(d1, hold({ released_at: fx.clock.now }));
+    assert.equal(rel.status, 201);
+    assert.notEqual(rel.body.released_at, null);
+    await fx.srv.tick();
+    assert.deepEqual(await left(), [], 'after release everything past retention goes');
+    const acts = await actions(fx, auditor.token);
+    assert.ok(acts.includes('legal_hold.created') && acts.includes('legal_hold.released'));
+  } finally { await fx.close(); }
+});

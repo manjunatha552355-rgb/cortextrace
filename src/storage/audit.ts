@@ -79,6 +79,8 @@ export class AuditLog {
    * signed, fails verification. Same-user ceiling: the key lives on this device; remote anchors cover that attacker.
    */
   cutKeyPem: (() => string) | null = null;
+  /** every key that may have signed a cut (after a key rotation the earlier ones); when set it replaces the single `cutKeyPem` check */
+  cutKeyPems: (() => string[]) | null = null;
   /** signature check, injected to keep this module free of key handling */
   verifySig: ((message: string, signature: string, publicKeyPem: string) => boolean) | null = null;
 
@@ -208,7 +210,8 @@ export class AuditLog {
     const cut = this.lastCut();
     let floor = 0;
     if (cut) {
-      const keyOk = !!this.cutKeyPem && cut.public_key.trim() === this.cutKeyPem().trim();
+      const trusted = this.cutKeyPems ? this.cutKeyPems() : this.cutKeyPem ? [this.cutKeyPem()] : [];
+      const keyOk = trusted.some((k) => k.trim() === cut.public_key.trim());
       if (keyOk && this.verifySig?.(cutMessage(cut.cut_seq, cut.cut_hash), cut.signature, cut.public_key)) {
         expected = cut.cut_seq + 1; prev = cut.cut_hash; floor = cut.cut_seq;
       } else {
