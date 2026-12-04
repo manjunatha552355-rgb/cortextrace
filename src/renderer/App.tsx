@@ -19,6 +19,8 @@ import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/ex
 import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
+import { CompliancePage } from './pages/compliance.tsx';
+import { MarketplacePage } from './pages/marketplace.tsx';
 import { CanariesPage, UsagePage, SandboxPage, UpdatesPage, BrowserPage, BehaviourPage } from './pages/advanced.tsx';
 import { SecretsPage, RedactionToast } from './pages/secrets.tsx';
 import { EndpointPage } from './pages/endpoint.tsx';
@@ -186,9 +188,11 @@ export function App() {
     case 'notifications': page = <NotificationsPage {...props} />; break;
     case 'siem': page = <SiemPage {...props} />; break;
     case 'connectors': page = <ConnectorsPage {...props} />; break;
+    case 'compliance': page = <CompliancePage {...props} />; break;
+    case 'marketplace': page = <MarketplacePage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <HomePage {...props} />;
   }
-  const showRange = allowed && !['home', 'incident', 'canaries', 'sandbox', 'updates', 'browser', 'behaviour', 'reports', 'help', 'settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'mcp-tools', 'packages', 'classification', 'ai-providers', 'threat-intel', 'secrets', 'consent', 'escalations', 'posture', 'rules', 'identity', 'ai-inventory', 'notifications', 'siem', 'connectors'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = allowed && !['home', 'incident', 'canaries', 'compliance', 'marketplace', 'sandbox', 'updates', 'browser', 'behaviour', 'reports', 'help', 'settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'mcp-tools', 'packages', 'classification', 'ai-providers', 'threat-intel', 'secrets', 'consent', 'escalations', 'posture', 'rules', 'identity', 'ai-inventory', 'notifications', 'siem', 'connectors'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
   const palette: PaletteItem[] = [
     ...pages.map((i) => ({ id: `go-${i.id}`, label: i.label, group: 'Go to', run: () => nav(i.id) })),
     { id: 'act-pause', label: paused ? 'Resume monitoring' : 'Pause monitoring', group: 'Action', run: () => { void mutate('config.update', { patch: { monitoring: { paused: !paused } } }).then(() => refetchCfg()); } },
