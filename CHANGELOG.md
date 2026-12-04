@@ -15,6 +15,10 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - SDK workload identity (WSI-23): `identityFile` / `identity_file` registers the agent and signs every event batch with Ed25519; the engine then refuses that agent's unsigned batches. New routes `POST /api/v2/sdk/register` and `POST /api/v2/sdk/events`.
 - Compliance and Marketplace pages follow the WS-F UI rules (strings via t(), skeleton and error states, typed phrase and reason for destructive actions) and are in the desktop navigation.
 - Config: `marketplace.*`, `compliance.frameworks`. Routes: `/api/v2/compliance/*` and `/api/v2/marketplace/*` (read), `/api/v2/control/{compliance,marketplace}/*` (socket only).
+## [Unreleased] - WS-G advanced detection
+
+### Added
+- Anomaly baselines (item 37), canaries and honey files (38), sandboxed execution (39), usage, budgets and runaway-loop pause (41), browser automation detection with a native messaging host (43), file snapshots and rollback (44), session replay (30), signed offline bundles and air-gapped mode (46). See [docs/WSG_ADVANCED_DETECTION.md](docs/WSG_ADVANCED_DETECTION.md) and decisions WSG-1 to WSG-13.
 
 ## [Unreleased] - v2.0 M6 UI screens (WS-F)
 

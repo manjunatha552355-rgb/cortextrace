@@ -42,6 +42,9 @@ const D = {
   consent: I('consent', 'Consent', 'approvals'), escalations: I('escalations', 'Escalations', 'threats'),
   // WS-I pages
   compliance: I('compliance', 'Compliance', 'compliance'), marketplace: I('marketplace', 'Marketplace', 'marketplace'),
+  // pages that arrived with M7 (WS-G)
+  canaries: I('canaries', 'Canaries', 'threats'), sandbox: I('sandbox', 'Sandbox', 'gate'), usage: I('usage', 'Usage and cost', 'analytics'),
+  behaviour: I('behaviour', 'Normal behaviour', 'analytics'), browser: I('browser', 'Sensitive sites', 'network'), updates: I('updates', 'Updates', 'health'),
 };
 
 export const DESKTOP_NAV: Record<View, NavGroup[]> = {
@@ -53,13 +56,14 @@ export const DESKTOP_NAV: Record<View, NavGroup[]> = {
     { group: 'Supply chain', items: [D.mcpTools, D.packages, D.classification, D.aiProviders, D.threatIntel] },
     { group: 'Security', items: [D.posture, D.rules, D.identity, D.aiInventory] },
     { group: 'Integrations', items: [D.notifications, D.siem, D.connectors] },
-    { group: 'Manage', items: [D.policies, D.analytics, D.reports, D.compliance, D.marketplace, D.health, D.consent, D.escalations, D.audit, D.settings, D.help] },
+    { group: 'Safety nets', items: [D.canaries, D.sandbox, D.usage, D.behaviour, D.browser] },
+    { group: 'Manage', items: [D.policies, D.analytics, D.reports, D.compliance, D.marketplace, D.health, D.updates, D.consent, D.escalations, D.audit, D.settings, D.help] },
   ],
   analyst: [
     { group: 'Investigate', items: [D.home, D.live, D.threats, D.timeline, D.sessions, D.graph] },
     { group: 'Respond', items: [D.approvals, D.decisions] },
     { group: 'Rules', items: [D.gatePolicies, D.policies, D.rules, D.audit, D.reports] },
-    { group: 'Security', items: [D.posture, D.mcpTools, D.threatIntel, D.aiInventory, D.compliance, D.escalations] },
+    { group: 'Security', items: [D.posture, D.mcpTools, D.threatIntel, D.aiInventory, D.compliance, D.escalations, D.usage, D.behaviour] },
     { group: 'System', items: [D.health, D.settings] },
   ],
   developer: [
@@ -93,6 +97,6 @@ export const viewAllows = (nav: Record<View, NavGroup[]>, view: View, page: stri
 export function requiredRoleFor(page: string): Role {
   if (page === 'reports') return 'executive';
   if (['policies', 'gate-policies'].includes(page)) return 'policy_admin';
-  if (['settings', 'onboarding', 'secrets', 'consent', 'devices', 'audit', 'packages', 'classification', 'ai-providers', 'identity', 'notifications', 'siem', 'connectors', 'escalations', 'marketplace', 'compliance'].includes(page)) return 'admin';
+  if (['settings', 'onboarding', 'secrets', 'consent', 'devices', 'audit', 'packages', 'classification', 'ai-providers', 'identity', 'notifications', 'siem', 'connectors', 'escalations', 'marketplace', 'compliance', 'canaries', 'sandbox', 'browser', 'updates'].includes(page)) return 'admin';
   return 'analyst';
 }

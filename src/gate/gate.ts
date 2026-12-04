@@ -46,6 +46,8 @@ export interface GateDeps {
   /** item 31: a reason string while the endpoint's own integrity check is failing; risky actions are then denied (fail closed) */
   integrityFailure?: () => string | null;
   onAccessGranted?: (a: Approval, ctx: ChangeContext) => void;
+  /** WS-G: extra evidence (canaries, browser automation, forced sandbox) and absolute denials (paused session, exhausted budget) */
+  extra?: (req: ActionRequest, ev: AgentEvent) => { hits: Hit[]; hold: boolean; deny: string | null };
   /**
    * Engine-side checks beyond the rule pack (WS-B: MCP server status, package risk, git guardrails, LLM endpoints,
    * agent identity, tainted sessions). Their findings join the rule findings; a finding's `decision` applies in every
@@ -72,7 +74,7 @@ function ruleDecision(mode: GateMode, risky: boolean, sev: Severity): Decision {
   return risky && severityAtLeast(sev, 'MEDIUM') ? 'ask' : 'allow';
 }
 
-interface Hit { rule_id: string; name: string; severity: Severity; reason: string }
+export interface Hit { rule_id: string; name: string; severity: Severity; reason: string }
 
 export class Gate {
   readonly approvals: ApprovalStore;
@@ -154,6 +156,9 @@ export class Gate {
     if (this.closed) return this.shuttingDown();
     const findingSet = new Set<unknown>(findings);
     const hits = [...this.rules(ev), ...findings, ...(() => { try { return this.d.extraHits?.(ev) ?? []; } catch { return []; } })()];
+    const x = this.d.extra?.(req, ev);
+    if (x?.deny) return finish({ decision: 'deny', would_decision: 'deny', decided_by: 'rule', severity: 'HIGH', risk_score: SEV_SCORE.HIGH, rule_ids: [], policy_ids: [], reason: x.deny });
+    if (x) hits.push(...x.hits);
     // item 5 (M2b-1): a secret is the most sensitive thing an agent can ask for. HIGH by default: held in ask_on_risky
     // and enforce, recorded (would_decision ask) in observe. Disabling it goes through detection.disabled_rules (audited).
     if (req.kind === 'secret_request' && !cfg.detection.disabled_rules.includes('secret.request')) {
@@ -167,6 +172,7 @@ export class Gate {
     const dry = evaluate(pol, req, ['dry_run']);
     const rd = mode === 'observe' ? 'allow' : mostRestrictive(ruleDecision(mode, risky, sev), forced);
     let decision = enforce.winner ? mostRestrictive(enforce.winner.decision, rd) : rd;
+    if (x?.hold) decision = mostRestrictive(decision, 'ask'); // automation on a sensitive site is held in every mode
     const decided_by: DecidedBy = enforce.winner && enforce.winner.decision === decision ? 'policy' : decision !== 'allow' ? 'rule' : 'mode';
     // would_decision: with dry-run policies enforced and at least ask_on_risky: what promoting would change.
     const would = [dry.winner?.decision ?? 'allow', mode === 'observe' ? mostRestrictive(ruleDecision('ask_on_risky', risky, sev), forced) : rd].reduce(mostRestrictive, decision);

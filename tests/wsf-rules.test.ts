@@ -18,6 +18,8 @@ const DESTRUCTIVE: Record<string, boolean> = {
   'labels.remove': false, 'classification.remove': false, 'llm.remove': false,
   // WS-I: evidence deletion, marketplace pack removal and promotion, pinning a publisher key
   'compliance.pack_remove': true, 'marketplace.uninstall': true, 'marketplace.promote': true, 'marketplace.trust_key': true,
+  // WS-G pages (M7): canary removal, budget removal, session resume, restore and sandbox merge
+  'canaries.retire': true, 'budget.remove': true, 'session.resume': false, 'rollback.run': true, 'sandbox.merge': true,
 };
 
 test('destructive IPC calls sit behind the confirmation dialog with a reason (and a typed phrase for the critical ones)', () => {

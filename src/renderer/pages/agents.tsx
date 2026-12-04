@@ -3,6 +3,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
 import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t, queryGate } from '../ui.tsx';
 import { KillControls } from './gate.tsx';
+import { SessionExtras } from './advanced.tsx';
 import type { Detection } from '../../core/schema.ts';
 
 export function AgentsPage({ nav }: PageProps) {
@@ -230,6 +231,7 @@ export function SessionDetailPage({ route, nav }: PageProps) {
       <Card title={t('chain.title')} sub={t('chain.sub')} right={<button className="btn sm" aria-pressed={replay} onClick={() => setReplay(!replay)}>{replay ? t('chain.title') : t('replay.title')}</button>}>
         {!events ? <Skeleton rows={3} /> : replay ? <ReplayPlayer events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} /> : <AttackChainView events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} title={t('pg.agents.chain_of_session', { title: t('chain.title'), id })} />}
       </Card>
+      <SessionExtras session={s} />
     </div>
   );
 }

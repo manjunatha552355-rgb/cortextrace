@@ -374,6 +374,65 @@ export const configSchema = z.object({
   compliance: z.object({
     frameworks: z.array(z.string().regex(/^[a-z0-9_]{2,32}$/)).max(50).default(['iso27001', 'soc2', 'eu_ai_act', 'nist_ai_rmf', 'dpdp']),
   }).prefault({}),
+  // ---------- WS-G: advanced detection (items 30, 37, 38, 39, 41, 43, 44, 46) ----------
+  anomaly: z.object({
+    enabled: z.boolean().default(true),
+    min_days: z.number().int().min(1).max(90).default(7),
+    min_sessions: z.number().int().min(1).max(10_000).default(50),
+    sensitivity: z.enum(['low', 'medium', 'high']).default('medium'),
+    max_new_values_per_day: z.number().int().min(1).max(1000).default(25),
+  }).prefault({}),
+  canaries: z.object({
+    /** personal default off; fleet bundles turn it on for managed devices */
+    enabled: z.boolean().default(false),
+    auto_kill: z.boolean().default(true),
+    /** where decoys are placed; ~ is the user's home */
+    locations: z.array(z.string().max(1024)).max(32).default(['~/Documents']),
+    url_domain: z.string().max(200).regex(/^[a-z0-9.-]+$/).default('canary.invalid'),
+    /** processes whose reads of a decoy are indexing or backup, not an attack */
+    indexer_allowlist: z.array(z.string().max(100)).default(['mds', 'mds_stores', 'mdworker', 'mdworker_shared', 'searchindexer', 'searchprotocolhost', 'searchfilterhost', 'backupd', 'tracker-miner-fs-3', 'baloo_file', 'onedrive', 'dropbox']),
+  }).prefault({}),
+  sandbox: z.object({
+    default_profile: z.enum(['relaxed', 'standard', 'strict']).default('standard'),
+    force_for: z.array(z.enum(['unsigned', 'new', 'threat_intel'])).default(['unsigned', 'threat_intel']),
+  }).prefault({}),
+  cost: z.object({
+    /** USD per million tokens */
+    price_table: z.record(z.string().max(100), z.object({ input: z.number().nonnegative(), output: z.number().nonnegative(), cached_input: z.number().nonnegative().optional() })).default({}),
+    loop_repeat_threshold: z.number().int().min(2).max(1000).default(20),
+    loop_window_s: z.number().int().min(10).max(3600).default(300),
+    retry_threshold: z.number().int().min(2).max(1000).default(10),
+    token_rate_factor: z.number().min(1.5).max(100).default(5),
+    max_unattended_min: z.number().int().min(5).max(7 * 24 * 60).default(240),
+    pause_on_runaway: z.boolean().default(true),
+  }).prefault({}),
+  browser: z.object({
+    sensitive_domains: z.array(z.string().max(253)).max(2000).default([]),
+    block_automation_on_sensitive: z.boolean().default(true),
+  }).prefault({}),
+  rollback: z.object({
+    /** content snapshots are opt-in: per workspace, or every watched workspace when enabled by policy */
+    enabled: z.boolean().default(false),
+    workspaces: z.array(z.string().max(1024)).max(256).default([]),
+    max_bytes_per_session: z.number().int().min(1024 * 1024).default(2 * 1024 ** 3),
+    max_file_bytes: z.number().int().min(1024).default(50 * 1024 ** 2),
+    retention_days: z.number().int().min(1).max(90).default(7),
+    auto_on_kill: z.enum(['ask', 'always', 'never']).default('ask'),
+    auto_on_critical: z.boolean().default(false),
+  }).prefault({}),
+  replay: z.object({
+    content_level: z.enum(['metadata', 'redacted_content', 'full_content']).default('metadata'),
+    content_retention_days: z.number().int().min(1).max(365).default(30),
+  }).prefault({}),
+  mode: z.object({
+    air_gapped: z.boolean().default(false),
+    /** hosts the engine may reach in air-gapped mode (internal fleet server, NTP, TSA, WORM) */
+    internal_hosts: z.array(z.string().max(253)).max(200).default([]),
+  }).prefault({}),
+  offline: z.object({
+    /** Ed25519 keys pinned at install that sign offline bundles: base64 DER SubjectPublicKeyInfo */
+    trusted_keys: z.array(z.object({ key_id: z.string().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/), public_key: z.string().max(200) })).max(16).default([]),
+  }).prefault({}),
   reports: z.object({
     /** logo and accent colour on PDF, PPTX and HTML exports; text colours are always recomputed to stay at 4.5:1 */
     branding: z.object({
@@ -457,6 +516,30 @@ export function weakenings(a: Config, b: Config): string[] {
   if (!a.marketplace.auto_update && b.marketplace.auto_update) w.push('auto-install third-party rule pack updates');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
+  // WS-G
+  const SENS = { low: 0, medium: 1, high: 2 } as const;
+  if (a.anomaly.enabled && !b.anomaly.enabled) w.push('turn off anomaly detection');
+  if (SENS[b.anomaly.sensitivity] < SENS[a.anomaly.sensitivity]) w.push('lower anomaly sensitivity');
+  if (b.anomaly.min_days > a.anomaly.min_days || b.anomaly.min_sessions > a.anomaly.min_sessions || b.anomaly.max_new_values_per_day > a.anomaly.max_new_values_per_day) w.push('slow down anomaly alerting or let baselines shift faster');
+  if (a.canaries.enabled && !b.canaries.enabled) w.push('turn off canaries');
+  if (a.canaries.auto_kill && !b.canaries.auto_kill) w.push('stop killing sessions that touch a canary');
+  if (addsTo(a.canaries.indexer_allowlist, b.canaries.indexer_allowlist)) w.push('ignore canary reads by more processes');
+  const PROF = { relaxed: 0, standard: 1, strict: 2 } as const;
+  if (PROF[b.sandbox.default_profile] < PROF[a.sandbox.default_profile]) w.push('relax the default sandbox profile');
+  if (a.sandbox.force_for.some((x) => !b.sandbox.force_for.includes(x))) w.push('stop forcing the sandbox for some agents');
+  if (b.cost.loop_repeat_threshold > a.cost.loop_repeat_threshold || b.cost.retry_threshold > a.cost.retry_threshold || b.cost.token_rate_factor > a.cost.token_rate_factor || b.cost.loop_window_s < a.cost.loop_window_s) w.push('loosen runaway-loop detection');
+  if (a.cost.pause_on_runaway && !b.cost.pause_on_runaway) w.push('stop pausing runaway sessions');
+  if (a.browser.sensitive_domains.some((d) => !b.browser.sensitive_domains.includes(d))) w.push('remove sensitive browser domains');
+  if (a.browser.block_automation_on_sensitive && !b.browser.block_automation_on_sensitive) w.push('allow browser automation on sensitive sites');
+  // privacy: file contents and session content are not collected by default (principle 6)
+  if ((!a.rollback.enabled && b.rollback.enabled) || addsTo(a.rollback.workspaces, b.rollback.workspaces)) w.push('store file contents for rollback');
+  if (b.rollback.retention_days > a.rollback.retention_days) w.push('keep rollback snapshots longer');
+  const LEVEL = { metadata: 0, redacted_content: 1, full_content: 2 } as const;
+  if (LEVEL[b.replay.content_level] > LEVEL[a.replay.content_level]) w.push('capture session content for replay');
+  if (b.replay.content_retention_days > a.replay.content_retention_days) w.push('keep replay content longer');
+  if (a.mode.air_gapped && !b.mode.air_gapped) w.push('leave air-gapped mode');
+  if (addsTo(a.mode.internal_hosts, b.mode.internal_hosts)) w.push('allow more internal hosts in air-gapped mode');
+  if (addsTo(a.offline.trusted_keys, b.offline.trusted_keys)) w.push('trust a new offline bundle signing key');
   // WS-A: broker, redaction, correlation
   if (a.features.broker && !b.features.broker) w.push('turn off the secrets broker');
   if (a.features.redaction && !b.features.redaction) w.push('turn off outbound redaction');
@@ -560,8 +643,21 @@ export function configProblems(c: Config): string[] {
   if (c.audit.remote_anchor_url && (!c.audit.remote_anchor_token_file || !c.audit.remote_anchor_key_sha256)) {
     p.push('audit.remote_anchor_url requires audit.remote_anchor_token_file and audit.remote_anchor_key_sha256 (the key fingerprint printed at provisioning); set those first');
   }
+  if (c.mode.air_gapped) {
+    // item 46: no feature calls home; every outbound destination must be an internal host
+    for (const [key, url] of [['alerts.webhook_url', c.alerts.webhook_url], ['export.otlp_endpoint', c.export.otlp_endpoint], ['audit.remote_anchor_url', c.audit.remote_anchor_url]] as const) {
+      if (url && !internalHostAllowed(new URL(url).hostname, c.mode.internal_hosts)) p.push(`${key} points outside the network; in air-gapped mode it must be one of mode.internal_hosts`);
+    }
+  }
   return p;
 }
+/** Air-gapped allowlist: loopback always, else an exact host or a `*.suffix` pattern from mode.internal_hosts. */
+export function internalHostAllowed(host: string, internal: string[]) {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h === '::1' || /^127\./.test(h)) return true;
+  return internal.some((p) => { const q = p.toLowerCase(); return q === h || (q.startsWith('*.') && h.endsWith(q.slice(1))); });
+}
+
 function checkInvariants(c: Config) {
   const p = configProblems(c);
   if (p.length) throw new Error(p.join('; '));
