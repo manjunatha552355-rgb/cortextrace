@@ -15,6 +15,10 @@ export const OP_ROLE: Record<string, Role> = {
   listApprovals: 'approver', getApproval: 'approver', approve: 'approver', deny: 'approver', askInfo: 'approver',
   listAudit: 'auditor', verifyAudit: 'auditor', exportAudit: 'auditor', listConsents: 'auditor', listBackups: 'auditor', listLegalHolds: 'auditor', listEscalations: 'responder',
   listRoleBindings: 'admin', createRoleBinding: 'admin', deleteRoleBinding: 'admin', listRoles: 'admin', createRole: 'admin', updateRole: 'admin', deleteRole: 'admin',
+  hunt: 'analyst', listQuarantine: 'analyst', restoreQuarantine: 'responder', listRansomwareIncidents: 'analyst', restoreDeviceFiles: 'responder', killDeviceProcess: 'responder', getDeviceSensor: 'analyst', listDeviceChecks: 'analyst', getChecksSummary: 'analyst', getDeviceProcesses: 'analyst',
+  listAppRules: 'analyst', createAppRule: 'policy_admin', updateAppRule: 'policy_admin', deleteAppRule: 'policy_admin', listDeviceControlRules: 'analyst', createDeviceControlRule: 'policy_admin', updateDeviceControlRule: 'policy_admin', deleteDeviceControlRule: 'policy_admin',
+  listDlpRules: 'analyst', createDlpRule: 'policy_admin', updateDlpRule: 'policy_admin', deleteDlpRule: 'policy_admin', getAppAudit: 'analyst', listDlpEvents: 'analyst', listVulnerabilities: 'analyst', importAdvisories: 'admin', getFeedStatus: 'analyst',
+  listBrowserExtensions: 'analyst', setExtensionStatus: 'policy_admin', listMailVerdicts: 'analyst', getMailSummary: 'analyst', listPrivilegedMode: 'analyst', setPrivilegedMode: 'admin',
   listTenants: 'owner', createTenant: 'owner', listApiKeys: 'admin',
   getMe: 'developer', switchTenant: 'developer',
 };

@@ -25,6 +25,12 @@ import { Audit } from './screens/Audit.tsx';
 import { Onboarding } from './screens/Onboarding.tsx';
 import { Backups, Consent, Escalations } from './screens/Compliance.tsx';
 import { Search, Sessions } from './screens/Search.tsx';
+import { Hunt } from './screens/Hunt.tsx';
+import { Quarantine, Ransomware } from './screens/Protection.tsx';
+import { Applications, DeviceControl, Dlp } from './screens/EndpointRules.tsx';
+import { Checks, Extensions, Vulnerabilities } from './screens/Posture.tsx';
+import { Email } from './screens/Email.tsx';
+import { Privileged } from './screens/Privileged.tsx';
 
 function useToken() {
   const [t, setT] = useState(getToken());
@@ -69,6 +75,17 @@ const ROUTES: { pattern: string; title: ConsoleKey; ops: string[]; render: (p: R
   { pattern: '/consent', title: 'nav.consent', ops: ['listConsents'], render: () => <Consent /> },
   { pattern: '/escalations', title: 'nav.escalations', ops: ['listEscalations'], render: () => <Escalations /> },
   { pattern: '/backups', title: 'nav.backups', ops: ['listBackups'], render: () => <Backups /> },
+  { pattern: '/hunt', title: 'nav.hunt', ops: ['hunt'], render: () => <Hunt /> },
+  { pattern: '/quarantine', title: 'nav.quarantine', ops: ['listQuarantine'], render: () => <Quarantine /> },
+  { pattern: '/ransomware', title: 'nav.ransomware', ops: ['listRansomwareIncidents'], render: () => <Ransomware /> },
+  { pattern: '/applications', title: 'nav.applications', ops: ['listAppRules'], render: () => <Applications /> },
+  { pattern: '/device-control', title: 'nav.device_control', ops: ['listDeviceControlRules'], render: () => <DeviceControl /> },
+  { pattern: '/dlp', title: 'nav.dlp', ops: ['listDlpRules'], render: () => <Dlp /> },
+  { pattern: '/vulnerabilities', title: 'nav.vulnerabilities', ops: ['listVulnerabilities'], render: () => <Vulnerabilities /> },
+  { pattern: '/extensions', title: 'nav.extensions', ops: ['listBrowserExtensions'], render: () => <Extensions /> },
+  { pattern: '/checks', title: 'nav.checks', ops: ['getChecksSummary'], render: () => <Checks /> },
+  { pattern: '/email', title: 'nav.email', ops: ['listMailVerdicts'], render: () => <Email /> },
+  { pattern: '/privileged', title: 'nav.privileged', ops: ['listPrivilegedMode'], render: () => <Privileged /> },
   { pattern: '/search', title: 'nav.home', ops: [], render: () => <Search /> },
 ];
 
@@ -85,7 +102,7 @@ function Routes() {
   return <><PageHeader title={ct('err.not_found')} /><div className="state" role="alert"><a className="btn primary" href="/console/" onClick={(e) => { e.preventDefault(); navigate('/'); }}>{ct('nav.home')}</a></div></>;
 }
 
-const GROUPS: NavGroup[] = ['operate', 'govern', 'admin'];
+const GROUPS: NavGroup[] = ['operate', 'endpoint', 'govern', 'admin'];
 function Sidebar({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
   const { me, view } = useApp();
   const loc = useLocation();

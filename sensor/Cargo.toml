@@ -1,0 +1,29 @@
+# NOT COMPILED ON THE AUTHORING MACHINE (no Rust toolchain). Reviewable source; see sensor/README.md.
+[workspace]
+resolver = "2"
+members = ["core", "windows", "linux"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.78"
+
+[workspace.dependencies]
+# Each dependency is MIT, Apache-2.0 or BSD. The SBOM (CycloneDX) is produced by `cargo cyclonedx` at release.
+prost = "0.13"
+prost-build = "0.13"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+regex = "1"
+thiserror = "1"
+log = "0.4"
+
+[profile.release]
+panic = "abort"      # a panic in a privileged process must not unwind into an inconsistent state: the service manager restarts it
+lto = true
+codegen-units = 1
+opt-level = "s"

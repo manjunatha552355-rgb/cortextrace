@@ -258,6 +258,38 @@ export const MIGRATIONS: string[] = [
      match_id TEXT PRIMARY KEY, indicator_id TEXT NOT NULL, event_id TEXT, event_ts INTEGER, matched_at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL,
      UNIQUE (indicator_id, event_id)
    );`,
+  // ---- WS-H: privileged sensor tables (items 62 to 75). Integrator: renumber/merge with the other workstreams' migrations. ----
+  `CREATE TABLE sensor_quarantine (
+     quarantine_id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, original_path TEXT NOT NULL, device_id TEXT NOT NULL, reason TEXT NOT NULL,
+     quarantined_at INTEGER NOT NULL, restored_at INTEGER, restored_by TEXT
+   );
+   CREATE TABLE sensor_ransomware_events (
+     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, pid INTEGER NOT NULL, signal TEXT NOT NULL, files_affected INTEGER NOT NULL, cached_files INTEGER NOT NULL,
+     process_chain TEXT, status TEXT NOT NULL DEFAULT 'open'
+   );
+   CREATE TABLE sensor_file_cache_entries (
+     id TEXT PRIMARY KEY, incident_id INTEGER, original_path TEXT NOT NULL, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL, cached_at INTEGER NOT NULL, restored_at INTEGER
+   );
+   CREATE TABLE sensor_compliance_checks (
+     check_id TEXT NOT NULL, device_id TEXT NOT NULL, status TEXT NOT NULL, evidence TEXT NOT NULL, checked_at INTEGER NOT NULL, PRIMARY KEY (device_id, check_id)
+   );
+   CREATE TABLE sensor_vulnerabilities (
+     device_id TEXT NOT NULL, software TEXT NOT NULL, version TEXT, cve_id TEXT NOT NULL, cvss REAL NOT NULL, epss REAL NOT NULL, kev INTEGER NOT NULL,
+     confidence TEXT NOT NULL, status TEXT NOT NULL, PRIMARY KEY (device_id, software, cve_id)
+   );
+   CREATE TABLE sensor_browser_extensions (
+     browser TEXT NOT NULL, ext_id TEXT NOT NULL, version TEXT NOT NULL, permissions TEXT NOT NULL, risk_score INTEGER NOT NULL, status TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (browser, ext_id)
+   );
+   CREATE TABLE sensor_dlp_events (
+     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, channel TEXT NOT NULL, rule_id TEXT, action TEXT NOT NULL, file_sha256 TEXT, classification TEXT, justification TEXT
+   );
+   CREATE TABLE sensor_mail_verdicts (
+     message_id_hash TEXT PRIMARY KEY, sender_domain TEXT NOT NULL, verdict TEXT NOT NULL, signals TEXT NOT NULL, action TEXT NOT NULL, ts INTEGER NOT NULL
+   );
+   CREATE TABLE sensor_commands (
+     command_id TEXT PRIMARY KEY, type TEXT NOT NULL, issued_by TEXT NOT NULL, approved_by TEXT, reason TEXT NOT NULL, received_at INTEGER NOT NULL,
+     status TEXT NOT NULL, detail TEXT NOT NULL, finished_at INTEGER
+   );`,
   // ---- WS-D governance (items 76 to 79, 81). Tables prefixed ws_d_; the integrator renumbers this block. ----
   `CREATE TABLE ws_d_notice_versions (
      version TEXT PRIMARY KEY, sha256 TEXT NOT NULL, tenant_id TEXT, generated_from_config_sha TEXT NOT NULL,
@@ -388,6 +420,15 @@ export const MIGRATIONS: string[] = [
      pack_id TEXT NOT NULL, version TEXT NOT NULL, reason TEXT NOT NULL, key_id TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (pack_id, version)
    );
    CREATE TABLE ws_i_pack_index (id INTEGER PRIMARY KEY CHECK (id = 1), fetched_at INTEGER NOT NULL, source TEXT NOT NULL, key_id TEXT NOT NULL, sha256 TEXT NOT NULL, body TEXT NOT NULL);`,
+  // ---- WS-H (WSH-28): detail the sensor reports for extensions and mail ----
+  `ALTER TABLE sensor_browser_extensions ADD COLUMN name TEXT;
+   ALTER TABLE sensor_browser_extensions ADD COLUMN install_source TEXT NOT NULL DEFAULT 'unknown';
+   ALTER TABLE sensor_browser_extensions ADD COLUMN publisher_verified INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE sensor_browser_extensions ADD COLUMN recent_owner_change INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE sensor_browser_extensions ADD COLUMN threat_intel_hit INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE sensor_browser_extensions ADD COLUMN sends_page_content_to_ai INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE sensor_mail_verdicts ADD COLUMN target_user TEXT;
+   ALTER TABLE sensor_mail_verdicts ADD COLUMN banner TEXT;`,
 ];
 
 export interface EventQuery {

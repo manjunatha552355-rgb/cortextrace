@@ -244,6 +244,9 @@ export const ROUTES: Route[] = [
     },
   },
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
+  // ---- privileged sensor (items 62 to 75): read-only status and action history; actions arrive only as fleet-signed commands, never over HTTP ----
+  { method: 'GET', pattern: /^\/api\/v2\/sensor\/status$/, router: 'read', handler: ({ engine }) => engine.sensor.status() },
+  { method: 'GET', pattern: /^\/api\/v2\/sensor\/commands$/, router: 'read', handler: ({ engine }) => engine.store.db.prepare('SELECT command_id, type, issued_by, approved_by, reason, received_at, status, detail, finished_at FROM sensor_commands ORDER BY received_at DESC LIMIT 200').all() },
   // ---- compliance evidence (item 29) and rule marketplace (item 36): read views here; generating packs, installing and promoting are control actions ----
   { method: 'GET', pattern: /^\/api\/v2\/compliance\/frameworks$/, router: 'read', handler: ({ engine }) => ({ items: engine.compliance.frameworks(), tasks: engine.compliance.tasks() }) },
   { method: 'GET', pattern: /^\/api\/v2\/compliance\/packs$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.compliance.packs(query.get('framework') ?? undefined) }) },
