@@ -8,7 +8,7 @@ Branch `v2/ws-h-sensor`. Read `docs/SENSOR.md` first.
 - Docs: `docs/SENSOR.md`, decisions WSH-1 to WSH-17, manual checks WS-H-1 to WS-H-37, changelog.
 
 ## Next steps for a successor
-1. Wire `engine.sensor.start(trust)` from the fleet client once WS-C lands (trust = pinned keys, signed bundle, consent record, device key). Wire `handleFleetCommand` to the command poller and `canaryDns` to WS-G's canary matcher.
+1. Done (WSH-22): `Engine.refreshSensor()` starts the channel from the fleet enrolment, the stored privileged bundle and the signed consent record. Still manual: the native installer must pin the sensor key in `<data>/sensor/install-keys.json`. Wire `handleFleetCommand` to the command poller and `canaryDns` to WS-G's canary matcher.
 2. Screens (UI half of items 62 to 75) and the fleet REST handlers; feed sync for vulnerabilities.
 3. On a machine with toolchains run the manual checks; fix what the compiler finds in `sensor/` (it was never compiled).
 

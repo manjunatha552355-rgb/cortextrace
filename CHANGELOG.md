@@ -7,6 +7,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 See [docs/SENSOR.md](docs/SENSOR.md). The native sensor in `sensor/` is source for review and was not compiled or run; manual checks are in `docs/V2_MANUAL_CHECKS.md` (WS-H).
 
 ### Added
+- The engine starts the privileged sensor channel itself (`Engine.refreshSensor`, `src/sensor/trust.ts`, WSH-22): only with `sensor.enabled`, managed mode, consent allowing it, enrolment, a pinned sensor key and a given consent record; stopped on withdrawal. The selective wipe now removes collected company data and the `sensor_*` rows, keeps the audit chain and consent records, and respects a legal hold (WSH-23).
 - `SensorManager` (`engine.sensor`): verified-sensor activation gate, telemetry to alerts with ATT&CK ids, fleet-signed device actions (isolate, release, process kill, lock, selective wipe) that are accepted only while a verified sensor is connected and are audited before and after; fail closed when the sensor is absent, silent or its hello signature is wrong.
 - Endpoint logic with tests: application allowlisting, device control, DLP decisions, work-profile scope, compliance checks and health score, vulnerability matching, browser extension risk and policy documents, ransomware guard and rollback cache, phishing scoring, process tree, hunt, restorable quarantine, privileged-mode settings.
 - `sensor.*` config (off by default, weakening rules), `sensor_*` tables, read-only `GET /api/v2/sensor/status` and `/api/v2/sensor/commands`, DNS canary hook `engine.canaryDns`.

@@ -59,7 +59,7 @@ export function verifyCommand(env: unknown, keys: Map<string, KeyObject>, o: { d
 export interface AgentDeps {
   engineVersion: string; tags(): string[];
   /** apply a verified bundle; throw to report the failure (the last good bundle stays) */
-  applyBundle(b: PolicyBundle): Promise<void> | void;
+  applyBundle(b: PolicyBundle, env: SignedEnvelope): Promise<void> | void;
   /** execute a verified command */
   runCommand(c: FleetCommand, env: SignedEnvelope): Promise<{ status: 'applied' | 'failed' | 'rejected'; detail: string }>;
   /** events with timestamp >= ts, oldest first (the server de-duplicates by event_id) */
@@ -114,7 +114,7 @@ export class FleetAgent {
         continue;
       }
       try {
-        await this.d.applyBundle(v.bundle);
+        await this.d.applyBundle(v.bundle, env as SignedEnvelope);
         this.c.state.applied[`${v.bundle.scope.type}:${v.bundle.scope.id}`] = v.bundle.sequence;
         this.c.save();
         states.push({ bundle_sha256: v.sha256, sequence: v.bundle.sequence, applied_at: this.now(), error: null });

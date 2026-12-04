@@ -2,6 +2,8 @@
 // Control reaches the engine only through this mTLS channel (never local HTTP). Policy bundles become policies +
 // locked settings; signed `kill` commands stop sessions through the same Engine.killSession as the local kill switch.
 import { join } from 'node:path';
+import { rmSync, writeFileSync } from 'node:fs';
+import { PRIVILEGED_BUNDLE_FILE } from '../sensor/trust.ts';
 import type { Engine } from '../core/engine.ts';
 import { FleetClient } from './client.ts';
 import { FleetAgent } from './agent.ts';
@@ -19,11 +21,15 @@ export function startFleetLink(engine: Engine, opts: { dir: string; version: str
   const agent = new FleetAgent(client, {
     engineVersion: opts.version,
     tags: () => [],
-    applyBundle(b: PolicyBundle) {
+    applyBundle(b: PolicyBundle, env: SignedEnvelope) {
       const yaml = b.policies.map((p) => p.yaml).join('\n---\n');
       if (yaml) engine.savePolicies(yaml, `fleet bundle ${b.bundle_id} (sequence ${b.sequence})`, sys(`fleet:${b.created_by}`, `fleet bundle ${b.bundle_id}`));
       // settings from the bundle: managed values; a bundle is signed policy, so it may tighten or relax what the admin chose centrally
       if (Object.keys(b.settings.values).length) engine.config.update(b.settings.values, sys(`fleet:${b.created_by}`, `fleet bundle ${b.bundle_id}`));
+      // item 75: the signed envelope that enables privileged mode is kept as-is (the sensor re-verifies it); the latest applied bundle wins (ponytail: per-group scopes would need one file per scope)
+      const pb = join(dir, PRIVILEGED_BUNDLE_FILE);
+      if (b.privileged_mode?.enabled) writeFileSync(pb, JSON.stringify(env), { mode: 0o600 }); else rmSync(pb, { force: true });
+      engine.refreshSensor();
     },
     async runCommand(c: FleetCommand, env: SignedEnvelope) {
       if (c.type !== 'kill') {

@@ -105,6 +105,8 @@ export class SensorManager extends EventEmitter {
   }
 
   stop() { this.client?.stop(); this.client = null; }
+  /** true while a channel to the sensor is open or being opened */
+  get running() { return !!this.client; }
 
   /** Re-offers activation (new bundle or a fresh consent record arrived). */
   update(patch: Partial<Pick<SensorTrust, 'bundle' | 'consent'>>) {

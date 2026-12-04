@@ -50,6 +50,7 @@ import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
 import { SensorManager } from '../sensor/manager.ts';
+import { loadSensorTrust } from '../sensor/trust.ts';
 import { SupplyService } from '../supply/service.ts';
 import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 import { Governance, type GovernanceOptions } from '../governance/service.ts';
@@ -252,7 +253,7 @@ export class Engine extends EventEmitter {
       emit: (e) => this.enqueue({ ...e, adapter_id: 'cortextrace' }),
       alert: (id, title, reason, sev) => this.raiseSystemAlert(id, title, reason, sev),
       log: (m, d) => this.log.warn('governance', m, d), stopped: () => this.stopped,
-      onStateChange: () => { if (this.stopped) return; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after consent change failed', { error: (e as Error).message }); } this.emit('consent', this.gov.consent.state()); },
+      onStateChange: () => { if (this.stopped) return; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after consent change failed', { error: (e as Error).message }); } this.emit('consent', this.gov.consent.state()); this.refreshSensor(); },
     });
     this.tokens = this.issueTokens();
     this.registry = new AdapterRegistry(this.cfg().custom_agents);
@@ -431,7 +432,29 @@ export class Engine extends EventEmitter {
     this.fleetLink = startFleetLink(this, { dir: fleetDir(this.opts.dataDir), version: VERSION });
     this.startIntegrity();
     this.connectors.start();
+    this.refreshSensor();
     this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir, fleet: !!this.fleetLink });
+  }
+
+  /**
+   * Items 62, 69, 70, 75, 76 (WSH-20, WSH-22): the one place the privileged sensor channel is started or stopped. It runs at engine start and again
+   * whenever consent or the applied privileged bundle changes. The channel opens only when sensor.enabled, the device is in managed mode, the
+   * consent gate allows (notice acknowledged, not restricted), fleet keys, a pinned sensor install key and a given consent record exist; the
+   * activation itself is verified again by the sensor manager and the sensor. Otherwise it is stopped (fail closed).
+   */
+  refreshSensor() {
+    if (this.stopped || !this.sensor) return;
+    try {
+      const { device_id: _d, audit_seq: _a, tier: _t, ...rec } = this.gov.consent.latest() ?? ({} as never); // the record exactly as signed (the wire schema is strict)
+      const r = this.cfg().sensor.enabled && this.gov.gateRestriction() === null
+        ? loadSensorTrust({ dataDir: this.opts.dataDir, fleetDir: fleetDir(this.opts.dataDir), deviceMode: this.cfg().consent.device_mode, osUser: this.gov.userId, engineVersion: VERSION,
+          consentKeyPem: this.gov.keys.publicKeyPem(), consentRecord: 'consent_id' in rec ? JSON.stringify(rec) : null })
+        : null;
+      if (!r || !r.ok) { this.sensor.stop(); return; }
+      if (r.trust.consent === null) this.sensor.stop();
+      else if (this.sensor.running) this.sensor.update({ bundle: r.trust.bundle, consent: r.trust.consent });
+      else this.sensor.start(r.trust);
+    } catch (e) { this.log.warn('sensor', 'sensor refresh failed; the channel stays closed', { error: (e as Error).message }); this.sensor.stop(); }
   }
 
   /** true from the start of stop(): work deferred from engine events must check it before touching the store */
