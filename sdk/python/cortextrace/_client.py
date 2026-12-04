@@ -134,7 +134,7 @@ class Cortextrace:
                  data_dir: Optional[str] = None, token_from_env: bool = False, fail_mode: str = "closed",
                  session_id: Optional[str] = None, agent_version: Optional[str] = None,
                  guard_timeout_s: float = 135.0, request_timeout_s: float = 5.0, max_buffer: int = 10_000,
-                 flush_interval_s: float = 1.0, event_version: int = 2,
+                 flush_interval_s: float = 1.0, event_version: int = 2, identity_file: Optional[str] = None,
                  on_error: Optional[Callable[[str], None]] = None):
         self.agent = agent or os.environ.get("CORTEXTRACE_AGENT") or "custom-agent"
         if not _AGENT_RE.match(self.agent):
@@ -149,6 +149,8 @@ class Cortextrace:
         self._guard_timeout, self._timeout = guard_timeout_s, request_timeout_s
         self._max_buffer, self._flush_interval, self._event_version = max_buffer, flush_interval_s, event_version
         self._on_error = on_error
+        self._identity_file = identity_file
+        self._ident_key: Any = None
         self._conn: Optional[tuple[str, str]] = None
         self._buffer: list[dict] = []
         self._lock = threading.Lock()
@@ -245,13 +247,51 @@ class Cortextrace:
                 if not batch:
                     return
                 try:
-                    res = self._post("/api/v2/events", batch, self._timeout)
+                    res = self._send_batch(batch)
                 except (OSError, ConnectionError) as e:
                     self._requeue(batch)
                     self._error(f"events not delivered ({type(e).__name__}); {self.buffered} buffered")
                     return
                 if res.status >= 300:
                     self._error(f"engine refused {len(batch)} events: HTTP {res.status}")
+
+    def _identity(self) -> Any:
+        """Loads the workload key from identity_file, registering the agent on first use (items 13.4 and 35).
+        Ed25519 is not in the standard library, so this needs the optional ``cryptography`` package."""
+        if self._ident_key is not None:
+            return self._ident_key
+        try:
+            from cryptography.hazmat.primitives.serialization import load_der_private_key
+        except ImportError as e:
+            raise ConnectionError("identity_file needs the optional 'cryptography' package (pip install cryptography)") from e
+        import base64
+        path = Path(self._identity_file or "")
+        try:
+            saved = json.loads(path.read_text("utf-8"))
+        except (OSError, ValueError):
+            res = self._post("/api/v2/sdk/register", {"agent_type": self.agent}, self._timeout)
+            if res.status >= 300:
+                raise ConnectionError(f"workload registration refused: HTTP {res.status}")
+            k = res.json()
+            saved = {"agent_type": self.agent, "public_key": k["public_key"], "private_key": k["private_key"]}
+            # "x": a second process that registered first wins; this one fails closed instead of overwriting the key
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(saved, f)
+        if saved.get("agent_type") != self.agent or not saved.get("private_key"):
+            raise ConnectionError(f"identity file does not belong to {self.agent}")
+        self._ident_key = load_der_private_key(base64.b64decode(saved["private_key"]), password=None)
+        return self._ident_key
+
+    def _send_batch(self, batch: list[dict]) -> "_Response":
+        """Posts one batch: plain, or signed over the exact text of the events when this agent has a workload identity."""
+        if not self._identity_file:
+            return self._post("/api/v2/events", batch, self._timeout)
+        import base64
+        key = self._identity()
+        events_json = json.dumps(batch)
+        sig = base64.b64encode(key.sign(f"{self.agent}\n{events_json}".encode("utf-8"))).decode("ascii")
+        return self._post("/api/v2/sdk/events", {"agent_type": self.agent, "events_json": events_json, "signature": sig}, self._timeout)
 
     def _requeue(self, batch: list[dict]) -> None:
         """Puts an unsent batch back in front; the cap still drops the oldest first."""

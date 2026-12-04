@@ -1,6 +1,6 @@
 import { INTEGRATION_ROUTES } from './integrations-routes.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { userInfo } from 'node:os';
 import { gunzip, inflate as inflateFn } from 'node:zlib';
 import { promisify } from 'node:util';
@@ -10,6 +10,7 @@ import { SEVERITIES, EVENT_TYPES, AGENT_EVENT_TYPES, DATA_CLASSES, DECISIONS, ty
 import { OPENAPI } from './openapi.ts';
 import { ChangeRefused } from '../core/config.ts';
 import { BrokerError } from '../broker/broker.ts';
+import { registerWorkload, verifyWorkloadBytes, workloadPublicKey } from '../supply/identity.ts';
 
 /**
  * Routers by trust (item 34):
@@ -122,6 +123,42 @@ export const ROUTES: Route[] = [
     handler: ({ engine, body }) => {
       const parsed = z.array(apiEventSchema).max(5000).safeParse(Array.isArray(body) ? body : [body]);
       if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      // an agent with a registered workload key (item 13.4) must sign its batches: the unsigned path would let any local process speak for it
+      for (const t of new Set(parsed.data.map((e) => e.agent_type))) if (workloadPublicKey(engine.store, t)) throw new HttpError(403, `${t} has a workload identity: send signed batches to /api/v2/sdk/events`, 'signature_required');
+      return { accepted: engine.ingestApiEvents(parsed.data) };
+    },
+  },
+  // ---- workload identity for SDK agents (items 13.4 and 35): register once, then sign every batch ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/sdk\/register$/, router: 'ingest', maxBody: 4096,
+    handler: ({ engine, body }) => {
+      const b = z.object({ agent_type: z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"agent_type": "..."}');
+      const t = b.data.agent_type;
+      // built-in agents are verified by the engine (signatures, publishers), never by a self-registered key
+      if (engine.registry.get(t) || engine.registry.get(`custom.${t}`)) throw new HttpError(403, `${t} is a known agent type and cannot take a workload key`, 'reserved_agent_type');
+      if (workloadPublicKey(engine.store, t)) throw new HttpError(409, `${t} already has a workload identity; use the key file saved at the first registration`, 'already_registered');
+      const keys = registerWorkload(engine.store, t);
+      engine.audit.append({ actor: { type: 'system', id: 'sdk', role: null, via: 'api' }, action: 'sdk.workload_registered', category: 'system', target: t, subject: null, before: null, after: { public_key_sha256: createHash('sha256').update(keys.public_key).digest('hex') }, reason: null });
+      return keys;
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/sdk\/events$/, router: 'ingest', maxBody: MB,
+    handler: ({ engine, body }) => {
+      const b = z.object({ agent_type: z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/), events_json: z.string().max(MB), signature: z.string().max(200) }).strict().safeParse(body);
+      if (!b.success) throw new HttpError(422, 'body must be {"agent_type", "events_json", "signature"}');
+      const { agent_type: t, events_json, signature } = b.data;
+      if (!workloadPublicKey(engine.store, t)) throw new HttpError(404, `${t} has no workload identity; register it first`, 'not_registered');
+      if (!verifyWorkloadBytes(engine.store, t, Buffer.from(`${t}\n${events_json}`, 'utf8'), signature)) {
+        engine.audit.append({ actor: { type: 'system', id: 'sdk', role: null, via: 'api' }, action: 'sdk.signature_rejected', category: 'system', target: t, subject: null, before: null, after: null, reason: 'bad signature on an event batch' });
+        throw new HttpError(401, 'signature does not match the registered workload key', 'bad_signature');
+      }
+      let raw: unknown;
+      try { raw = JSON.parse(events_json); } catch { throw new HttpError(400, 'events_json is not JSON'); }
+      const parsed = z.array(apiEventSchema).max(5000).safeParse(raw);
+      if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      if (parsed.data.some((e) => e.agent_type !== t)) throw new HttpError(422, 'every event must carry the signing agent_type', 'agent_type_mismatch');
       return { accepted: engine.ingestApiEvents(parsed.data) };
     },
   },

@@ -115,6 +115,12 @@ export interface ClientOptions {
   maxBuffer?: number;
   /** automatic flush delay after event(); 0 turns automatic flushing off (call flush()) */
   flushIntervalMs?: number;
+  /**
+   * Workload identity (items 13.4 and 35). Path of a key file (user-only, 0600). If it does not exist the SDK registers
+   * the agent with the engine and stores the key pair there; every event batch is then signed with Ed25519. Once an
+   * agent has an identity the engine refuses its unsigned batches. Node only.
+   */
+  identityFile?: string;
   /** 2 (default) sends v2 events; 1 sends the v1 shape for engines older than v2 */
   eventVersion?: 1 | 2;
   fetch?: typeof fetch;
@@ -159,6 +165,7 @@ export class Cortextrace {
   /** events dropped because the buffer was full */
   dropped = 0;
   private sess: { id: string; token: string } | null = null;
+  private ident: { privateKey: string } | null = null;
 
   constructor(opts: ClientOptions = {}) {
     const env = typeof process !== 'undefined' ? process.env : ({} as Record<string, string | undefined>);
@@ -227,12 +234,42 @@ export class Cortextrace {
     return this.flushing;
   }
 
+  /** Loads the workload key from identityFile, registering the agent on first use. */
+  private async identity(): Promise<{ privateKey: string }> {
+    if (this.ident) return this.ident;
+    const fs = await import('node:fs');
+    const file = this.opts.identityFile!;
+    let saved: { agent_type?: string; private_key?: string } | null = null;
+    try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* not registered yet */ }
+    if (!saved) {
+      const res = await this.post('/api/v2/sdk/register', { agent_type: this.agent }, this.opts.requestTimeoutMs ?? 5000);
+      if (!res.ok) throw new Error(`workload registration refused: HTTP ${res.status}`);
+      const k = (await res.json()) as { public_key: string; private_key: string };
+      // 'wx': a second process that registered first wins; this one then fails closed instead of overwriting the key
+      fs.writeFileSync(file, JSON.stringify({ agent_type: this.agent, public_key: k.public_key, private_key: k.private_key }), { mode: 0o600, flag: 'wx' });
+      saved = { agent_type: this.agent, private_key: k.private_key };
+    }
+    if (saved.agent_type !== this.agent || !saved.private_key) throw new Error(`identity file does not belong to ${this.agent}`);
+    return (this.ident = { privateKey: saved.private_key });
+  }
+
+  /** Posts one batch: plain, or signed over the exact text of the events when this agent has a workload identity. */
+  private async sendBatch(batch: Record<string, unknown>[]): Promise<Response> {
+    const timeout = this.opts.requestTimeoutMs ?? 5000;
+    if (!this.opts.identityFile) return this.post('/api/v2/events', batch, timeout);
+    const { sign, createPrivateKey } = await import('node:crypto');
+    const id = await this.identity();
+    const events_json = JSON.stringify(batch);
+    const signature = sign(null, Buffer.from(`${this.agent}\n${events_json}`, 'utf8'), createPrivateKey({ key: Buffer.from(id.privateKey, 'base64'), format: 'der', type: 'pkcs8' })).toString('base64');
+    return this.post('/api/v2/sdk/events', { agent_type: this.agent, events_json, signature }, timeout);
+  }
+
   private async drain() {
     while (this.buffer.length) {
       // Taken out before sending: event() may append or drop the oldest while the request is in flight.
       const batch = this.buffer.splice(0, BATCH);
       let res: Response;
-      try { res = await this.post('/api/v2/events', batch, this.opts.requestTimeoutMs ?? 5000); } catch (e) {
+      try { res = await this.sendBatch(batch); } catch (e) {
         this.buffer.unshift(...batch);
         const max = this.opts.maxBuffer ?? 10_000;
         if (this.buffer.length > max) { this.dropped += this.buffer.length - max; this.buffer.splice(0, this.buffer.length - max); }

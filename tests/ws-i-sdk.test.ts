@@ -248,6 +248,56 @@ test('TS SDK scanUntrusted() uses the WS-B injection scanner: verdicts from scor
   assert.equal((await post('/api/v2/injection/scan', { text: 'x', source_type: 'other' }, 'bad')).status, 401);
 });
 
+test('workload identity: SDK registers once, signs every batch; unsigned, forged and re-registration attempts are refused and audited', async () => {
+  const idFile = join(home, 'ts-ident.json');
+  const events = (agent: string) => (rt.engine.store.db.prepare('SELECT count(*) AS n FROM events WHERE agent_type = ?').get(agent) as { n: number }).n;
+  const c = new sdk.Cortextrace({ agent: 'ts-ident', dataDir: dir.dir, identityFile: idFile, flushIntervalMs: 0, onError: (m) => assert.fail(m) });
+  c.event('command_execution', { command: 'ls' });
+  await c.flush();
+  await settle();
+  assert.equal(events('ts-ident'), 1, 'the signed batch is accepted');
+  const saved = JSON.parse(readFileSync(idFile, 'utf8'));
+  assert.equal(saved.agent_type, 'ts-ident');
+  if (process.platform !== 'win32') assert.equal(statSync(idFile).mode & 0o777, 0o600);
+  const url = `http://127.0.0.1:${JSON.parse(readFileSync(join(dir.dir, 'config.json'), 'utf8')).api.port}`;
+  const tok = JSON.parse(readFileSync(join(dir.dir, 'tokens.json'), 'utf8')).ingest;
+  const post = (p: string, b: unknown) => fetch(url + p, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}` }, body: JSON.stringify(b) });
+  const ev = [{ event_type: 'command_execution', agent_type: 'ts-ident', payload: { command: 'rm -rf /' } }];
+  const unsigned = await post('/api/v2/events', ev);
+  assert.equal(unsigned.status, 403);
+  assert.equal(((await unsigned.json()) as any).error.code, 'signature_required');
+  const events_json = JSON.stringify(ev);
+  assert.equal((await post('/api/v2/sdk/events', { agent_type: 'ts-ident', events_json, signature: Buffer.alloc(64).toString('base64') })).status, 401);
+  assert.equal((await post('/api/v2/sdk/events', { agent_type: 'nobody-registered', events_json, signature: 'x' })).status, 404);
+  assert.equal((await post('/api/v2/sdk/register', { agent_type: 'ts-ident' })).status, 409, 'a second registration cannot take over the identity');
+  assert.equal((await post('/api/v2/sdk/register', { agent_type: 'claude-code' })).status, 403, 'built-in agent types cannot take a self-registered key');
+  assert.equal(events('ts-ident'), 1, 'nothing refused was ingested');
+  const audit = rt.engine.store.db.prepare("SELECT action FROM audit_log WHERE action LIKE 'sdk.%' ORDER BY seq").all().map((r: any) => r.action);
+  assert.ok(audit.includes('sdk.workload_registered') && audit.includes('sdk.signature_rejected'), audit.join());
+  // events signed for another agent type are refused even with a valid signature of the right key
+  const { sign, createPrivateKey } = await import('node:crypto');
+  const sig = sign(null, Buffer.from(`ts-ident\n${JSON.stringify([{ ...ev[0], agent_type: 'other' }])}`), createPrivateKey({ key: Buffer.from(saved.private_key, 'base64'), format: 'der', type: 'pkcs8' })).toString('base64');
+  assert.equal((await post('/api/v2/sdk/events', { agent_type: 'ts-ident', events_json: JSON.stringify([{ ...ev[0], agent_type: 'other' }]), signature: sig })).status, 422);
+});
+
+test('Python SDK signs its batches with the workload key (needs the optional cryptography package)', { skip: PY ? false : 'Python 3.10+ not found (listed in V2_MANUAL_CHECKS.md)' }, async () => {
+  const have = await run(PY!, ['-c', 'import cryptography']).then(() => true, () => false);
+  if (!have) return; // cryptography is optional for the SDK; the manual check lists it
+  const idFile = join(home, 'py-ident.json');
+  const code = `import json,sys
+from cortextrace import Cortextrace
+errs=[]
+c=Cortextrace(agent='py-ident', identity_file=sys.argv[1], flush_interval_s=0, on_error=errs.append)
+c.event('command_execution', {'command':'ls'})
+c.flush()
+print(json.dumps({'errors':errs,'buffered':c.buffered}))`;
+  const out = lastJson((await run(PY!, ['-c', code, idFile], { env, cwd: root })).stdout);
+  assert.deepEqual(out, { errors: [], buffered: 0 });
+  await settle();
+  assert.equal((rt.engine.store.db.prepare("SELECT count(*) AS n FROM events WHERE agent_type = 'py-ident'").get() as { n: number }).n, 1);
+  assert.equal(JSON.parse(readFileSync(idFile, 'utf8')).agent_type, 'py-ident');
+});
+
 test('Python SDK unit tests and examples run green against the real engine', { skip: PY ? false : 'Python 3.10+ not found (listed in V2_MANUAL_CHECKS.md)' }, async () => {
   const unit = await run(PY!, ['-m', 'unittest', 'discover', '-s', join(root, 'sdk/python/tests')], { env, cwd: root });
   assert.match(unit.stderr, /\nOK\s*$/);

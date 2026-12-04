@@ -37,6 +37,10 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 | Large pack notification | Generate a 365-day full pack on a busy device | desktop notification "Evidence pack ready" |
 | Screen reader and keyboard pass of Compliance and Marketplace | VoiceOver or NVDA, Tab through cards, tables and dialogs | every control reachable; status read as text (Met, Partial, Gap) |
 | Framework text review | Have counsel or an auditor compare `src/compliance/frameworks.ts` with the current source texts | mappings confirmed or corrected |
+| SDK framework examples (item 35) | On a machine with network access install LangGraph, LlamaIndex, CrewAI, AutoGen, the OpenAI Agents SDK, the Vercel AI SDK and the MCP Python and TypeScript SDKs, wrap one tool each with the SDK `tool` wrapper and run it against a real engine with a deny policy | each example runs, an allowed call returns, a denied call raises `ActionDenied`; add the working examples to `sdk/*/examples` and CI |
+| SDK workload identity with Python (WSI-23) | `pip install cryptography`, run `tests/ws-i-sdk.test.ts` | the Python signing test runs (it returns early without the package) and passes |
+| PyPI and npm publishing (item 35) | Publish `cortextrace` and `@cortextrace/sdk` from `sdk/` with the owner's accounts and trusted publishing | packages install on a clean machine and the examples run |
+| Compliance and Marketplace screens with a screen reader after the M6 guard work | NVDA or VoiceOver: open both pages, delete a pack, remove and promote a marketplace item, pin a key | the confirmation dialog is announced, typed phrase and reason are required, status is read as text |
 
 ## WS-F: UI screens (items 52 to 61)
 

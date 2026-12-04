@@ -12,6 +12,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 - Marketplace content types `mcp_reputation` and `egress_template` (WSI-20): signature-verified, dry-run first, promotion audited; egress promotion needs admin and a reason.
 - Release key placeholder `src/marketplace/release-key.ts` with a test-only stand-in; the owner must generate and pin the real key (WSI-21, manual check).
 - Signed envelope payload types `rule_pack` and `evidence_pack` (additive contract change WSI-CR1, WSI-18).
+- SDK workload identity (WSI-23): `identityFile` / `identity_file` registers the agent and signs every event batch with Ed25519; the engine then refuses that agent's unsigned batches. New routes `POST /api/v2/sdk/register` and `POST /api/v2/sdk/events`.
+- Compliance and Marketplace pages follow the WS-F UI rules (strings via t(), skeleton and error states, typed phrase and reason for destructive actions) and are in the desktop navigation.
 - Config: `marketplace.*`, `compliance.frameworks`. Routes: `/api/v2/compliance/*` and `/api/v2/marketplace/*` (read), `/api/v2/control/{compliance,marketplace}/*` (socket only).
 
 ## [Unreleased] - v2.0 M6 UI screens (WS-F)
