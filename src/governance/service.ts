@@ -4,11 +4,11 @@ import type { NotificationChannel } from '../contracts/connectors.ts';
 import type { BlobStore } from '../contracts/storage.ts';
 import type { ChangeContext, Config } from '../core/config.ts';
 import type { AuditInput, EventInput, Severity } from '../core/schema.ts';
-import type { AuditLog } from '../storage/audit.ts';
+import { canonical, type AuditLog } from '../storage/audit.ts';
 import type { Store } from '../storage/db.ts';
-import { Backups } from './backup.ts';
+import { Backups, type LegalHold } from './backup.ts';
 import { ConsentService } from './consent.ts';
-import { Escalations, type CausedBy } from './escalation.ts';
+import { Escalations, wireEscalation, type CausedBy } from './escalation.ts';
 import { KeyVault, verifySignature, type KeyProtector } from './keys.ts';
 import { Outbox, type FleetTransport } from './outbox.ts';
 import { noticeDiff } from './notice.ts';
@@ -29,6 +29,8 @@ export interface GovernanceOptions {
   replica?: () => BlobStore | null;
   userId?: string;
   consoleUrl?: string;
+  /** reporting manager and the managers above, from the identity connector (item 25), for escalation routing */
+  managerOf?: (userId: string | null) => { manager: string | null; chain: string[] };
 }
 
 export interface GovernanceDeps extends GovernanceOptions {
@@ -69,17 +71,22 @@ export class Governance {
     this.channels = d.channels ?? [];
     this.keys = new KeyVault(d.dataDir, d.keyProtector ?? null);
     d.audit.cutKeyPem = () => this.keys.publicKeyPem(); // lazy: the key is created on first use, not at every start
+    d.audit.cutKeyPems = () => this.keys.publicKeyPems(); // cuts signed before a key rotation keep verifying
     d.audit.verifySig = verifySignature;
     const appendAudit = (a: AuditInput) => d.audit.append(a);
     this.outbox = new Outbox(d.store);
     this.escalations = new Escalations({
       store: d.store, cfg: d.cfg, audit: appendAudit, alert: d.alert, channels: () => this.channels, log: d.log,
       deviceState: () => this.consent.state() === 'active' ? 'normal' : this.consent.state().replace('_', ' '),
-      consoleUrl: d.consoleUrl ?? 'https://console.invalid',
+      consoleUrl: d.consoleUrl ?? 'https://console.invalid', managerOf: d.managerOf,
+      ship: (e) => { try { this.outbox.enqueue('shipEscalation', { ...wireEscalation(e), caused_by: e.caused_by, flags: e.flags, group_count: e.group_count }, `esc-${e.escalation_id}-${e.status}`); } catch (err) { d.log('escalation not queued for the fleet server', { error: (err as Error).message.slice(0, 200) }); } },
     });
     this.backups = new Backups({
       store: d.store, cfg: d.cfg, keys: this.keys, audit: d.audit, appendAudit, dataDir: d.dataDir, deviceId: d.deviceId, userId: this.userId,
       alert: (id, t, r) => d.alert(id, t, r, 'HIGH'), replica: d.replica,
+      shipHold: (h) => this.queueHold(h),
+      // only devices linked to a fleet server queue backup results (an unenrolled device would queue them forever)
+      ship: (run) => { if (this.fleet) try { this.outbox.enqueue('shipBackupRun', run, `bak-${run.backup_id}-${run.status}-${run.verified ? 'v' : 'u'}`); } catch (err) { d.log('backup run not queued for the fleet server', { error: (err as Error).message.slice(0, 200) }); } },
     });
     this.consent = new ConsentService({
       store: d.store, cfg: d.cfg, keys: this.keys, audit: appendAudit, emit: d.emit, outbox: this.outbox, escalations: this.escalations,
@@ -95,6 +102,14 @@ export class Governance {
   effectivePrivacy(c: Config): Config['privacy'] {
     return this.consent.capability('content_capture') ? c.privacy : { ...c.privacy, prompts: 'metadata', tool_output: 'metadata' };
   }
+
+  /** Holds made on this device go to the fleet server too, so the copy of the data kept there is held as well (WSC-33). */
+  queueHold(h: LegalHold) {
+    if (!this.fleet) return;
+    try { this.outbox.enqueue('shipLegalHold', h, `hold-${h.hold_id}-${h.released_at ? 'released' : 'active'}`); } catch (err) { this.d.log('legal hold not queued for the fleet server', { error: (err as Error).message.slice(0, 200) }); }
+  }
+  /** When the device links to a fleet server: holds created before that are shipped too. */
+  shipExistingHolds() { for (const h of this.backups.holds(true)) this.queueHold(h); }
 
   /** Non-null while agents may run read-only actions only (pending notice, restricted mode, work profile off). */
   gateRestriction(): string | null {
@@ -123,6 +138,24 @@ export class Governance {
   noticeVersions() {
     const v = this.consent.noticeVersions();
     return v.map((x, i) => ({ ...x, diff: Object.fromEntries(Object.entries(x.texts).map(([lang, text]) => [lang, noticeDiff(v[i + 1]?.texts[lang] ?? '', text)])) }));
+  }
+
+  /**
+   * Rotates the governance signing key (WSC-33): owner or admin, audited. The new key is signed by the old one for the fleet server;
+   * consent records still waiting in the outbox are signed again with the new key (a leaked old key must not go on signing, and the
+   * server accepts only the pinned key). Delivery happens at the next outbox flush, which presents the proof before anything else.
+   */
+  rotateKey(ctx: ChangeContext): { fingerprint: string } {
+    if (!['owner', 'admin'].includes(ctx.actor.role ?? '')) throw new Error('forbidden: rotating the governance key needs the owner or admin role');
+    const before = this.keys.fingerprint();
+    this.keys.rotate();
+    const db = this.d.store.db;
+    for (const r of db.prepare(`SELECT id, body FROM ws_d_outbox WHERE op = 'shipConsent'`).all() as { id: number; body: string }[]) {
+      const { device_signature: _old, ...rest } = JSON.parse(r.body) as Record<string, unknown>;
+      db.prepare('UPDATE ws_d_outbox SET body = ?, next_at = 0 WHERE id = ?').run(JSON.stringify({ ...rest, device_signature: this.keys.sign(canonical(rest)) }), r.id);
+    }
+    this.d.audit.append({ actor: ctx.actor, action: 'governance_key.rotated', category: 'privilege', target: 'governance_key', after: { from: before, to: this.keys.fingerprint() }, reason: ctx.reason ?? null });
+    return { fingerprint: this.keys.fingerprint() };
   }
 
   /** Settings, Backups and retention (item 81): last run per type, replica health, the retention table and the holds. */
