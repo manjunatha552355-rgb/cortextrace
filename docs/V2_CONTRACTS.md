@@ -84,7 +84,7 @@ client.guard(action: GuardAction, opts?: { signal?: AbortSignal; fail_mode?: 'cl
 - The payload is the base64 of the canonical JSON.
 - `sha256` is computed over the payload bytes and serves as the content address.
 - The signature is Ed25519 over `cortextrace/<payload_type>/v1\n` followed by the payload.
-- `payload_type` is one of `policy_bundle`, `command` or `approval_verdict` (C-7).
+- `payload_type` is one of `policy_bundle`, `command`, `approval_verdict`, `rule_pack` or `evidence_pack` (C-7; the last two added by WSI-CR1, additive, decision WSI-18).
 
 Endpoints refuse a bundle when any of these hold:
 

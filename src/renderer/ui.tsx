@@ -10,10 +10,11 @@ export function AgentChip({ type }: { type: string }) {
   return <span className="chip"><span className="swatch" style={{ background: seriesColor(type) }} />{agentName(type)}</span>;
 }
 
-export function EventInspector({ event, onClose, onOpenSession, onFilterCorrelation }: { event: EventRow; onClose: () => void; onOpenSession?: (id: string) => void; onFilterCorrelation?: (id: string) => void }) {
+export function EventInspector({ event, onClose, onOpenSession, onFilterCorrelation, extra }: { event: EventRow; onClose: () => void; onOpenSession?: (id: string) => void; onFilterCorrelation?: (id: string) => void; extra?: ReactNode }) {
   return (
     <Drawer title={TYPE_LABEL[event.event_type] ?? event.event_type} onClose={onClose}
       actions={<button className="btn sm" onClick={() => void navigator.clipboard.writeText(JSON.stringify(event, null, 2))}>Copy JSON</button>}>
+      {extra}
       <dl className="kv">
         <dt>Summary</dt><dd className="mono">{event.summary ?? '—'}</dd>
         <dt>Time</dt><dd>{fmtDateTime(event.timestamp)} <span className="muted num">({event.timestamp})</span></dd>

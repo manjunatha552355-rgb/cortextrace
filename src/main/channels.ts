@@ -9,11 +9,22 @@ export const CHANNELS = [
   'gate.pending', 'gate.respond', 'gate.bulk', 'gate.decisions', 'gate.similar',
   'policy.list', 'policy.get', 'policy.versions', 'policy.lint', 'policy.save', 'policy.test', 'policy.promote', 'policy.rollback', 'policy.remove', 'policy.dryrun',
   'session.kill',
+  // WS-I: compliance evidence packs (item 29) and rule marketplace (item 36)
+  'compliance.frameworks', 'compliance.status', 'compliance.generate', 'compliance.packs', 'compliance.pack_export', 'compliance.pack_remove',
+  'marketplace.catalog', 'marketplace.refresh', 'marketplace.item', 'marketplace.install', 'marketplace.install_file', 'marketplace.promote', 'marketplace.uninstall', 'marketplace.trust_key',
   // WS-A: secrets broker, vaults, redaction, exposure correlation
   'broker.status', 'broker.vault_save', 'broker.vault_remove', 'broker.vault_test', 'broker.credential_set', 'broker.credential_remove', 'broker.ref_save', 'broker.ref_remove',
   'broker.revoke', 'broker.usage', 'broker.choose_ttl', 'broker.scan', 'broker.rawkey_migrate',
   'redaction.test', 'redaction.log', 'redaction.settings', 'redaction.ca', 'redaction.ca_remove', 'exposure.list', 'destination.block', 'detection.mark_expected',
   'egress.status', 'egress.rules', 'egress.rule_add', 'egress.rule_remove', 'egress.proposal', 'egress.enforce', 'egress.blocked', 'egress.request_access',
+  // WS-G: anomaly baselines, canaries, usage and budgets, rollback, replay, sandbox, offline bundles
+  'baselines', 'anomaly.feedback', 'canaries', 'canaries.deploy', 'canaries.retire',
+  'usage', 'budgets', 'budget.save', 'budget.remove', 'session.pause', 'session.resume',
+  'snapshots', 'rollback.plan', 'rollback.run', 'replay', 'replay.content',
+  'sandbox.status', 'sandbox.run', 'sandbox.changes', 'sandbox.merge', 'sandbox.stop', 'pick.folder',
+  'offline.bundles', 'offline.import',
+  // WS-F: guided onboarding self-test (item 60)
+  'selftest.run', 'export.save',
   // WS-B: MCP and supply chain, injection, classification, git, LLM, identity, threat intel (items 9 to 14, 16, 40, 42, 45)
   'mcp.list', 'mcp.get', 'mcp.set_status', 'mcp.manifest_decide', 'mcp.diff', 'mcp.discover', 'mcp.rewrite', 'mcp.restore',
   'packages.list', 'packages.check',

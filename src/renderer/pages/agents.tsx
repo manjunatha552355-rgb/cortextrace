@@ -1,43 +1,45 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
-import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate } from '../ui.tsx';
+import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t, queryGate } from '../ui.tsx';
 import { KillControls } from './gate.tsx';
+import { SessionExtras } from './advanced.tsx';
 import type { Detection } from '../../core/schema.ts';
 
 export function AgentsPage({ nav }: PageProps) {
-  const { data: agents, refetch } = useQuery<any[]>('agents', null, { interval: 5000 });
+  const aq = useQuery<any[]>('agents', null, { interval: 5000 });
+  const { data: agents, refetch } = aq;
   const { data: sys } = useQuery<any>('system', null, { interval: 5000 });
   const [filter, setFilter] = useState<'all' | 'running' | 'installed' | 'history'>('all');
   const [selected, setSelected] = useState<any | null>(null);
   const { data: idents } = useQuery<any[]>('identity.list', {}, { interval: 15_000 });
   const identOf = (type: string) => (idents ?? []).find((i) => i.agent_type === type) ?? null;
-  if (!agents) return <div className="muted">Loading…</div>;
+  if (!agents) return queryGate(aq);
   const rows = agents.filter((a) => filter === 'all' || (filter === 'running' ? a.running : filter === 'installed' ? a.installed : a.last_seen > 0));
   const roots = (type: string) => (sys?.tracked_roots ?? []).filter((r: any) => r.adapter_id === type);
 
   return (
     <>
       <div className="stats" style={{ marginBottom: 14 }}>
-        <Stat label="Running now" value={agents.filter((a) => a.running).length} />
-        <Stat label="Installed" value={agents.filter((a) => a.installed).length} />
-        <Stat label="Observed historically" value={agents.filter((a) => a.last_seen > 0).length} />
-        <Stat label="Untrusted" value={agents.filter((a) => a.trust === 'untrusted').length} />
+        <Stat label={t('pg.agents.running_now')} value={agents.filter((a) => a.running).length} />
+        <Stat label={t('pg.agents.installed')} value={agents.filter((a) => a.installed).length} />
+        <Stat label={t('pg.agents.observed_historically')} value={agents.filter((a) => a.last_seen > 0).length} />
+        <Stat label={t('pg.agents.untrusted')} value={agents.filter((a) => a.trust === 'untrusted').length} />
       </div>
       <div className="toolbar">
-        <Segmented label="Agent filter" value={filter} onChange={setFilter} options={[{ id: 'all', label: 'All' }, { id: 'running', label: 'Running' }, { id: 'installed', label: 'Installed' }, { id: 'history', label: 'Observed' }]} />
+        <Segmented label={t('pg.agents.agent_filter')} value={filter} onChange={setFilter} options={[{ id: 'all', label: t('pg.agents.all') }, { id: 'running', label: t('pg.agents.running_2') }, { id: 'installed', label: t('pg.agents.installed_2') }, { id: 'history', label: t('pg.agents.observed') }]} />
         <div className="grow" />
-        <button className="btn" onClick={async () => { await invoke('maintenance.rediscover'); await refetch(); }}>Rescan installed agents</button>
+        <button className="btn" onClick={async () => { await invoke('maintenance.rediscover'); await refetch(); }}>{t('pg.agents.rescan_installed_agents')}</button>
       </div>
       <div className="card">
-        {rows.length === 0 ? <Empty title="No agents match">Installed agents are discovered from known config locations; running agents from the process list.</Empty> : (
+        {rows.length === 0 ? <Empty title={t('pg.agents.no_agents_match')}>{t('pg.agents.installed_agents_are_discovered_from')}<p><button className="btn sm primary" onClick={() => setFilter('all')}>{t('cta.show_all')}</button></p></Empty> : (
           <table className="table">
-            <thead><tr><th>Agent</th><th>Status</th><th>Runtime</th><th>Version</th><th>Identity</th><th>Processes</th><th>Sessions</th><th>Last activity</th><th style={{ width: 140 }}>Risk (24h)</th><th>Trust</th></tr></thead>
+            <thead><tr><th>{t('pg.agents.agent')}</th><th>{t('pg.agents.status')}</th><th>{t('pg.agents.runtime')}</th><th>{t('pg.agents.version')}</th><th>{t('pg.agents.identity')}</th><th>{t('pg.agents.processes')}</th><th>{t('pg.agents.sessions')}</th><th>{t('pg.agents.last_activity')}</th><th style={{ width: 140 }}>{t('pg.agents.risk_24h')}</th><th>{t('pg.agents.trust')}</th></tr></thead>
             <tbody>
               {rows.map((a) => (
                 <tr key={a.agent_id} className="clickable" onClick={() => setSelected(a)} aria-selected={selected?.agent_id === a.agent_id}>
-                  <td><AgentChip type={a.agent_type} /></td>
-                  <td>{a.running ? <span className="chip"><span className="dot" />Running</span> : a.installed ? <span className="dim">Installed</span> : <span className="muted">Not running</span>}</td>
+                  <td><AgentChip type={a.agent_type} />{a.meta?.sdk && <span className="badge" style={{ marginLeft: 6 }} title={t('pg.agents.sdk_title', { version: a.version ? `, ${a.version}` : '' })}>{t('pg.agents.sdk_badge')}</span>}</td>
+                  <td>{a.running ? <span className="chip"><span className="dot" />{t('pg.agents.running')}</span> : a.installed ? <span className="dim">{t('pg.agents.installed')}</span> : <span className="muted">{t('pg.agents.not_running')}</span>}</td>
                   <td className="dim">{a.runtime}</td>
                   <td className="mono dim">{a.version ?? '—'}</td>
                   <td><IdentityBadge ident={identOf(a.agent_type)} /></td>
@@ -47,7 +49,7 @@ export function AgentsPage({ nav }: PageProps) {
                   <td><RiskMeter score={a.risk_score} /></td>
                   <td onClick={(e) => e.stopPropagation()}>
                     <select className="input" value={a.trust} aria-label={`Trust for ${a.display_name}`} onChange={async (e) => { await mutate('agent.trust', { agent_id: a.agent_id, trust: e.target.value }); await refetch(); }}>
-                      <option value="unknown">Unreviewed</option><option value="trusted">Trusted</option><option value="untrusted">Untrusted</option>
+                      <option value="unknown">{t('pg.agents.unreviewed')}</option><option value="trusted">{t('pg.agents.trusted')}</option><option value="untrusted">{t('pg.agents.untrusted')}</option>
                     </select>
                   </td>
                 </tr>
@@ -63,9 +65,9 @@ export function AgentsPage({ nav }: PageProps) {
 
 /** Item 13: verified badge for signed agents, warning for anything else (colour, icon and text). */
 export function IdentityBadge({ ident }: { ident: any | null }) {
-  if (!ident) return <span className="muted" title="Not verified yet: identity is checked when the agent process starts">Not checked</span>;
+  if (!ident) return <span className="muted" title={t('pg.agents.not_verified_yet_identity_is_checked')}>{t('pg.agents.not_checked')}</span>;
   const ok = ident.signature_status === 'valid';
-  const label = ok ? 'Verified' : ident.signature_status === 'unsigned' ? 'Unsigned' : ident.signature_status === 'broken' ? 'Signature broken' : 'Unexpected publisher';
+  const label = ok ? t('pg.agents.verified') : ident.signature_status === 'unsigned' ? t('pg.agents.unsigned') : ident.signature_status === 'broken' ? t('pg.agents.signature_broken') : t('pg.agents.unexpected_publisher');
   return <span className={`badge ${ok ? '' : 'untrusted'}`} title={ident.detail}><span aria-hidden="true">{ok ? '✓' : '!'}</span> {label}</span>;
 }
 
@@ -79,29 +81,29 @@ function IdentityPanel({ agent, ident }: { agent: any; ident: any | null }) {
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); setMsg(null); } catch (e) { setMsg(String((e as Error).message)); } await refetch(); };
   return (
     <>
-      <div className="section-title">Identity</div>
+      <div className="section-title">{t('pg.agents.identity')}</div>
       <dl className="kv">
-        <dt>Status</dt><dd><IdentityBadge ident={ident} /></dd>
-        <dt>Publisher</dt><dd>{ident?.publisher ?? '—'}</dd>
-        <dt>Certificate</dt><dd className="mono">{ident?.cert_sha256 ?? '—'}</dd>
-        <dt>Binary SHA-256</dt><dd className="mono ellipsis" title={ident?.binary_sha256 ?? ''}>{ident?.binary_sha256 ?? '—'}</dd>
-        <dt>Detail</dt><dd>{ident?.detail ?? '—'}</dd>
-        <dt>First seen on</dt><dd className="mono">{history?.at(-1)?.first_seen_device ?? '—'}</dd>
+        <dt>{t('pg.agents.status')}</dt><dd><IdentityBadge ident={ident} /></dd>
+        <dt>{t('pg.agents.publisher')}</dt><dd>{ident?.publisher ?? '—'}</dd>
+        <dt>{t('pg.agents.certificate')}</dt><dd className="mono">{ident?.cert_sha256 ?? '—'}</dd>
+        <dt>{t('pg.agents.binary_sha_256')}</dt><dd className="mono ellipsis" title={ident?.binary_sha256 ?? ''}>{ident?.binary_sha256 ?? '—'}</dd>
+        <dt>{t('pg.agents.detail')}</dt><dd>{ident?.detail ?? '—'}</dd>
+        <dt>{t('pg.agents.first_seen_on')}</dt><dd className="mono">{history?.at(-1)?.first_seen_device ?? '—'}</dd>
       </dl>
       {history && history.length > 1 && <details><summary>Version history ({history.length})</summary>
         <table className="table"><tbody>{history.map((h) => <tr key={h.binary_sha256}><td className="mono">{h.version ?? '—'}</td><td>{h.signature_status}</td><td className="mono ellipsis" style={{ maxWidth: 160 }}>{h.binary_sha256.slice(0, 16)}</td><td className="dim">{fmtAgo(h.last_verified)}</td></tr>)}</tbody></table></details>}
       {ident && ident.signature_status !== 'valid' && (
         <div className="grid" style={{ gap: 6, marginTop: 8 }}>
-          <div className="dim">Exceptions let this agent run while identity.block_unsigned is on. They expire.</div>
-          <input className="input" aria-label="Exception reason" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
-          <div className="toolbar"><select className="input" aria-label="Expiry" value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select>
-            <button className="btn sm" disabled={!reason.trim()} onClick={() => void act(async () => { await invoke('identity.exception_request', { agent_type: agent.agent_type, reason, days }); setReason(''); })}>Request exception</button></div>
+          <div className="dim">{t('pg.agents.exceptions_let_this_agent_run_while')}</div>
+          <input className="input" aria-label={t('pg.agents.exception_reason')} placeholder={t('pg.agents.reason_required')} value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div className="toolbar"><select className="input" aria-label={t('pg.agents.expiry')} value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select>
+            <button className="btn sm" disabled={!reason.trim()} onClick={() => void act(async () => { await invoke('identity.exception_request', { agent_type: agent.agent_type, reason, days }); setReason(''); })}>{t('pg.agents.request_exception')}</button></div>
           {msg && <div className="banner warn" role="alert" style={{ margin: 0 }}>{msg}</div>}
         </div>
       )}
       {mine.map((x) => (
-        <div key={x.exception_id} className="explain-factor"><span>{x.status} · expires {fmtDateTime(x.expires_at)}</span><span className="dim">{x.reason}</span>
-          {x.status === 'pending' && <span><button className="btn sm" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: true }))}>Approve</button> <button className="btn sm ghost" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: false }))}>Deny</button></span>}</div>
+        <div key={x.exception_id} className="explain-factor"><span>{x.status} {t('pg.agents.expires')} {fmtDateTime(x.expires_at)}</span><span className="dim">{x.reason}</span>
+          {x.status === 'pending' && <span><button className="btn sm" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: true }))}>{t('pg.agents.approve')}</button> <button className="btn sm ghost" onClick={() => void act(() => invoke('identity.exception_decide', { exception_id: x.exception_id, approve: false }))}>{t('pg.agents.deny')}</button></span>}</div>
       ))}
     </>
   );
@@ -111,21 +113,21 @@ function AgentDrawer({ agent, ident, roots, onClose, nav }: { agent: any; ident:
   const { data: sessions } = useQuery<any[]>('sessions', { agent_id: agent.agent_id, limit: 50 });
   const { data: dets } = useQuery<Detection[]>('detections', { agent_id: agent.agent_id, limit: 20, min_severity: 'LOW' });
   return (
-    <Drawer title={agent.display_name} onClose={onClose} actions={<button className="btn sm" onClick={() => nav('graph', { agent_id: agent.agent_id })}>View graph</button>}>
+    <Drawer title={agent.display_name} onClose={onClose} actions={<button className="btn sm" onClick={() => nav('graph', { agent_id: agent.agent_id })}>{t('pg.agents.view_graph')}</button>}>
       <dl className="kv">
-        <dt>Agent id</dt><dd className="mono">{agent.agent_id}</dd>
-        <dt>Runtime</dt><dd>{agent.runtime}</dd>
-        <dt>Executable</dt><dd className="mono">{agent.executable ?? '—'}</dd>
-        <dt>First seen</dt><dd>{agent.last_seen ? fmtDateTime(agent.first_seen) : '—'}</dd>
-        <dt>Install paths</dt><dd className="mono">{(agent.meta.install_paths ?? []).join('\n') || '—'}</dd>
-        <dt>Capabilities</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{(agent.meta.capabilities ?? []).map((c: string) => <span key={c} className="badge">{c}</span>)}</dd>
+        <dt>{t('pg.agents.agent_id')}</dt><dd className="mono">{agent.agent_id}</dd>
+        <dt>{t('pg.agents.runtime')}</dt><dd>{agent.runtime}</dd>
+        <dt>{t('pg.agents.executable')}</dt><dd className="mono">{agent.executable ?? '—'}</dd>
+        <dt>{t('pg.agents.first_seen')}</dt><dd>{agent.last_seen ? fmtDateTime(agent.first_seen) : '—'}</dd>
+        <dt>{t('pg.agents.install_paths')}</dt><dd className="mono">{(agent.meta.install_paths ?? []).join('\n') || '—'}</dd>
+        <dt>{t('pg.agents.capabilities')}</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{(agent.meta.capabilities ?? []).map((c: string) => <span key={c} className="badge">{c}</span>)}</dd>
       </dl>
       <IdentityPanel agent={agent} ident={ident} />
-      <div className="section-title">Live processes</div>
+      <div className="section-title">{t('pg.agents.live_processes')}</div>
       {roots.length ? roots.map((r) => (
-        <div key={r.pid} className="dim" style={{ marginBottom: 4 }}><span className="mono">pid {r.pid}</span> · {r.name} · {r.descendants} child processes {r.cwd && <>· <span className="mono">{r.cwd}</span></>}</div>
-      )) : <div className="muted">Not running</div>}
-      <div className="section-title">Recent sessions</div>
+        <div key={r.pid} className="dim" style={{ marginBottom: 4 }}><span className="mono">pid {r.pid}</span> · {r.name} · {t('pg.agents.child_processes', { n: r.descendants })} {r.cwd && <>· <span className="mono">{r.cwd}</span></>}</div>
+      )) : <div className="muted">{t('pg.agents.not_running')}</div>}
+      <div className="section-title">{t('pg.agents.recent_sessions')}</div>
       <table className="table">
         <tbody>
           {(sessions ?? []).slice(0, 15).map((s) => (
@@ -135,11 +137,11 @@ function AgentDrawer({ agent, ident, roots, onClose, nav }: { agent: any; ident:
           ))}
         </tbody>
       </table>
-      <div className="section-title">Recent detections</div>
+      <div className="section-title">{t('pg.agents.recent_detections')}</div>
       {(dets ?? []).map((d) => (
         <div key={d.detection_id} className="explain-factor"><span><SevBadge s={d.severity} /> {d.rule_name}</span><span className="muted">{fmtAgo(d.timestamp)}</span><span className="mono muted ellipsis" style={{ gridColumn: '1 / -1' }}>{d.evidence[0]}</span></div>
       ))}
-      {dets?.length === 0 && <div className="muted">None</div>}
+      {dets?.length === 0 && <div className="muted">{t('pg.agents.none')}</div>}
     </Drawer>
   );
 }
@@ -160,16 +162,16 @@ export function SessionsPage({ nav, from, route }: PageProps) {
   return (
     <>
       <div className="toolbar">
-        <SearchInput value={search} onChange={setSearch} placeholder="Session, workspace or agent" />
-        <label className="chip"><Switch checked={activeOnly} onChange={setActiveOnly} label="Active only" />Active only</label>
+        <SearchInput value={search} onChange={setSearch} placeholder={t('pg.agents.session_workspace_or_agent')} />
+        <label className="chip"><Switch checked={activeOnly} onChange={setActiveOnly} label={t('pg.agents.active_only')} />{t('pg.agents.active_only')}</label>
         <div className="grow" />
-        <span className="muted">Sort</span>
-        <Segmented label="Sort" value={sort} onChange={setSort} options={[{ id: 'activity', label: 'Recent' }, { id: 'risk', label: 'Risk' }, { id: 'events', label: 'Events' }]} />
+        <span className="muted">{t('pg.agents.sort')}</span>
+        <Segmented label={t('pg.agents.sort')} value={sort} onChange={setSort} options={[{ id: 'activity', label: t('pg.agents.recent') }, { id: 'risk', label: t('pg.agents.risk_2') }, { id: 'events', label: t('pg.agents.events_2') }]} />
       </div>
       <div className="card" style={{ overflow: 'auto', maxHeight: 'calc(100vh - 150px)' }}>
-        {rows.length === 0 ? <Empty title="No sessions in range" /> : (
+        {rows.length === 0 ? <Empty title={t('pg.agents.no_sessions_in_range')}><p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'integrations' })}>{t('cta.connect_agent')}</button></p></Empty> : (
           <table className="table">
-            <thead><tr><th>Agent</th><th>Session</th><th>Workspace</th><th>Started</th><th>Duration</th><th>Events</th><th>Status</th><th style={{ width: 150 }}>Risk</th></tr></thead>
+            <thead><tr><th>{t('pg.agents.agent')}</th><th>{t('pg.agents.session')}</th><th>{t('pg.agents.workspace')}</th><th>{t('pg.agents.started')}</th><th>{t('pg.agents.duration')}</th><th>{t('pg.agents.events')}</th><th>{t('pg.agents.status')}</th><th style={{ width: 150 }}>{t('pg.agents.risk')}</th></tr></thead>
             <tbody>
               {rows.map((s) => (
                 <tr key={s.session_id} className="clickable" onClick={() => nav('sessions', { id: s.session_id })}>
@@ -179,7 +181,7 @@ export function SessionsPage({ nav, from, route }: PageProps) {
                   <td className="dim">{fmtDateTime(s.started_at)}</td>
                   <td className="num dim">{fmtDuration((s.ended_at ?? s.last_activity) - s.started_at)}</td>
                   <td className="num">{fmtNum(s.event_count)}</td>
-                  <td>{s.ended_at ? <span className="muted">Ended</span> : Date.now() - s.last_activity < 15 * 60_000 ? <span className="chip"><span className="dot" />Active</span> : <span className="dim">Idle</span>}</td>
+                  <td>{s.ended_at ? <span className="muted">{t('pg.agents.ended')}</span> : Date.now() - s.last_activity < 15 * 60_000 ? <span className="chip"><span className="dot" />{t('pg.agents.active')}</span> : <span className="dim">{t('pg.agents.idle')}</span>}</td>
                   <td><RiskMeter score={s.risk_score} /></td>
                 </tr>
               ))}
@@ -201,50 +203,56 @@ const TYPE_GROUPS: Record<string, string[]> = {
 
 export function SessionDetailPage({ route, nav }: PageProps) {
   const id = route.params.id!;
-  const { data } = useQuery<{ session: any; detections: Detection[] }>('session', { id }, { interval: 5000 });
+  const sq = useQuery<{ session: any; detections: Detection[] }>('session', { id }, { interval: 5000 });
+  const data = sq.data;
   const { data: events } = useQuery<EventRow[]>('events', { session_id: id, order: 'asc', limit: 5000 }, { interval: 5000 });
-  if (!data) return <div className="muted">Loading…</div>;
-  if (!data.session) return <Empty title="Session not found">It may have been removed by the retention policy.</Empty>;
+  const [replay, setReplay] = useState(route.params.replay === '1');
+  if (!data) return queryGate(sq);
+  if (!data.session) return <Empty title={t('pg.agents.session_not_found')}>{t('pg.agents.it_may_have_been_removed')}<p><button className="btn sm primary" onClick={() => nav('sessions')}>{t('cta.back_sessions')}</button></p></Empty>;
   const s = data.session;
   return (
     <div className="grid" style={{ gap: 14 }}>
       <div className="stats">
-        <Stat label="Agent" value={<span style={{ fontSize: 16 }}><AgentChip type={s.agent_type} /></span>} hint={s.pid ? `pid ${s.pid}` : undefined} />
-        <Stat label="Started" value={<span style={{ fontSize: 16 }}>{fmtDateTime(s.started_at)}</span>} hint={s.ended_at ? `ended ${fmtAgo(s.ended_at)}` : `active ${fmtAgo(s.last_activity)}`} />
-        <Stat label="Duration" value={fmtDuration((s.ended_at ?? s.last_activity) - s.started_at)} />
-        <Stat label="Events" value={fmtNum(s.event_count)} />
-        <Stat label="Detections" value={data.detections.filter((d) => d.severity !== 'INFO').length} />
-        <Stat label="Risk score" value={Math.round(s.risk_score)} hint={s.risk?.level} tone={s.risk?.level && s.risk.level !== 'none' ? s.risk.level.toUpperCase() : undefined} />
+        <Stat label={t('pg.agents.agent')} value={<span style={{ fontSize: 16 }}><AgentChip type={s.agent_type} /></span>} hint={s.pid ? `pid ${s.pid}` : undefined} />
+        <Stat label={t('pg.agents.started')} value={<span style={{ fontSize: 16 }}>{fmtDateTime(s.started_at)}</span>} hint={s.ended_at ? `ended ${fmtAgo(s.ended_at)}` : `active ${fmtAgo(s.last_activity)}`} />
+        <Stat label={t('pg.agents.duration')} value={fmtDuration((s.ended_at ?? s.last_activity) - s.started_at)} />
+        <Stat label={t('pg.agents.events')} value={fmtNum(s.event_count)} />
+        <Stat label={t('pg.agents.detections')} value={data.detections.filter((d) => d.severity !== 'INFO').length} />
+        <Stat label={t('pg.agents.risk_score')} value={Math.round(s.risk_score)} hint={s.risk?.level} tone={s.risk?.level && s.risk.level !== 'none' ? s.risk.level.toUpperCase() : undefined} />
       </div>
       <div className="grid cols-3" style={{ alignItems: 'start' }}>
-        <Card title="Timeline" sub={<span className="mono">{id}</span>} className="span-2"
-          right={<><KillControls session={s} /><button className="btn sm" onClick={() => nav('graph', { session_id: id })}>Graph</button><button className="btn sm" onClick={() => void invoke('export.events', { query: { session_id: id }, format: 'jsonl' })}>Export</button></>}>
+        <Card title={t('pg.agents.timeline')} sub={<span className="mono">{id}</span>} className="span-2"
+          right={<><KillControls session={s} /><button className="btn sm" onClick={() => nav('graph', { session_id: id })}>{t('pg.agents.graph')}</button><button className="btn sm" onClick={() => void invoke('export.events', { query: { session_id: id }, format: 'jsonl' })}>{t('pg.agents.export')}</button></>}>
           {s.workspace && <div className="dim mono" style={{ marginBottom: 10 }}>{s.workspace}</div>}
           <Timeline events={events ?? []} nav={nav} />
         </Card>
         <RiskExplanation risk={s.risk} detections={data.detections} />
       </div>
+      <Card title={t('chain.title')} sub={t('chain.sub')} right={<button className="btn sm" aria-pressed={replay} onClick={() => setReplay(!replay)}>{replay ? t('chain.title') : t('replay.title')}</button>}>
+        {!events ? <Skeleton rows={3} /> : replay ? <ReplayPlayer events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} /> : <AttackChainView events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} title={t('pg.agents.chain_of_session', { title: t('chain.title'), id })} />}
+      </Card>
+      <SessionExtras session={s} />
     </div>
   );
 }
 
 export function RiskExplanation({ risk, detections }: { risk: any; detections: Detection[] }) {
   const [open, setOpen] = useState<Detection | null>(null);
-  if (!risk?.factors) return <Card title="Risk explanation"><div className="muted">No risk factors observed. Nothing in this session matched a detection rule or policy.</div></Card>;
+  if (!risk?.factors) return <Card title={t('pg.agents.risk_explanation')}><div className="muted">{t('pg.agents.no_risk_factors_observed_nothing')}</div></Card>;
   const dims = Object.entries(risk.dimensions as Record<string, number>).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   return (
-    <Card title="Risk explanation" sub={`score ${risk.score} · ${risk.level}`}>
+    <Card title={t('pg.agents.risk_explanation')} sub={`score ${risk.score} · ${risk.level}`}>
       <div className="dim" style={{ fontSize: 12, marginBottom: 10 }}>{risk.formula}</div>
-      <div className="section-title" style={{ marginTop: 0 }}>Dimensions</div>
+      <div className="section-title" style={{ marginTop: 0 }}>{t('pg.agents.dimensions')}</div>
       {dims.map(([d, v]) => <div key={d} style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 8, alignItems: 'center', marginBottom: 4 }}><span className="dim">{DIM_LABEL[d] ?? d}</span><RiskMeter score={v} /></div>)}
-      <div className="section-title">Contributing factors</div>
+      <div className="section-title">{t('pg.agents.contributing_factors')}</div>
       {risk.factors.map((f: any) => {
         const det = detections.find((d) => d.detection_id === f.detection_id);
         return (
           <div key={f.detection_id} className="explain-factor" role="button" tabIndex={0} onClick={() => det && setOpen(det)} onKeyDown={(e) => e.key === 'Enter' && det && setOpen(det)} style={{ cursor: 'default' }}>
             <span style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}><SevBadge s={f.severity} /><span className="ellipsis">{f.rule_name}</span></span>
-            <span className="num" title="points contributed before rank decay">+{f.points}</span>
-            <span className="muted" style={{ gridColumn: '1 / -1', fontSize: 11.5 }}>{f.classification.replace('_', ' ')} · confidence {Math.round(f.confidence * 100)}% · {DIM_LABEL[f.dimension]}</span>
+            <span className="num" title={t('pg.agents.points_contributed_before_rank_decay')}>+{f.points}</span>
+            <span className="muted" style={{ gridColumn: '1 / -1', fontSize: 11.5 }}>{t('pg.agents.factor_line', { kind: f.classification.replace('_', ' '), pct: Math.round(f.confidence * 100), dimension: DIM_LABEL[f.dimension] ?? f.dimension })}</span>
             {f.evidence?.[0] && <span className="mono muted ellipsis" style={{ gridColumn: '1 / -1' }} title={f.evidence[0]}>{f.evidence[0]}</span>}
           </div>
         );
@@ -259,21 +267,21 @@ export function DetectionDrawer({ d, onClose, extra }: { d: Detection; onClose: 
   return (
     <Drawer title={d.rule_name} onClose={onClose}>
       <dl className="kv">
-        <dt>Severity</dt><dd><SevBadge s={d.severity} /> <span className="muted">confidence {Math.round(d.confidence * 100)}%</span></dd>
-        <dt>Classification</dt><dd>{d.classification === 'observation' ? 'Observation (fact, not a finding)' : d.classification === 'policy_violation' ? 'Confirmed policy violation' : 'Suspicious indicator (requires review)'}</dd>
-        <dt>Reason</dt><dd>{d.reason}</dd>
-        <dt>Recommended action</dt><dd>{d.recommended_action}</dd>
-        <dt>Rule</dt><dd className="mono">{d.rule_id}</dd>
-        <dt>Risk dimension</dt><dd>{DIM_LABEL[d.dimension]}</dd>
-        <dt>Agent</dt><dd><AgentChip type={d.agent_type} /></dd>
-        <dt>Time</dt><dd>{fmtDateTime(d.timestamp)}</dd>
-        <dt>Detection id</dt><dd className="mono">{d.detection_id}</dd>
+        <dt>{t('pg.agents.severity')}</dt><dd><SevBadge s={d.severity} /> <span className="muted">confidence {Math.round(d.confidence * 100)}%</span></dd>
+        <dt>{t('pg.agents.classification')}</dt><dd>{d.classification === 'observation' ? t('pg.agents.observation_fact_not_a_finding') : d.classification === 'policy_violation' ? t('pg.agents.confirmed_policy_violation') : t('pg.agents.suspicious_indicator_requires_review')}</dd>
+        <dt>{t('pg.agents.reason')}</dt><dd>{d.reason}</dd>
+        <dt>{t('pg.agents.recommended_action')}</dt><dd>{d.recommended_action}</dd>
+        <dt>{t('pg.agents.rule')}</dt><dd className="mono">{d.rule_id}</dd>
+        <dt>{t('pg.agents.risk_dimension')}</dt><dd>{DIM_LABEL[d.dimension]}</dd>
+        <dt>{t('pg.agents.agent')}</dt><dd><AgentChip type={d.agent_type} /></dd>
+        <dt>{t('pg.agents.time')}</dt><dd>{fmtDateTime(d.timestamp)}</dd>
+        <dt>{t('pg.agents.detection_id')}</dt><dd className="mono">{d.detection_id}</dd>
       </dl>
-      <div className="section-title">Evidence</div>
+      <div className="section-title">{t('pg.agents.evidence')}</div>
       {d.evidence.map((e, i) => <pre key={i} className="json" style={{ marginBottom: 6 }}>{e}</pre>)}
-      {d.related_event_ids.length > 0 && <><div className="section-title">Related events</div><div className="mono dim">{d.related_event_ids.join('\n')}</div></>}
-      <div className="section-title">Triggering event</div>
-      {ev ? <pre className="json">{JSON.stringify(ev, null, 2)}</pre> : <div className="muted">Event no longer retained</div>}
+      {d.related_event_ids.length > 0 && <><div className="section-title">{t('pg.agents.related_events')}</div><div className="mono dim">{d.related_event_ids.join('\n')}</div></>}
+      <div className="section-title">{t('pg.agents.triggering_event')}</div>
+      {ev ? <pre className="json">{JSON.stringify(ev, null, 2)}</pre> : <div className="muted">{t('pg.agents.event_no_longer_retained')}</div>}
       {extra}
     </Drawer>
   );
@@ -315,17 +323,17 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
   return (
     <>
       <div className="toolbar">
-        <Segmented label="Event group" value={group} onChange={setGroup} options={[{ id: 'all', label: 'All' }, { id: 'commands', label: 'Commands' }, { id: 'files', label: 'Files' }, { id: 'tools', label: 'Tools' }, { id: 'network', label: 'Network' }, { id: 'security', label: 'Security' }]} />
-        <SearchInput value={search} onChange={setSearch} placeholder="Search timeline" />
+        <Segmented label={t('pg.agents.event_group')} value={group} onChange={setGroup} options={[{ id: 'all', label: t('pg.agents.all') }, { id: 'commands', label: t('pg.agents.commands') }, { id: 'files', label: t('pg.agents.files') }, { id: 'tools', label: t('pg.agents.tools') }, { id: 'network', label: t('pg.agents.network') }, { id: 'security', label: t('pg.agents.security') }]} />
+        <SearchInput value={search} onChange={setSearch} placeholder={t('pg.agents.search_timeline')} />
       </div>
       <div className="replay" style={{ marginBottom: 10 }}>
-        <button className="btn sm" onClick={() => { if (cursor == null || cursor >= filtered.length - 1) setCursor(-1); setPlaying(!playing); }}>{playing ? 'Pause replay' : 'Replay'}</button>
-        <input type="range" min={0} max={Math.max(0, filtered.length - 1)} value={cursor ?? filtered.length - 1} onChange={(e) => { setPlaying(false); setCursor(Number(e.target.value)); }} aria-label="Replay position" />
+        <button className="btn sm" onClick={() => { if (cursor == null || cursor >= filtered.length - 1) setCursor(-1); setPlaying(!playing); }}>{playing ? t('pg.agents.pause_replay') : t('pg.agents.replay')}</button>
+        <input type="range" min={0} max={Math.max(0, filtered.length - 1)} value={cursor ?? filtered.length - 1} onChange={(e) => { setPlaying(false); setCursor(Number(e.target.value)); }} aria-label={t('pg.agents.replay_position')} />
         <span className="muted num" style={{ minWidth: 140, textAlign: 'right' }}>{cursor != null && filtered[cursor] ? fmtTimeMs(filtered[cursor]!.timestamp) : `${filtered.length} events`}</span>
-        {cursor != null && <button className="btn ghost sm" onClick={() => { setCursor(null); setPlaying(false); }}>Show all</button>}
+        {cursor != null && <button className="btn ghost sm" onClick={() => { setCursor(null); setPlaying(false); }}>{t('pg.agents.show_all')}</button>}
       </div>
       <div className="tl" ref={listRef} style={{ maxHeight: 'calc(100vh - 360px)', overflow: 'auto', paddingRight: 4 }}>
-        {shown.length === 0 && <Empty title="No events" />}
+        {shown.length === 0 && <Empty title={t('pg.agents.no_events')}><p><button className="btn sm primary" onClick={() => { setGroup('all'); setSearch(''); }}>{t('cta.show_all')}</button></p></Empty>}
         {shown.map((e, i) => {
           const isOpen = expanded.has(e.event_id);
           const alert = e.event_type === 'security_detection' || e.event_type === 'policy_violation';
@@ -341,7 +349,7 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
                   <div className="tl-head">
                     <span className="type">{TYPE_LABEL[e.event_type] ?? e.event_type}</span>
                     {e.severity !== 'INFO' && <SevBadge s={e.severity} />}
-                    {e.security_labels?.includes('untrusted_input') && <span className="badge untrusted"><span aria-hidden="true">!</span> Untrusted input</span>}
+                    {e.security_labels?.includes('untrusted_input') && <span className="badge untrusted"><span aria-hidden="true">!</span> {t('pg.agents.untrusted_input')}</span>}
                     {e.security_labels?.filter((l) => l.startsWith('package:')).map((l) => <span key={l} className={`badge pkg-${l.slice(8)}`}><span aria-hidden="true">{l === 'package:block' ? '×' : '!'}</span> Package {l.slice(8)}</span>)}
                     <span className="sum mono ellipsis">{e.summary}</span>
                     <span className="muted" style={{ marginLeft: 'auto', whiteSpace: 'nowrap', fontSize: 11.5 }}>{e.duration_ms != null ? `${fmtDuration(e.duration_ms)} · ` : ''}{e.source}{e.fidelity === 'inferred' ? ' (inferred)' : ''}</span>
@@ -350,8 +358,8 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
                     <div style={{ marginTop: 8 }} onClick={(ev) => ev.stopPropagation()}>
                       <pre className="json">{JSON.stringify(e.payload, null, 2)}</pre>
                       <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                        <button className="btn sm" onClick={() => setInspect(e)}>Inspect raw event</button>
-                        {e.correlation_id && byId.get(e.correlation_id) && <button className="btn sm" onClick={() => setInspect(byId.get(e.correlation_id!)!)}>Open parent event</button>}
+                        <button className="btn sm" onClick={() => setInspect(e)}>{t('pg.agents.inspect_raw_event')}</button>
+                        {e.correlation_id && byId.get(e.correlation_id) && <button className="btn sm" onClick={() => setInspect(byId.get(e.correlation_id!)!)}>{t('pg.agents.open_parent_event')}</button>}
                       </div>
                     </div>
                   )}
@@ -360,7 +368,7 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
             </div>
           );
         })}
-        {filtered.length > shown.length && <div className="muted" style={{ padding: 10 }}>Showing first {shown.length} of {filtered.length}; use search or export for the rest.</div>}
+        {filtered.length > shown.length && <div className="muted" style={{ padding: 10 }}>{t('pg.agents.showing_first', { shown: shown.length, total: filtered.length })}</div>}
       </div>
       {inspect && <EventInspector event={inspect} onClose={() => setInspect(null)} onOpenSession={(sid) => nav('sessions', { id: sid })} onFilterCorrelation={(c) => nav('timeline', { correlation_id: c })} />}
     </>

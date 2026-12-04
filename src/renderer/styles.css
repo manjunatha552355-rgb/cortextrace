@@ -155,3 +155,16 @@ li.hit { color: var(--text); font-weight: 560; }
 .badge.mode-enforce { color: var(--sev-critical-text); }
 .badge.mode-dry_run { color: var(--sev-medium-text); }
 @media (prefers-reduced-motion: no-preference) { .gate-modal { animation: dlg-in 140ms ease-out; } }
+
+/* WS-I: compliance status chips (colour + icon + text) and marketplace cards */
+.badge.cstat-met { color: var(--sev-low-text); border-color: color-mix(in srgb, var(--sev-low) 45%, transparent); }
+.badge.cstat-partial { color: var(--sev-medium-text); border-color: color-mix(in srgb, var(--sev-medium) 55%, transparent); }
+.badge.cstat-gap { color: var(--sev-critical-text); border-color: color-mix(in srgb, var(--sev-critical) 45%, transparent); }
+.fw-card { display: grid; gap: 8px; text-align: left; }
+.fw-card[aria-pressed='true'] { outline: 2px solid var(--accent); }
+.pct-bar { height: 8px; border-radius: 4px; background: var(--border); display: flex; overflow: hidden; }
+.pct-bar span { display: block; height: 100%; }
+.pct-bar .m { background: var(--sev-low); } .pct-bar .p { background: var(--sev-medium); } .pct-bar .g { background: var(--sev-critical); }
+.mp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.mp-card { display: grid; gap: 6px; align-content: start; }
+.kv-list { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; font-size: 12px; margin: 6px 0; }

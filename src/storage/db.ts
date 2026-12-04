@@ -152,6 +152,48 @@ export const MIGRATIONS: string[] = [
      tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL,
      UNIQUE (location, name, fingerprint)
    );`,
+  // ---------- WS-G (advanced detection: items 30, 37, 38, 39, 41, 43, 44, 46). Integrator: renumber freely. ----------
+  `CREATE TABLE behaviour_baselines (
+     scope TEXT NOT NULL, feature TEXT NOT NULL, stats_json TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (scope, feature)
+   );
+   CREATE TABLE anomaly_feedback (
+     scope TEXT NOT NULL, feature TEXT NOT NULL, value TEXT NOT NULL, weight REAL NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL,
+     PRIMARY KEY (scope, feature, value)
+   );
+   CREATE TABLE canaries (
+     canary_id TEXT PRIMARY KEY, kind TEXT NOT NULL, location TEXT NOT NULL, device_id TEXT NOT NULL, match TEXT NOT NULL,
+     created_at INTEGER NOT NULL, triggered_at INTEGER, status TEXT NOT NULL DEFAULT 'deployed'
+   );
+   CREATE TABLE usage (
+     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, session_id TEXT, agent_type TEXT NOT NULL, user_id TEXT, model TEXT NOT NULL,
+     input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cached_tokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL,
+     estimated INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL
+   );
+   CREATE INDEX ix_usage_ts ON usage(ts);
+   CREATE INDEX ix_usage_session ON usage(session_id, ts);
+   CREATE TABLE budgets (
+     budget_id TEXT PRIMARY KEY, scope_type TEXT NOT NULL, scope_id TEXT NOT NULL, period TEXT NOT NULL, limit_usd REAL NOT NULL,
+     hard_stop INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE snapshots (
+     snapshot_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, workspace TEXT NOT NULL, kind TEXT NOT NULL, ref_or_path TEXT NOT NULL,
+     files_count INTEGER NOT NULL, bytes INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, status TEXT NOT NULL
+   );
+   CREATE INDEX ix_snapshots_session ON snapshots(session_id);
+   CREATE TABLE snapshot_files (
+     snapshot_id TEXT NOT NULL, rel_path TEXT NOT NULL, version INTEGER NOT NULL, ts INTEGER NOT NULL, sha256 TEXT, size INTEGER NOT NULL,
+     PRIMARY KEY (snapshot_id, rel_path, version)
+   );
+   CREATE TABLE sandbox_runs (
+     run_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, profile TEXT NOT NULL, platform TEXT NOT NULL, mechanism TEXT NOT NULL,
+     workspace TEXT NOT NULL, work_dir TEXT NOT NULL, command TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER,
+     exit_code INTEGER, status TEXT NOT NULL
+   );
+   CREATE TABLE offline_bundles (
+     sha256 TEXT PRIMARY KEY, type TEXT NOT NULL, version INTEGER NOT NULL, key_id TEXT NOT NULL, signature TEXT NOT NULL,
+     content_created_at INTEGER NOT NULL, imported_at INTEGER NOT NULL, imported_by TEXT NOT NULL, content TEXT NOT NULL
+   );
+   ALTER TABLE sessions ADD COLUMN sandbox_profile TEXT;`,
   // ===== WS-B (items 9 to 14, 16, 40, 42, 45): MCP and supply chain. One block; the integrator renumbers. =====
   // Tables named in the spec data model keep their spec names; helper tables carry the wsb_ prefix.
   `CREATE TABLE mcp_servers (
@@ -325,6 +367,27 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE sessions ADD COLUMN agent_account TEXT;
    ALTER TABLE sessions ADD COLUMN account_type TEXT;`,
   // ---------- end WS-E ----------
+  // ===== WS-I (items 29, 36): compliance evidence packs, rule marketplace. Tables are prefixed ws_i_; Appended after the WS-A..WS-E blocks (M1-M5). =====
+  `CREATE TABLE ws_i_evidence_packs (
+     pack_id TEXT PRIMARY KEY, framework TEXT NOT NULL, period_from INTEGER NOT NULL, period_to INTEGER NOT NULL, mode TEXT NOT NULL,
+     pseudonymised INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, generated_at INTEGER NOT NULL, generated_by TEXT NOT NULL,
+     files_manifest TEXT NOT NULL, manifest_sha256 TEXT, key_id TEXT, bytes INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE ws_i_compliance_status (
+     framework TEXT NOT NULL, day TEXT NOT NULL, control_id TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, recorded_at INTEGER NOT NULL,
+     PRIMARY KEY (framework, day, control_id)
+   );
+   CREATE TABLE ws_i_marketplace_items (
+     item_id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, item_ref TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
+     author TEXT NOT NULL, key_id TEXT NOT NULL, sha256 TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
+     installed_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, content TEXT
+   );
+   CREATE INDEX ix_ws_i_items_pack ON ws_i_marketplace_items(pack_id);
+   CREATE TABLE ws_i_pack_seen (pack_id TEXT PRIMARY KEY, max_version TEXT NOT NULL, key_id TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE ws_i_pack_revocations (
+     pack_id TEXT NOT NULL, version TEXT NOT NULL, reason TEXT NOT NULL, key_id TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (pack_id, version)
+   );
+   CREATE TABLE ws_i_pack_index (id INTEGER PRIMARY KEY CHECK (id = 1), fetched_at INTEGER NOT NULL, source TEXT NOT NULL, key_id TEXT NOT NULL, sha256 TEXT NOT NULL, body TEXT NOT NULL);`,
 ];
 
 export interface EventQuery {
