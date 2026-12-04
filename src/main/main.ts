@@ -1,3 +1,4 @@
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { app, safeStorage, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
 import { deployPackages } from '../integrations/mdm.ts';
 import { listWorkloads } from '../integrations/ci.ts';
@@ -190,6 +191,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   w.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
   w.webContents.on('render-process-gone', (_e, d) => errors.push(`renderer gone: ${d.reason}`));
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
+  progress('window loaded');
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
@@ -218,6 +220,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors,compliance,marketplace').split(',');
   await wait(2500);
   await shot('00-onboarding');
+  progress('onboarding captured');
   // CORTEXTRACE_E2E_THEME=dark|high-contrast re-runs the a11y checks (contrast) in another theme
   rt!.engine.config.update({ ui: { onboarded: true, ...(process.env.CORTEXTRACE_E2E_THEME ? { theme: process.env.CORTEXTRACE_E2E_THEME as 'dark' } : {}) } });
   w.webContents.reload();
@@ -234,6 +237,9 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await w.webContents.executeJavaScript(`location.hash = '#/${pages[0]}'`);
   for (const t0 = Date.now(); Date.now() - t0 < PAGE_READY_MAX_MS; await wait(100)) { const pr = await w.webContents.executeJavaScript(probeJs); if (!pr.busy && pr.text >= 20) break; }
   let prevPage = pages[0]!.split('?')[0]!;
+  progress('first page ready');
+  // main-process event-loop delay per page: tells a blocked main process apart from a starved renderer
+  const loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable();
   for (const [i, p] of pages.entries()) {
     const samePage = p.split('?')[0] === prevPage; // a tab switch keeps the same <main>
     prevPage = p.split('?')[0]!;
@@ -253,7 +259,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     const a11y = await w.webContents.executeJavaScript('window.__cortexA11y ? window.__cortexA11y() : []');
     results.push({ page: p, text: probe.text, title: probe.title, sidebar: probe.sidebar, ready, ms, a11y });
     await shot(`${String(i + 1).padStart(2, '0')}-${p}`);
-    progress(`page ${p}`);
+    progress(`page ${p} ${ms} ms ready=${ready} main-loop-max=${Math.round(loop.max / 1e6)} ms`); loop.reset();
   }
   // item 57: the incident page for the first real incident, in the same checks
   const firstAlert = rt!.engine.store.listAlerts({ limit: 1 })[0];
