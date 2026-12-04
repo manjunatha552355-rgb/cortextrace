@@ -82,10 +82,10 @@ const policyEventId = cmdEvent.event_id;
     { path: '/alerts?tab=incidents', expect: 'Not available on this server yet', label: 'incidents' },
     ...['users', 'groups', 'roles', 'bindings'].map((t) => ({ path: `/access?tab=${t}`, expect: 'Users and roles', label: `access-${t}` })),
     { path: '/tenants', expect: 'Tenants', label: 'tenants' }, { path: '/audit', expect: 'Audit log', label: 'audit' }, { path: '/onboarding', expect: 'Setup checklist', label: 'onboarding' },
-    { path: '/consent', expect: 'Not available on this server yet', label: 'consent' }, { path: '/escalations', expect: 'Not available on this server yet', label: 'escalations' }, { path: '/backups', expect: 'Not available on this server yet', label: 'backups' },
+    { path: '/consent', expect: 'No consent records', label: 'consent' }, { path: '/escalations', expect: 'Not available on this server yet', label: 'escalations' }, { path: '/backups', expect: 'Not available on this server yet', label: 'backups' },
     { path: '/search?q=alpha', expect: 'Search results', label: 'search' }, { path: '/devices/nope', expect: 'not found|Something went wrong', label: 'device-missing' },
   ];
-  const owner503 = [{ status: 503, path: '/v2/(consents|escalations|backups|legal-holds|stream)' }, { status: 404, path: '/v2/devices/nope' }];
+  const owner503 = [{ status: 503, path: '/v2/(escalations|backups|legal-holds)' }, { status: 404, path: '/v2/devices/nope' }];
   const short = [{ path: '/', expect: 'Posture score', label: 'home' }, { path: '/devices', expect: 'alpha-laptop', label: 'devices' }, { path: '/approvals', expect: 'Agent wants to run', label: 'approvals' }, { path: '/events', expect: 'Events', label: 'events' }];
   const plan = {
     base, out, tenantA: A, tenantB: B, events: events.length, firstEventId, policyEventId, device: { id: dev1.device_id, hostname: 'alpha-laptop' },

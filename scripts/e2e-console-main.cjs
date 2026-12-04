@@ -102,10 +102,12 @@ async function ownerRun() {
   check('home tiles show the severity labels with text (not colour alone)', await js(wc, `__t.all('.sev-tile .sev-label').length === 5 && __t.all('.sev-tile .sev-label svg').length === 5`));
 
   // not available features say so
-  for (const [route, what] of [['/consent', 'Consent records'], ['/escalations', 'escalation queue'], ['/backups', 'Backups']]) {
+  for (const [route, what] of [['/escalations', 'escalation queue'], ['/backups', 'Backup runs']]) {
     const t = await go(wc, route).then(() => js(wc, `document.getElementById('main').innerText`));
     check(`${route} answers 503 and says it is not available yet`, /Not available on this server yet/.test(t) && t.includes(what), t.slice(0, 200));
   }
+  // consent records are served now (WSC-30): the seeded server has none, so the empty state shows
+  check('consent shows its empty state, not a not-available notice', /No consent records/.test(await go(wc, '/consent').then(() => js(wc, `document.getElementById('main').innerText`))));
   check('incidents tab says it is not available yet', /Not available on this server yet/.test(await go(wc, '/alerts?tab=incidents').then(() => js(wc, `document.getElementById('main').innerText`))));
 
   // events: filters, pagination, detail drawer
