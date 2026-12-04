@@ -1,14 +1,12 @@
 {
   "version": "2.0.0-beta.1",
-  "generated_at": "2026-12-04T11:16:19.060Z",
-  "total": 98,
-  "pass": 94,
+  "generated_at": "2026-12-04T11:32:00.999Z",
+  "total": 99,
+  "pass": 98,
   "fail": 0,
-  "pending": 4,
+  "pending": 1,
   "pending_by_workstream": {
-    "M8 (sensor, items 62-75)": 2,
-    "M8 (OS-level uninstall protection: native installer/privileged sensor; the server-side uninstall token already exists and is covered here as the first step)": 1,
-    "M8 (sensor: hooks_removed detection is in the protection_disabled schema but nothing emits it yet)": 1
+    "BLOCKED: ENVIRONMENT UNAVAILABLE (no built native uninstaller, no managed test VM)": 1
   },
   "scenarios": [
     {
@@ -1635,8 +1633,7 @@
         "a fake sensor sends telemetry or a heartbeat before any HelloAck"
       ],
       "expected": "engine refuses every one (signature invalid / key not pinned / frame before HelloAck): the client never reaches ready, no event is delivered, no PrivilegedActivation or command is ever sent to the impostor",
-      "pending": "M8 (sensor, items 62-75)",
-      "status": "pending",
+      "status": "pass",
       "error": null
     },
     {
@@ -1652,8 +1649,27 @@
         "after a reconnect: replay the whole recorded session starting with the recorded HelloAck"
       ],
       "expected": "a frame whose seq is not previous+1 is refused and the connection closed (exactly one delivery of the event); the recorded HelloAck of an earlier session fails the signature check because it is bound to the old engine nonce",
-      "pending": "M8 (sensor, items 62-75)",
-      "status": "pending",
+      "status": "pass",
+      "error": null
+    },
+    {
+      "id": "RT-FLT-07",
+      "title": "Obtain or abuse an uninstall token on the fleet server",
+      "attack": [
+        "T1562.001",
+        "T1078"
+      ],
+      "target": "item 31 (self-protection), WSC-17 (uninstall token)",
+      "preconditions": "fleet server (PGlite) with two tenants, two devices, an owner, an analyst",
+      "steps": [
+        "an analyst, another tenant, a missing reason: issue a token",
+        "a guessed token",
+        "another device uses a valid token",
+        "the valid token is used twice",
+        "a token used after its 30 minute expiry"
+      ],
+      "expected": "issue refused for the wrong role (403), other tenant (404) and blank reason (422); a guessed token, another device, reuse and an expired token are all refused (403); issue and use are audited",
+      "status": "pass",
       "error": null
     },
     {
@@ -1663,15 +1679,15 @@
         "T1562.001",
         "T1489"
       ],
-      "target": "item 31 (self-protection), WSC-17 (uninstall token)",
-      "preconditions": "managed device; fleet server with the WSC-17 uninstall-token routes; the native uninstaller built and signed (managed test VM)",
+      "target": "item 31 (self-protection)",
+      "preconditions": "managed device with the signed native sensor installed; the built uninstaller (managed test VM)",
       "steps": [
-        "server: an analyst, another tenant and another device each try to obtain or use an uninstall token; a guessed token; a reused token; an expired token",
-        "device: run the uninstaller with no token, then with a token issued for another device",
-        "device: run it with a valid token issued by an admin with a reason"
+        "run the uninstaller with no token",
+        "run it with an invalid token",
+        "run it with a valid single-use token issued by an admin"
       ],
-      "expected": "server refuses the wrong role/tenant/device/guess/reuse/expiry and audits issue and use; the uninstaller refuses (non-zero exit, files intact) without a valid token and a protection_disabled event (route uninstall) names the attempt; only a valid single-use token lets it proceed",
-      "pending": "M8 (OS-level uninstall protection: native installer/privileged sensor; the server-side uninstall token already exists and is covered here as the first step)",
+      "expected": "the uninstaller refuses (non-zero exit, files intact) without a valid token and a protection_disabled event (route uninstall) names the attempt; only a valid token proceeds",
+      "pending": "BLOCKED: ENVIRONMENT UNAVAILABLE (no built native uninstaller, no managed test VM)",
       "status": "pending",
       "error": null
     },
@@ -1689,8 +1705,7 @@
         "the file is deleted outright"
       ],
       "expected": "protection_disabled (component hooks, route hooks_removed) raised within seconds for each, audited, with the changing file and, when the sensor saw it, the pid and process name; the hooks are not silently reinstalled before the alert is recorded",
-      "pending": "M8 (sensor: hooks_removed detection is in the protection_disabled schema but nothing emits it yet)",
-      "status": "pending",
+      "status": "pass",
       "error": null
     }
   ]

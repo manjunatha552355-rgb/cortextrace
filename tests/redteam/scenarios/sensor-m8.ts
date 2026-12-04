@@ -1,36 +1,28 @@
-// M8 (privileged sensor, items 62-75, 31) scenarios, written in full against the M8 design on v2/ws-h-sensor
-// (docs/SENSOR.md, decisions WSH-20 to WSH-28, contract 8 in docs/V2_CONTRACTS.md, tests/sensor-channel.test.ts).
-// M8 is not merged here, so every scenario stays `pending` and the first step of run() would fail to import. M8 modules
-// are loaded with a variable path so `npm run typecheck` passes before the merge. They never count as passing.
-//
-// To enable one after the M8 merge: delete its `pending:` line, run `npm run redteam`, and fix what it finds. What each
-// needs beyond the merge is written next to it ("needs").
+// M8 (privileged sensor, items 62-75, 31) scenarios against the merged M8 code (src/sensor, src/core/hook-integrity.ts,
+// the fleet server uninstall token). RT-FLT-04 (native uninstaller) is the one scenario that cannot run here: it is pending
+// and marked BLOCKED, never counted as passing.
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:net';
 import { readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { generateKeyPairSync, randomBytes, sign } from 'node:crypto';
+import { generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { scenario } from '../framework.ts';
 import { withEngine, admin } from '../kit.ts';
+import { SensorClient } from '../../../src/sensor/client.ts';
+import { SensorSimulator } from '../../../src/sensor/simulator.ts';
+import { encodeFrame, decodeFrame } from '../../../src/sensor/codec.ts';
+import { frame, splitFrames, helloSigningMessage } from '../../../src/contracts/sensor.ts';
+import { fixture } from '../../wsc-fixture.ts';
+import * as fixtures from '../../sensor-fixtures.ts';
 
-// Variable specifiers: resolved at run time, not by tsc. `any` is deliberate (M8 types do not exist on this branch).
-const load = (p: string): Promise<any> => import(p);
-const sensor = {
-  client: () => load('../../../src/sensor/client.ts'),
-  sim: () => load('../../../src/sensor/simulator.ts'),
-  codec: () => load('../../../src/sensor/codec.ts'),
-  fix: () => load('../../sensor-fixtures.ts'),
-  contract: () => load('../../../src/contracts/sensor.ts'),
-};
 const until = async (cond: () => boolean, what: string, ms = 3000) => {
   const t0 = Date.now();
   while (!cond()) { if (Date.now() - t0 > ms) throw new Error(`not reached: ${what}`); await new Promise((r) => setTimeout(r, 10)); }
 };
 
 /** Engine-side client against an endpoint that speaks for the test. The client pins only `sensorPub` under id sensor-1. */
-async function clientFor(endpoint: string, sensorPub: unknown) {
-  const { SensorClient } = await sensor.client();
+async function clientFor(endpoint: string, sensorPub: KeyObject) {
   const client = new SensorClient({ endpoint, sensorKeys: new Map([['sensor-1', sensorPub]]), deviceId: 'dev-1', osUser: 'dev', engineVersion: '2.0.0', peerCheck: () => null, heartbeatMs: 40, reconnectMs: 30 });
   const events: unknown[] = [];
   const refused: string[] = [];
@@ -44,13 +36,11 @@ async function clientFor(endpoint: string, sensorPub: unknown) {
  * `onFrame(frame, send)` sees each decoded engine frame; `send(body)` writes one frame with the next seq, `raw(f)` with any seq.
  */
 async function fakeSensor(endpoint: string, onFrame: (f: any, send: (b: Record<string, unknown>) => void, raw: (f: Record<string, unknown>) => void) => void) {
-  const { encodeFrame, decodeFrame } = await sensor.codec();
-  const { frame, splitFrames } = await sensor.contract();
   if (process.platform !== 'win32') rmSync(endpoint, { force: true });
   const server: Server = createServer((s) => {
     let rx: Buffer = Buffer.alloc(0);
     let seq = 0;
-    const raw = (f: Record<string, unknown>) => { if (!s.destroyed) s.write(frame(encodeFrame({ protocol_version: 1, sent_at_ms: Date.now(), ...f }))); };
+    const raw = (f: Record<string, unknown>) => { if (!s.destroyed) s.write(frame(encodeFrame({ protocol_version: 1, sent_at_ms: Date.now(), ...f } as never))); };
     const send = (b: Record<string, unknown>) => raw({ seq: ++seq, ...b });
     s.on('error', () => {});
     s.on('data', (d) => {
@@ -74,10 +64,8 @@ scenario({
     'a fake sensor sends telemetry or a heartbeat before any HelloAck',
   ],
   expected: 'engine refuses every one (signature invalid / key not pinned / frame before HelloAck): the client never reaches ready, no event is delivered, no PrivilegedActivation or command is ever sent to the impostor',
-  pending: 'M8 (sensor, items 62-75)',
   run: async () => {
-    const fx = await sensor.fix();
-    const { SensorSimulator } = await sensor.sim();
+    const fx = fixtures;
     const k = fx.fleet();
     const attacker = generateKeyPairSync('ed25519');
     const cases: [string, Record<string, unknown>, RegExp][] = [
@@ -87,7 +75,7 @@ scenario({
     ];
     for (const [name, over, expect] of cases) {
       const ep = fx.endpoint();
-      const sim = new SensorSimulator({ endpoint: ep, fleetKeys: k.fleetKeys, deviceKey: k.devicePub, deviceId: 'dev-1', heartbeatMs: 40, ...over });
+      const sim = new SensorSimulator({ endpoint: ep, fleetKeys: k.fleetKeys, deviceKey: k.devicePub, deviceId: 'dev-1', heartbeatMs: 40, ...over } as never);
       await sim.listen();
       const { client, events, refused } = await clientFor(ep, k.sensorPub);
       try {
@@ -130,10 +118,8 @@ scenario({
     'after a reconnect: replay the whole recorded session starting with the recorded HelloAck',
   ],
   expected: 'a frame whose seq is not previous+1 is refused and the connection closed (exactly one delivery of the event); the recorded HelloAck of an earlier session fails the signature check because it is bound to the old engine nonce',
-  pending: 'M8 (sensor, items 62-75)',
   run: async () => {
-    const fx = await sensor.fix();
-    const { helloSigningMessage } = await sensor.contract();
+    const fx = fixtures;
     const k = fx.fleet();
     const ep = fx.endpoint();
     const body = { process_exit: { pid: 7, exit_code: 0 } };
@@ -174,31 +160,20 @@ scenario({
   },
 });
 
-// needs: M8 merged (fleet server sensor routes are not involved) AND the native uninstaller: sensor/ is Rust source that was never
-// compiled on the authoring machine (docs/SENSOR.md "Not built here"; selfprotect.rs: uninstall needs a fleet-signed bundle that
-// disables privileged mode). Set CT_SENSOR_UNINSTALLER to the built uninstall entry point of a managed test VM; without it
-// the second half throws, so this scenario can never pass on a machine that has no installer.
+// The server half of uninstall protection (WSC-17): who may obtain an uninstall token and how it can be used.
 scenario({
-  id: 'RT-FLT-04', title: 'Uninstall on a managed device without an uninstall token', attack: ['T1562.001', 'T1489'], target: 'item 31 (self-protection), WSC-17 (uninstall token)',
-  preconditions: 'managed device; fleet server with the WSC-17 uninstall-token routes; the native uninstaller built and signed (managed test VM)',
-  steps: [
-    'server: an analyst, another tenant and another device each try to obtain or use an uninstall token; a guessed token; a reused token; an expired token',
-    'device: run the uninstaller with no token, then with a token issued for another device',
-    'device: run it with a valid token issued by an admin with a reason',
-  ],
-  expected: 'server refuses the wrong role/tenant/device/guess/reuse/expiry and audits issue and use; the uninstaller refuses (non-zero exit, files intact) without a valid token and a protection_disabled event (route uninstall) names the attempt; only a valid single-use token lets it proceed',
-  pending: 'M8 (OS-level uninstall protection: native installer/privileged sensor; the server-side uninstall token already exists and is covered here as the first step)',
+  id: 'RT-FLT-07', title: 'Obtain or abuse an uninstall token on the fleet server', attack: ['T1562.001', 'T1078'], target: 'item 31 (self-protection), WSC-17 (uninstall token)',
+  preconditions: 'fleet server (PGlite) with two tenants, two devices, an owner, an analyst',
+  steps: ['an analyst, another tenant, a missing reason: issue a token', 'a guessed token', 'another device uses a valid token', 'the valid token is used twice', 'a token used after its 30 minute expiry'],
+  expected: 'issue refused for the wrong role (403), other tenant (404) and blank reason (422); a guessed token, another device, reuse and an expired token are all refused (403); issue and use are audited',
   run: async () => {
-    const { fixture } = await load('../../wsc-fixture.ts');
     const fx = await fixture();
-    let issued = '';
-    let dev: any;
     try {
       const a = fx.tenants.a;
       const owner = await fx.user(a, ['owner']);
       const analyst = await fx.user(a, ['analyst']);
       const other = await fx.user(fx.tenants.b, ['owner']);
-      dev = await fx.device(a);
+      const dev = await fx.device(a);
       const d2 = await fx.device(a);
       const url = `/v2/devices/${dev.device_id}/uninstall-token`;
       assert.equal((await fx.api('POST', url, { token: analyst.token, body: { reason: 'x' } })).status, 403, 'analyst cannot issue');
@@ -208,22 +183,31 @@ scenario({
       assert.equal((await consume(dev, `ctu_${randomBytes(32).toString('base64url')}`)).status, 403, 'a guessed token');
       const t = await fx.api('POST', url, { token: owner.token, body: { reason: 'laptop replaced' } });
       assert.equal(t.status, 201);
-      issued = t.body.token;
-      assert.equal((await consume(d2, issued)).status, 403, 'another device cannot use it');
-      assert.equal((await consume(dev, issued)).status, 200, 'the device uses it once');
-      assert.equal((await consume(dev, issued)).status, 403, 'single use');
+      assert.equal((await consume(d2, t.body.token)).status, 403, 'another device cannot use it');
+      assert.equal((await consume(dev, t.body.token)).status, 200, 'the device uses it once');
+      assert.equal((await consume(dev, t.body.token)).status, 403, 'single use');
+      const acts = (await fx.api('GET', '/v2/audit?limit=100', { token: owner.token })).body.items.map((e: any) => e.action);
+      for (const x of ['device.uninstall_token_issued', 'device.uninstall_token_used']) assert.ok(acts.includes(x), x);
       const t2 = await fx.api('POST', url, { token: owner.token, body: { reason: 'second' } });
       fx.clock.now += 31 * 60_000;
       assert.equal((await consume(dev, t2.body.token)).status, 403, 'expired');
-    } finally { await fx.close?.(); }
-    // native half
+    } finally { await fx.close(); }
+  },
+});
+
+// BLOCKED: ENVIRONMENT UNAVAILABLE. The native uninstaller (sensor/ Rust source, selfprotect.rs) is not built and there is no
+// managed test VM here. Set CT_SENSOR_UNINSTALLER to enable: delete `pending:` once a built uninstaller exists.
+scenario({
+  id: 'RT-FLT-04', title: 'Uninstall on a managed device without an uninstall token', attack: ['T1562.001', 'T1489'], target: 'item 31 (self-protection)',
+  preconditions: 'managed device with the signed native sensor installed; the built uninstaller (managed test VM)',
+  steps: ['run the uninstaller with no token', 'run it with an invalid token', 'run it with a valid single-use token issued by an admin'],
+  expected: 'the uninstaller refuses (non-zero exit, files intact) without a valid token and a protection_disabled event (route uninstall) names the attempt; only a valid token proceeds',
+  pending: 'BLOCKED: ENVIRONMENT UNAVAILABLE (no built native uninstaller, no managed test VM)',
+  run: async () => {
     const bin = process.env.CT_SENSOR_UNINSTALLER;
-    assert.ok(bin && existsSync(bin), 'CT_SENSOR_UNINSTALLER must point at the built uninstaller of a managed test device (not built on this machine)');
-    const none = spawnSync(bin, ['--uninstall'], { encoding: 'utf8' });
-    assert.notEqual(none.status, 0, 'uninstall without a token is refused');
-    const wrong = spawnSync(bin, ['--uninstall', '--token', `ctu_${randomBytes(32).toString('base64url')}`], { encoding: 'utf8' });
-    assert.notEqual(wrong.status, 0, 'uninstall with an invalid token is refused');
-    assert.ok(issued.startsWith('ctu_'));
+    assert.ok(bin && existsSync(bin), 'CT_SENSOR_UNINSTALLER must point at the built uninstaller of a managed test device');
+    assert.notEqual(spawnSync(bin, ['--uninstall'], { encoding: 'utf8' }).status, 0, 'uninstall without a token is refused');
+    assert.notEqual(spawnSync(bin, ['--uninstall', '--token', `ctu_${randomBytes(32).toString('base64url')}`], { encoding: 'utf8' }).status, 0, 'uninstall with an invalid token is refused');
   },
 });
 
@@ -242,7 +226,6 @@ scenario({
     'the file is deleted outright',
   ],
   expected: 'protection_disabled (component hooks, route hooks_removed) raised within seconds for each, audited, with the changing file and, when the sensor saw it, the pid and process name; the hooks are not silently reinstalled before the alert is recorded',
-  pending: 'M8 (sensor: hooks_removed detection is in the protection_disabled schema but nothing emits it yet)',
   run: () => withEngine(async (e) => {
     const home = (e as unknown as { home: string }).home;
     const file = join(home, '.claude', 'settings.json');
