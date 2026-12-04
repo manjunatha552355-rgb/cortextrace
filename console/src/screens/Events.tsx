@@ -1,11 +1,12 @@
 // Events (live query) and Alerts and incidents. Events page by cursor with server-side filters (GET /v2/events), or
 // through POST /v2/query when free text or a session is searched. Alerts are the events at MEDIUM and above shown in the
-// three-line pattern. Incidents and live streaming have no route on this server yet: those parts say so.
+// three-line pattern. Incidents have no route on this server yet and say so. Live updates come from GET /v2/stream (live.ts) and fall back to polling.
 import { useState } from 'react';
 import { Drawer, SeverityLabel } from '../../../src/renderer/ui/components.tsx';
 import { ct } from '../strings.ts';
 import { get, pageOf, post } from '../api.ts';
 import { useAsync } from '../hooks.ts';
+import { useLive, type LiveState } from '../live.ts';
 import { navigate, params, useLocation } from '../router.ts';
 import { RANGES, SEV_ORDER, alertLines, sevRank, summarize, type RangeId } from '../vm/events.ts';
 import { ApiFailure, classify } from '../vm/errors.ts';
@@ -50,11 +51,12 @@ function EventDrawer({ e, onClose }: { e: AgentEvent; onClose: () => void }) {
   );
 }
 
-/** The stream route answers 503 on this server: say so once instead of promising live updates. */
-function LiveChip() {
-  const probe = useAsync(() => get('/v2/stream').then(() => 'ok', (e: unknown) => (e instanceof ApiFailure && e.status === 503 ? 'off' : 'ok')), []);
-  if (probe.data !== 'off') return null;
-  return <p className="chip live-off" role="status"><span className="dot-off" aria-hidden />{ct('events.live_off')}</p>;
+/** Live when the stream is open; otherwise the screen refreshes every 15 seconds and says so. Says nothing while connecting. */
+function LiveChip({ state }: { state: LiveState }) {
+  if (state === 'connecting') return null;
+  return state === 'live'
+    ? <p className="chip live-on" role="status"><span className="dot-on" aria-hidden />{ct('events.live')}</p>
+    : <p className="chip live-off" role="status"><span className="dot-off" aria-hidden />{ct('events.live_poll')}</p>;
 }
 
 export function Events() {
@@ -72,6 +74,7 @@ export function Events() {
   const [tooLarge, setTooLarge] = useState(false);
   const [open, setOpen] = useState<AgentEvent | null>(null);
   const eventId = sp.get('id');
+  const live = useLive('events');
   const one = useAsync(() => (eventId ? get<AgentEvent>(`/v2/events/${encodeURIComponent(eventId)}`) : Promise.resolve(null)), [eventId]);
   const useQuery = text.trim() !== '' || session !== '';
   const load = async (cursor: string | null): Promise<Page<AgentEvent>> => {
@@ -93,7 +96,7 @@ export function Events() {
   return (
     <>
       <PageHeader title={ct('events.title')} />
-      <LiveChip />
+      <LiveChip state={live.state} />
       <form className="filters" onSubmit={(e) => e.preventDefault()} aria-label={ct('list.filters')}>
         <Field label={ct('events.f.range')}>{(id) => <select id={id} className="input" value={range} onChange={(e) => setRange(e.target.value as RangeId)}>{(Object.keys(RANGES) as RangeId[]).map((r) => <option key={r} value={r}>{ct(`events.range.${r}`)}</option>)}</select>}</Field>
         <Field label={ct('events.f.severity')}>{(id) => <select id={id} className="input" value={sev} onChange={(e) => setSev(e.target.value)}><option value="">{ct('list.filter_all')}</option>{SEV_ORDER.map((s) => <option key={s} value={s}>{ct(`severity.${s}`)}</option>)}</select>}</Field>
@@ -106,7 +109,7 @@ export function Events() {
       </form>
       {tooLarge && <div className="notice notice-warn" role="alert"><p>{ct('events.too_large')}</p><button className="btn" onClick={() => setConfirmLarge(true)}>{ct('events.run_anyway')}</button></div>}
       <DataList<AgentEvent> name="events" label={ct('events.title')} columns={eventCols()} getKey={(e) => e.event_id} role="analyst"
-        deps={[range, sev, agent, device, user, type, text, session, confirmLarge]} load={load} onOpen={setOpen}
+        deps={[range, sev, agent, device, user, type, text, session, confirmLarge]} refresh={live.tick} load={load} onOpen={setOpen}
         empty={{ title: ct('events.empty.title'), cta: { label: ct('events.empty.cta'), onClick: () => { setSev(''); setAgent(''); setDevice(''); setUser(''); setType(''); setText(''); navigate('/events', true); } } }} />
       {detail && <EventDrawer e={detail} onClose={() => { setOpen(null); if (eventId) navigate('/events', true); }} />}
     </>
@@ -119,6 +122,7 @@ export function Alerts() {
   const tab = sp.get('tab') === 'incidents' ? 'incidents' : 'alerts';
   const [sev, setSev] = useState<Severity>(['MEDIUM', 'HIGH', 'CRITICAL'].includes(sp.get('sev') ?? '') ? (sp.get('sev') as Severity) : 'HIGH');
   const [open, setOpen] = useState<AgentEvent | null>(null);
+  const live = useLive('alerts');
   const tabs = [{ id: 'alerts' as const, label: ct('alerts.tab.alerts') }, { id: 'incidents' as const, label: ct('alerts.tab.incidents') }];
   const cols: Col<AgentEvent>[] = [
     { id: 'time', header: ct('events.col.time'), cell: (e) => <Time ts={e.timestamp} />, sort: (e) => e.timestamp, exp: (e) => new Date(e.timestamp).toISOString() },
@@ -134,8 +138,9 @@ export function Alerts() {
       <TabPanel id={tab}>
         {tab === 'incidents' ? <StateView state={{ kind: 'unavailable', what: 'unavail.incidents' }}>{null}</StateView> : (
           <>
+            <LiveChip state={live.state} />
             <Field label={ct('events.f.severity')}>{(id) => <select id={id} className="input" value={sev} onChange={(e) => setSev(e.target.value as Severity)}>{(['MEDIUM', 'HIGH', 'CRITICAL'] as const).map((s) => <option key={s} value={s}>{ct(`severity.${s}`)}</option>)}</select>}</Field>
-            <DataList<AgentEvent> name="alerts" label={ct('alerts.tab.alerts')} columns={cols} getKey={(e) => e.event_id} role="analyst" deps={[sev]}
+            <DataList<AgentEvent> name="alerts" label={ct('alerts.tab.alerts')} columns={cols} getKey={(e) => e.event_id} role="analyst" deps={[sev]} refresh={live.tick}
               load={pageOf<AgentEvent>('/v2/events', { min_severity: sev, from: Date.now() - 7 * 86_400_000, limit: 100 })} onOpen={setOpen}
               empty={{ title: ct('alerts.empty.title'), cta: { label: ct('alerts.empty.cta'), onClick: () => navigate('/events') } }} />
           </>

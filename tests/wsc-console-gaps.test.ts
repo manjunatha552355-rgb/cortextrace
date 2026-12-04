@@ -280,3 +280,17 @@ test('the routes without a producer still answer 503 unavailable', async () => {
     }
   } finally { await fx.close(); }
 });
+
+// ---------- console: the summary path scores like the device-list path ----------
+test('console posture: the score from the dashboard summary equals the score from the device list', async () => {
+  const { computePosture, scorePosture } = await import('../console/src/vm/posture.ts');
+  const now = 10_000_000;
+  const dev = (i: number, o: Record<string, unknown> = {}) => ({ device_id: `d${i}`, status: 'active', last_seen: now - 1000, health_score: 90, bundle_sha256: 'x', isolation_state: 'none', mdm_compliant: null, ...o }) as never;
+  const devices = [dev(1), dev(2, { last_seen: now - 20 * 60_000 }), dev(3, { health_score: 40 }), dev(4, { bundle_sha256: null }), dev(5, { isolation_state: 'isolated' })];
+  const approvals = [{ created_at: now - 30 * 60_000 }, { created_at: now - 1000 }];
+  const sev = { CRITICAL: 1, HIGH: 2 };
+  const a = computePosture({ devices, approvals, severity24h: sev, now });
+  const b = scorePosture({ active: 5, online: 4, silent: 1, isolated: 1, risky: 1, noBundle: 1, mdmBad: 0, approvalsPending: 2, approvalsWaiting: 1, oldestApprovalAt: now - 30 * 60_000, severity24h: sev });
+  assert.deepEqual(b, a);
+  assert.equal(scorePosture({ active: 0, online: 0, silent: 0, isolated: 0, risky: 0, noBundle: 0, mdmBad: 0, approvalsPending: 0, approvalsWaiting: 0, oldestApprovalAt: null, severity24h: null }).score, null, 'nothing to score');
+});

@@ -55,6 +55,8 @@ h1, h2, h3, h4 { letter-spacing: -0.01em; }
 .notice-error { border-color: var(--sev-critical); }
 .notice-ok { border-color: var(--good); }
 .chip.live-off { color: var(--text-2); margin: 0 0 10px; }
+.chip.live-on { color: var(--text-2); margin: 0 0 10px; }
+.dot-on { width: 8px; height: 8px; border-radius: 50%; background: var(--good); display: inline-block; }
 .dot-off { width: 8px; height: 8px; border-radius: 50%; background: var(--axis); display: inline-block; }
 
 /* ---------- forms and buttons ---------- */

@@ -26,5 +26,6 @@ export type ConsentView = z.infer<typeof C.consentView>;
 export type Escalation = z.infer<typeof C.escalationSchema>;
 export type BackupRun = z.infer<typeof C.backupRun>;
 export type LegalHold = z.infer<typeof C.legalHold>;
+export type DashboardSummary = z.infer<typeof C.dashboardSummary>;
 export type QueryResponse = z.infer<typeof C.queryResponse>;
 export interface Page<T> { items: T[]; next_cursor: string | null }
