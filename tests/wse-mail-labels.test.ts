@@ -81,7 +81,13 @@ test('item 48: a Highly Confidential file read then sent to a public LLM is bloc
     const bad = await net('api.openai.com');
     assert.equal(bad.decision, 'deny');
     assert.ok(bad.rule_ids.includes('label.restricted_to_public_llm'));
-    assert.equal((await net('registry.npmjs.org')).decision, 'allow');
+    // Integrated with item 16 (decision INT-2): a DLP label is a classification source, so any unapproved egress after
+    // a restricted read is CRITICAL and held/denied in enforce; the public-LLM rule above is the item 48 specific one.
+    const npm = await net('registry.npmjs.org');
+    assert.equal(npm.decision, 'deny');
+    assert.ok(npm.rule_ids.includes('classification.egress_after_sensitive'));
+    assert.ok(!npm.rule_ids.includes('label.restricted_to_public_llm'));
+    assert.equal((await net('registry.npmjs.org', 'clean-session')).decision, 'allow');
     e.ingestApiEvents([{ event_type: 'network_connection_metadata', agent_type: 'claude-code', session_id: 'lab1', payload: { host: 'api.openai.com', remote_port: 443 } }]);
     await e.flush();
     assert.equal(e.store.queryDetections({ session_id: 'lab1' }).filter((d) => d.rule_id === 'label.restricted_to_public_llm').length, 1);

@@ -93,6 +93,17 @@ export function VirtualList<T>({ items, rowHeight = 34, height, columns, header,
   const ref = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState(0);
   const [viewH, setViewH] = useState(600);
+  const [active, setActive] = useState(0);
+  const key = (e: React.KeyboardEvent) => {
+    const n = e.key === 'ArrowDown' ? active + 1 : e.key === 'ArrowUp' ? active - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'PageDown' ? active + 10 : e.key === 'PageUp' ? active - 10 : null;
+    if (e.key === 'Enter' && items[active]) { e.preventDefault(); onSelect?.(items[active]!); return; }
+    if (n == null || !items.length) return;
+    e.preventDefault();
+    const i = Math.max(0, Math.min(items.length - 1, n));
+    setActive(i);
+    const el = ref.current;
+    if (el && (i * rowHeight < el.scrollTop || (i + 1) * rowHeight > el.scrollTop + el.clientHeight)) el.scrollTop = i * rowHeight - el.clientHeight / 2;
+  };
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -106,12 +117,13 @@ export function VirtualList<T>({ items, rowHeight = 34, height, columns, header,
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height, minHeight: 0 }}>
       <div className="vhead" style={style}>{header}</div>
-      <div className="vlist" ref={ref} style={{ flex: 1 }} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="listbox" aria-label="rows">
+      <div className="vlist" ref={ref} style={{ flex: 1 }} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="listbox" aria-label="rows" tabIndex={0} onKeyDown={key}
+        aria-activedescendant={items[active] ? `vrow-${getKey(items[active]!)}` : undefined}>
         <div style={{ height: items.length * rowHeight }} />
         {items.slice(start, end).map((it, i) => {
-          const key = getKey(it);
+          const rowKey = getKey(it);
           return (
-            <div key={key} className="vrow" role="option" aria-selected={selectedKey === key} tabIndex={-1}
+            <div key={rowKey} id={`vrow-${rowKey}`} className={`vrow ${start + i === active ? 'active' : ''}`} role="option" aria-selected={selectedKey === rowKey} tabIndex={-1}
               style={{ ...style, top: (start + i) * rowHeight, height: rowHeight }} onClick={() => onSelect?.(it)}>
               {row(it)}
             </div>
@@ -155,6 +167,8 @@ export function Icon({ name, size = 15 }: { name: string; size?: number }) {
     approvals: <><rect x="2.5" y="2.5" width="11" height="11" rx="2" /><path d="m5.2 8.2 1.9 1.9 3.8-4" /></>,
     gate: <><path d="M8 1.8 13.5 4v4c0 3.2-2.3 5.4-5.5 6.2C4.8 13.4 2.5 11.2 2.5 8V4z" /><path d="m5.6 8 1.7 1.7 3.1-3.3" /></>,
     audit: <><rect x="1.8" y="5.5" width="6" height="5" rx="2.5" /><rect x="8.2" y="5.5" width="6" height="5" rx="2.5" /></>,
+    compliance: <><path d="M3 2.5h10v11H3z" /><path d="m5.4 6.2 1.2 1.2 2-2.2M5.4 10.4h5.2" /></>,
+    marketplace: <><path d="M2.5 6 3.7 2.5h8.6L13.5 6M2.5 6h11v1a2.75 2.75 0 0 1-5.5 0 2.75 2.75 0 0 1-5.5 0zM3.5 8.5v5h9v-5" /></>,
     settings: <><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6 5 5M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{p[name]}</svg>;

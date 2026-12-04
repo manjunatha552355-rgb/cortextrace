@@ -10,10 +10,11 @@ export function AgentChip({ type }: { type: string }) {
   return <span className="chip"><span className="swatch" style={{ background: seriesColor(type) }} />{agentName(type)}</span>;
 }
 
-export function EventInspector({ event, onClose, onOpenSession, onFilterCorrelation }: { event: EventRow; onClose: () => void; onOpenSession?: (id: string) => void; onFilterCorrelation?: (id: string) => void }) {
+export function EventInspector({ event, onClose, onOpenSession, onFilterCorrelation, extra }: { event: EventRow; onClose: () => void; onOpenSession?: (id: string) => void; onFilterCorrelation?: (id: string) => void; extra?: ReactNode }) {
   return (
     <Drawer title={TYPE_LABEL[event.event_type] ?? event.event_type} onClose={onClose}
       actions={<button className="btn sm" onClick={() => void navigator.clipboard.writeText(JSON.stringify(event, null, 2))}>Copy JSON</button>}>
+      {extra}
       <dl className="kv">
         <dt>Summary</dt><dd className="mono">{event.summary ?? '—'}</dd>
         <dt>Time</dt><dd>{fmtDateTime(event.timestamp)} <span className="muted num">({event.timestamp})</span></dd>
@@ -26,7 +27,7 @@ export function EventInspector({ event, onClose, onOpenSession, onFilterCorrelat
         <dt>Duration</dt><dd>{fmtDuration(event.duration_ms)}</dd>
         <dt>Correlation</dt><dd>{event.correlation_id ? <button className="btn sm" onClick={() => onFilterCorrelation?.(event.correlation_id!)}>{event.correlation_id}</button> : '—'}</dd>
         <dt>Trace / span</dt><dd className="mono">{event.trace_id ?? '—'} {event.span_id ? `/ ${event.span_id}` : ''}{event.parent_span_id ? ` ← ${event.parent_span_id}` : ''}</dd>
-        <dt>Labels</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{event.security_labels.length ? event.security_labels.map((l) => <span key={l} className="badge">{l}</span>) : '—'}</dd>
+        <dt>Labels</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{event.security_labels.length ? event.security_labels.map((l) => <span key={l} className={`badge${l === 'untrusted_input' ? ' untrusted' : ''}`}>{l === 'untrusted_input' ? 'untrusted input' : l}</span>) : '—'}</dd>
         <dt>Event id</dt><dd className="mono">{event.event_id} <span className="muted">schema v{event.event_version}</span></dd>
       </dl>
       <div className="section-title">Payload (redacted)</div>

@@ -2,6 +2,115 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased] - v2.0 WS-J red team and fuzzing
+- Red-team suite (98 runnable scenarios, 1 pending: the native uninstaller, BLOCKED: ENVIRONMENT UNAVAILABLE; MCP, secrets, fleet, consent and chat-approval scenarios run against the integrated M1-M5 code), scorecard in docs/redteam, `npm run redteam`, seeded parser fuzzing.
+- Security fixes found by it: Restricted data no longer leaves unflagged to a learned host (gist/paste upload), refused broker caller attestations are audited with a HIGH alert, fail-closed gate for oversized or invalid hook fields, long-command truncation, egress host canonicalisation and loopback checks, custom-agent engine-event spoofing, config/policy weakening gaps, key-substring redaction, OTLP malformed-structure hardening, exact renderer-page IPC trust.
+- Found by the M7 scenarios: DNS lookups after a credential read now raise `exfil_correlation` and the DNS-encoded-data gate rule covers flags, `drill` and `Resolve-DnsName`; canary decoys are matched after path normalisation (`../` detours); the gate deny reason no longer says canary.
+
+
+## [Unreleased] - v2.0 WS-H Privileged sensor (items 62 to 75)
+
+See [docs/SENSOR.md](docs/SENSOR.md). The native sensor in `sensor/` is source for review and was not compiled or run; manual checks are in `docs/V2_MANUAL_CHECKS.md` (WS-H).
+
+### Added
+- The engine starts the privileged sensor channel itself (`Engine.refreshSensor`, `src/sensor/trust.ts`, WSH-22): only with `sensor.enabled`, managed mode, consent allowing it, enrolment, a pinned sensor key and a given consent record; stopped on withdrawal. The selective wipe now removes collected company data and the `sensor_*` rows, keeps the audit chain and consent records, and respects a legal hold (WSH-23).
+- `SensorManager` (`engine.sensor`): verified-sensor activation gate, telemetry to alerts with ATT&CK ids, fleet-signed device actions (isolate, release, process kill, lock, selective wipe) that are accepted only while a verified sensor is connected and are audited before and after; fail closed when the sensor is absent, silent or its hello signature is wrong.
+- Endpoint logic with tests: application allowlisting, device control, DLP decisions, work-profile scope, compliance checks and health score, vulnerability matching, browser extension risk and policy documents, ransomware guard and rollback cache, phishing scoring, process tree, hunt, restorable quarantine, privileged-mode settings.
+- `sensor.*` config (off by default, weakening rules), `sensor_*` tables, read-only `GET /api/v2/sensor/status` and `/api/v2/sensor/commands`, DNS canary hook `engine.canaryDns`.
+- `sensor/`: Rust core, Windows minifilter, ETW and WFP backend, Linux eBPF programs and loader, macOS Endpoint Security client, packaging notes; TypeScript-generated authority parity fixtures for the Rust core.
+## [Unreleased] - v2.0 WS-I SDKs, compliance evidence, rule marketplace
+
+### Added
+- Python and TypeScript SDKs (item 35) with framework examples run in CI against a real engine; SDK badge in the Agents screen. See docs/SDK.md.
+- Compliance evidence (item 29): ISO 27001, SOC 2, EU AI Act, NIST AI RMF and DPDP mappings (informational, not legal advice), control status, daily snapshots, gap tasks, signed evidence packs with offline verification (`cortextrace compliance verify`), Compliance screen. See docs/COMPLIANCE.md.
+- Community rule marketplace (item 36): signed rule packs verified against pinned keys, dry-run first install, promotion, revocation, downgrade refusal, `pack:tool` CI tool, Marketplace screen. See docs/MARKETPLACE.md.
+- SDK `secret()` and `scan_untrusted()`/`scanUntrusted()` (Python and TypeScript) run on the WS-A secrets broker (short-lived scoped leases, gated as `secret_request`, revoked at TTL and at session end) and the WS-B injection scanner (`POST /api/v2/injection/scan`); decision WSI-22.
+- Marketplace content types `mcp_reputation` and `egress_template` (WSI-20): signature-verified, dry-run first, promotion audited; egress promotion needs admin and a reason.
+- Release key placeholder `src/marketplace/release-key.ts` with a test-only stand-in; the owner must generate and pin the real key (WSI-21, manual check).
+- Signed envelope payload types `rule_pack` and `evidence_pack` (additive contract change WSI-CR1, WSI-18).
+- SDK workload identity (WSI-23): `identityFile` / `identity_file` registers the agent and signs every event batch with Ed25519; the engine then refuses that agent's unsigned batches. New routes `POST /api/v2/sdk/register` and `POST /api/v2/sdk/events`.
+- Compliance and Marketplace pages follow the WS-F UI rules (strings via t(), skeleton and error states, typed phrase and reason for destructive actions) and are in the desktop navigation.
+- Config: `marketplace.*`, `compliance.frameworks`. Routes: `/api/v2/compliance/*` and `/api/v2/marketplace/*` (read), `/api/v2/control/{compliance,marketplace}/*` (socket only).
+## [Unreleased] - WS-G advanced detection
+
+### Added
+- Anomaly baselines (item 37), canaries and honey files (38), sandboxed execution (39), usage, budgets and runaway-loop pause (41), browser automation detection with a native messaging host (43), file snapshots and rollback (44), session replay (30), signed offline bundles and air-gapped mode (46). See [docs/WSG_ADVANCED_DETECTION.md](docs/WSG_ADVANCED_DETECTION.md) and decisions WSG-1 to WSG-13.
+
+## [Unreleased] - v2.0 M6 UI screens (WS-F)
+
+Items 52 to 61; see [docs/V2_UI.md](docs/V2_UI.md) and decisions WSF-1 to WSF-24.
+
+### Added
+- Home dashboard led by the posture score, with top actions, tiles, charts and lists (item 52).
+- Live feed with URL filters, saved views, pause with buffer, group by session and export (item 53).
+- Attack-chain graph and session replay on the incident and session pages (item 54), and the incident page with SLA, response and notes (item 57).
+- Visual policy builder with templates and sample matches (item 55); approval inbox with keyboard shortcuts (item 56).
+- Role views and a view switcher (item 58); command palette, shortcut sheet, density, high-contrast theme and an in-house WCAG check run by e2e on every page (item 59).
+- Health check with fix paths and a safe self-test (item 60); local executive reports as Markdown, CSV and print layout (item 61).
+- IPC `selftest.run` and `export.save`; `disk_free_mb` in system health; samples in the policy back-test.
+- Executive reports (item 61): PowerPoint (PPTX) export without a new dependency, logo and accent colour on HTML, PDF and PPTX with text kept at 4.5:1, and scheduled reports written to a folder (`reports.schedules`, audited as `report.scheduled`); golden files for the report model.
+- Offline banner; a confirmation dialog with impact, reason and typed phrase for kill session, promote and remove policy, egress enforce and rule removal, evidence deletion and integration removal; `reason` on `policy.promote` and `maintenance.retention`.
+- `tests/wsf-rules.test.ts` (static UI rules) and a strings guard that covers every page.
+
+### Changed
+- `ui.theme` also accepts `high-contrast`. The Approvals page is the inbox (the multi-select bulk bar was removed).
+- All page copy moved into `src/renderer/ui/strings-pages.ts`; pages show a skeleton, then an error with a support log id and Retry, when their first load fails (they used to show "Loading" forever); empty states offer a next step.
+- Adding a report delivery folder needs the admin role and a reason (a weakening change).
+
+### Fixed
+- The report text read "The score is no earlier history to compare with" and lower-cased acronyms in recommendations ("12 mcp servers").
+
+## [Unreleased] - v2.0 WS-A Secrets and outbound (M2b)
+
+See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md); decisions WSA-1 to WSA-15 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
+
+### Added
+- Secrets broker: references instead of values, short-lived leases, dynamic credentials minted and revoked at the vault, revocation at TTL, session end, kill and shutdown, `cortextrace run --secret NAME=ref:ID`, raw-key discovery. A request passes the gate as `secret_request` and the caller is verified by session credential, pid in the session's process tree and connection ownership.
+- Vault connectors: HashiCorp Vault, AWS Secrets Manager and STS (hand-written SigV4), Azure Key Vault, Google Secret Manager, 1Password, OS keychain; health checks, backoff, request coalescing, write-only connector credentials.
+- Outbound redaction in the egress proxy: secret and PII detectors (Aadhaar, PAN, card, IBAN, phone, email, IP, custom), typed HMAC placeholders, redact, block and log-only modes, reversible mode including streams, gzip/deflate/brotli bodies, per-chunk carry-over; opt-in per-run TLS interception with a per-device, name-constrained CA (`cortextrace run --intercept`).
+- Credential-exposure correlation: secret touched then egress scored per session, agent and process tree; synchronous block at the threshold after a 7-day learning period; vendor-default exceptions; Block destination, Mark as expected (30 days).
+- Secrets screen (references, live tokens, vaults, raw keys, redaction log and test box, exposure alerts), developer toast, IPC channels `broker.*`, `redaction.*`, `exposure.list`, `destination.block`, `detection.mark_expected`.
+- API: `POST /api/v2/broker/request`, `GET /api/v2/broker/tokens`, `POST /api/v2/control/broker/tokens/{id}/revoke` (control router), `GET /api/v2/redactions`, `POST /api/v2/redaction/test`.
+- Config: `broker.*`, `redaction.*`, `egress.correlation_window_s`, `egress.block_threshold`, `egress.correlation_learn_days`, `features.broker`, `features.redaction`; every weakening needs the admin role and a reason.
+- Dependency: `@peculiar/x509` (MIT) for the CA.
+
+## [Unreleased] - v2.0 WS-B: MCP and agent supply chain
+
+### Added
+- **Pinned registry hosts (item 12 security).** Registry, OSV and threat-feed fetches go only to a pinned host list over HTTPS with certificate validation on plus SPKI pins (primary and backup per host) and pinned redirects. A mismatch fails closed (the verdict follows the offline rule), raises a HIGH `supply.pin_mismatch` alert and is audited. New `packages.registry_pins` key; changing or removing pins is a weakening.
+- **MCP inventory and shim (items 9 to 11).** Discovery from the agent configs of Claude Desktop and Code, Cursor, VS Code, Windsurf, Cline, Roo, Gemini CLI, Antigravity and Codex (plus workspace `.mcp.json`), running MCP processes and egress; status per server (allowed, blocked, pending review, allowed on selected devices); `cortextrace mcp-proxy` shim with strict JSON-RPC validation, a 4 MB cap, manifest pinning (SHA-256 of the canonical manifest), tool-poisoning and shadowing scans, permission diff with auto-approval rules, config rewrite with backup and drift detection. New screen: MCP and Tools.
+- **Package checks (item 12).** Install commands and lockfile changes are checked for typosquats (with the intended package), nonexistent (slopsquatted) names, malicious OSV entries, age, downloads, maintainers and threat-intel matches; offline verdicts are marked stale. `POST /api/v2/packages/check`, Packages screen.
+- **Prompt-injection detection (item 14).** Content provenance, a rule pack with invisible-text, encoded-payload and hidden-HTML detectors (multilingual), taint-aware gating, chain view, research repos, false-positive tuning. `POST /api/v2/injection/scan`. Red-team corpus of 518 samples: recall 99.8 percent, false positives 0 of 200.
+- **Data classification (item 16)** by path, repo remote, file pattern and marker file; events carry the label; confidential or restricted reads before egress raise severity. `POST /api/v2/classify`, Classification screen.
+- **Git guardrails (item 40):** force-push to protected branches, unknown remotes, history rewrites, destructive resets outside the workspace and secrets in commits, decided on the command line; opt-in managed hooks.
+- **LLM allowlists and shadow AI (item 42):** provider catalogue, region and model allowlists, local-only for restricted data, AI Providers screen.
+- **Agent identity (item 13):** Authenticode, codesign and dpkg/rpm verification against an expected-publisher table, exceptions workflow, workload keys for custom agents.
+- **Threat intelligence (item 45):** signed JSON, STIX 2.1, TAXII 2.1 and URLhaus feeds, ingest matching, 30-day retro-hunt, suppression with reason, stale-feed handling. Threat Intel screen.
+- Config keys `mcp.*`, `packages.*`, `injection.*`, `classification.*`, `git.*`, `llm.*`, `identity.*`, `intel.*` with weakening rules; migration of 14 tables; decisions WSB-1 to WSB-30 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md); guide in [docs/SUPPLY_CHAIN.md](docs/SUPPLY_CHAIN.md).
+
+### Fixed
+- `contentText` included structural keys such as `type` in the text it scanned.
+## [Unreleased] - v2.0 WS-D governance
+
+### Added
+- Consent and notice (items 76 to 78): notice generated from the active configuration, full-window first-run screen on managed devices, signed append-only consent records, withdrawal in Settings > Privacy (desktop only), restricted mode, `cortextrace consent accept` for headless engines.
+- Escalation (item 79): routing, fair-process messages, acknowledgement SLA, exceptions, grouping of system-caused failures.
+- Encrypted backups, off-device replica, restore drills, legal holds and signed audit retention cuts (item 81).
+- Read routes `/api/v2/consents`, `/escalations`, `/backups`, `/legal-holds`, `/audit`, `/consent/notice`, `/consent/history`; Consent and Escalations pages; Settings > Backups. See [docs/GOVERNANCE.md](docs/GOVERNANCE.md).
+## [Unreleased] - WS-C Fleet server
+
+### Added
+- Web console (`console/`, React 19, Vite, `@cortextrace/ui`): sign-in through the existing OIDC and SAML flows, Home with the posture score, devices and device detail with lock, wipe, isolate, release, uninstall token and revoke, enrolment tokens, policies with dry run, promote, signed bundles and staged rollout, the approvals inbox (keyboard and mobile), events and alerts, users, groups, roles and tenants with a tenant switcher, audit log with chain verification, the setup checklist, role-based views, and a "not available on this server yet" state for routes this build does not serve. Served by the fleet server under `/console/` with a strict CSP (`console:` config, `npm run build:console`, WSC-23 to WSC-27, `docs/CONSOLE.md`).
+- Tests: `tests/wsc-console.test.ts` (static serving, CSP, auth guard), `tests/console-vm.test.ts` (view models and guards), `npm run e2e:console` (Electron over every screen, in-page accessibility and contrast check).
+- Self-hosted fleet server (`server/`): mutual TLS 1.3 only, internal root and issuing CA, 30-day device certificates renewed from day 20, hashed enrolment tokens, per-device revocation that bites within the 15 s auth cache.
+- Postgres schema with forced row-level security on every tenant table (tested on PGlite), per-tenant data and signing keys, crypto-shredding, MSP child tenants audited on both sides, reversible migrations.
+- Routes for devices, enrolment, policies, signed policy bundles (staged rollout, automatic rollback), fleet commands (kill, lock, wipe, isolate, release with second approver and typed confirmation), ingest (gzip and zstd, de-duplication, quotas), a query API with a cost guard, audit verify and export, the approvals inbox, API keys, role bindings and OIDC sign-in.
+- Endpoint client and agent (`src/fleet/`): `cortextrace engine --enrol`, signed bundle and command verification with rollback and replay protection, event shipping; `cortextrace verify <file>`; config keys `fleet.*`, `kill.fleet_requires_second_approver`, `self_protect.level`.
+- Uninstall tokens and silent-device detection (item 31).
+- Contract additions (decisions WSC-17 to WSC-19, all additive): uninstall-token routes (item 31), bundle long-poll for devices (`?wait=`, `have`, `version`), custom and deny role routes with a last-administrator guard (item 19).
+- SAML 2.0 single sign-on (item 19, WSC-20): SP-initiated, HTTP-POST binding, signed assertion required; unsigned, wrong audience, expired, replayed and signature-wrapped assertions are refused. Uses `@node-saml/node-saml` (devDependency).
+- ClickHouse `EventStore` adapter and `storage.events` backend switch (item 21, WSC-21): daily partitions, TTL from retention, batched inserts, cursor pages, typed query parameters; tested against an in-process fake and, with `CLICKHOUSE_URL`, a real server.
+- Signing keys outside the server (items 18 and 32, WSC-22): `Signer` with local, external-command and AWS KMS (SigV4 over fetch, no SDK) providers; `signing:` config; `signing_keys.provider`/`key_ref` (migration C).
 ## [Unreleased] - v2.0 WS-E Integrations (M5)
 
 ### Added

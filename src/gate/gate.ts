@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Store } from '../storage/db.ts';
-import type { AgentEvent, AuditInput, EventInput, Severity } from '../core/schema.ts';
+import { SEVERITIES, type AgentEvent, type AuditInput, type DataClass, type EventInput, type Severity } from '../core/schema.ts';
 import { gateModeFor, type Config, type ChangeContext, type GateMode, type Policy } from '../core/config.ts';
 import { RULES, extractField } from '../detection/rules.ts';
 import { evaluatePolicies } from '../detection/policy.ts';
@@ -43,10 +43,26 @@ export interface GateDeps {
   onHeld: (a: Approval) => void;
   onResolved: (a: Approval) => void;
   killSession: (sessionId: string, ctx: ChangeContext) => Promise<unknown>;
+  /** item 31: a reason string while the endpoint's own integrity check is failing; risky actions are then denied (fail closed) */
+  integrityFailure?: () => string | null;
   onAccessGranted?: (a: Approval, ctx: ChangeContext) => void;
+  /** WS-G: extra evidence (canaries, browser automation, forced sandbox) and absolute denials (paused session, exhausted budget) */
+  extra?: (req: ActionRequest, ev: AgentEvent) => { hits: Hit[]; hold: boolean; deny: string | null };
+  /**
+   * Engine-side checks beyond the rule pack (WS-B: MCP server status, package risk, git guardrails, LLM endpoints,
+   * agent identity, tainted sessions). Their findings join the rule findings; a finding's `decision` applies in every
+   * gate mode except observe, where it only shapes `would_decision`.
+   */
+  checks?: (req: ActionRequest, ev: AgentEvent) => GateFinding[] | Promise<GateFinding[]>;
+  /** called with every recorded decision (WS-B remembers remotes once a push is allowed) */
+  decided?: (req: ActionRequest, r: GateResult) => void;
+  /** engine-assigned data classification of the action's target (item 16, contract C-5) */
+  classify?: (req: ActionRequest) => DataClass | null;
   /** extra rule hits from engine components (identity risk, account type, labels, mail correlation: WS-E); must be fast and never throw */
   extraHits?: (e: AgentEvent) => { rule_id: string; name: string; severity: Severity; reason: string }[];
 }
+
+export interface GateFinding { rule_id: string; name: string; severity: Severity; reason: string; decision?: Decision; /** raise the action's severity by one level (tainted session, item 14) */ raise?: boolean }
 
 const SEV_SCORE: Record<Severity, number> = { INFO: 0, LOW: 20, MEDIUM: 45, HIGH: 70, CRITICAL: 95 };
 
@@ -58,7 +74,7 @@ function ruleDecision(mode: GateMode, risky: boolean, sev: Severity): Decision {
   return risky && severityAtLeast(sev, 'MEDIUM') ? 'ask' : 'allow';
 }
 
-interface Hit { rule_id: string; name: string; severity: Severity; reason: string }
+export interface Hit { rule_id: string; name: string; severity: Severity; reason: string }
 
 export class Gate {
   readonly approvals: ApprovalStore;
@@ -99,11 +115,12 @@ export class Gate {
    */
   async decide(input: ActionInput, opts: { event?: AgentEvent; signal?: AbortSignal; event_id?: string; hold?: boolean } = {}): Promise<GateResult> {
     const t0 = performance.now();
-    if (this.closed) return { decision_id: randomUUID(), decision: 'deny', would_decision: 'deny', decided_by: 'abandoned', mode: 'enforce', severity: 'INFO', risk_score: 0, rule_ids: [], policy_ids: [], reason: 'Cortextrace is shutting down', approval_id: null, latency_ms: 0 };
+    if (this.closed) return this.shuttingDown();
     const cfg = this.d.cfg();
     const parsed = actionRequestSchema.parse(input);
     // Network targets are decided on one spelling of the host (no trailing dot or case evasion of policies).
     const req = parsed.kind === 'network' ? { ...parsed, target: canonicalTarget(parsed.target) } : parsed;
+    if (this.d.classify) req.classification = this.d.classify(req) ?? req.classification;
     const hash = actionHash(req);
     const mode = gateModeFor(cfg, req.agent_type);
     const risky = isRisky(req.kind);
@@ -111,6 +128,7 @@ export class Gate {
     const finish = (r: Omit<GateResult, 'decision_id' | 'mode' | 'latency_ms' | 'approval_id'> & { approval_id?: string | null }): GateResult => {
       const res: GateResult = { ...base, approval_id: r.approval_id ?? base.approval_id, ...r, latency_ms: performance.now() - t0 };
       this.record(req, hash, res, opts.event_id ?? null);
+      this.d.decided?.(req, res);
       return res;
     };
 
@@ -123,25 +141,48 @@ export class Gate {
         reason: req.session_id && this.killedSessions.has(req.session_id) ? 'this session was killed' : `${req.agent_type} is blocked until ${new Date(blockedUntil).toISOString()} after a kill` });
     }
 
+    // 1b. fail closed: with a failed integrity check (binary or config altered) nothing risky is allowed or even asked about
+    const broken = risky ? this.d.integrityFailure?.() ?? null : null;
+    if (broken) {
+      return finish({ decision: 'deny', would_decision: 'deny', decided_by: 'rule', severity: 'CRITICAL', risk_score: 100, rule_ids: ['integrity.failed'], policy_ids: [], reason: `CorteXtrace failed its integrity check (${broken}); risky actions are refused until it is repaired` });
+    }
+
     // 2. evaluation
     const ev = opts.event ?? eventFromAction(req);
-    const hits = [...this.rules(ev), ...(() => { try { return this.d.extraHits?.(ev) ?? []; } catch { return []; } })()];
-    const sev = maxSeverity(hits.map((h) => h.severity));
+    // Only async checks (registry lookups) yield; synchronous ones keep the decision path free of extra ticks.
+    const checked = this.d.checks?.(req, ev);
+    const findings = checked && typeof (checked as Promise<GateFinding[]>).then === 'function' ? await (checked as Promise<GateFinding[]>) : ((checked as GateFinding[] | undefined) ?? []);
+    // An async check (registry lookup) may outlive engine shutdown: the store is closed, so nothing is recorded.
+    if (this.closed) return this.shuttingDown();
+    const findingSet = new Set<unknown>(findings);
+    const hits = [...this.rules(ev), ...findings, ...(() => { try { return this.d.extraHits?.(ev) ?? []; } catch { return []; } })()];
+    const x = this.d.extra?.(req, ev);
+    if (x?.deny) return finish({ decision: 'deny', would_decision: 'deny', decided_by: 'rule', severity: 'HIGH', risk_score: SEV_SCORE.HIGH, rule_ids: [], policy_ids: [], reason: x.deny });
+    if (x) hits.push(...x.hits);
+    // item 5 (M2b-1): a secret is the most sensitive thing an agent can ask for. HIGH by default: held in ask_on_risky
+    // and enforce, recorded (would_decision ask) in observe. Disabling it goes through detection.disabled_rules (audited).
+    if (req.kind === 'secret_request' && !cfg.detection.disabled_rules.includes('secret.request')) {
+      hits.push({ rule_id: 'secret.request', name: 'Secret requested', severity: 'HIGH', reason: `${req.agent_type} asked the broker for ${req.target}` });
+    }
+    let sev = maxSeverity(hits.map((h) => h.severity));
+    if (findings.some((f) => f.raise)) sev = SEVERITIES[Math.min(SEVERITIES.length - 1, SEVERITIES.indexOf(sev) + 1)]!;
+    const forced = findings.reduce<Decision>((d, f) => (f.decision ? mostRestrictive(d, f.decision) : d), 'allow');
     const pol = this.d.policies.policies();
     const enforce = evaluate(pol, req, ['enforce']);
     const dry = evaluate(pol, req, ['dry_run']);
-    const rd = ruleDecision(mode, risky, sev);
+    const rd = mode === 'observe' ? 'allow' : mostRestrictive(ruleDecision(mode, risky, sev), forced);
     let decision = enforce.winner ? mostRestrictive(enforce.winner.decision, rd) : rd;
+    if (x?.hold) decision = mostRestrictive(decision, 'ask'); // automation on a sensitive site is held in every mode
     const decided_by: DecidedBy = enforce.winner && enforce.winner.decision === decision ? 'policy' : decision !== 'allow' ? 'rule' : 'mode';
     // would_decision: with dry-run policies enforced and at least ask_on_risky: what promoting would change.
-    const would = [dry.winner?.decision ?? 'allow', mode === 'observe' ? ruleDecision('ask_on_risky', risky, sev) : rd].reduce(mostRestrictive, decision);
+    const would = [dry.winner?.decision ?? 'allow', mode === 'observe' ? mostRestrictive(ruleDecision('ask_on_risky', risky, sev), forced) : rd].reduce(mostRestrictive, decision);
     const policySev: Severity = enforce.winner ? (enforce.winner.decision === 'deny' ? 'HIGH' : 'MEDIUM') : 'INFO';
     const severity = maxSeverity([sev, policySev]);
     const common = {
       would_decision: would, severity, risk_score: Math.max(SEV_SCORE[sev], enforce.winner ? SEV_SCORE[policySev] : 0),
       rule_ids: hits.map((h) => h.rule_id), policy_ids: [...new Set([...enforce.matched, ...dry.matched].map((p) => p.metadata.id))],
     };
-    const why = [enforce.winner ? `policy ${enforce.winner.policy.metadata.id}: ${enforce.winner.policy.spec.message ?? enforce.winner.decision}` : null, ...hits.map((h) => `${h.name} (${h.severity})`)].filter(Boolean).join('; ');
+    const why = [enforce.winner ? `policy ${enforce.winner.policy.metadata.id}: ${enforce.winner.policy.spec.message ?? enforce.winner.decision}` : null, ...hits.map((h) => (findingSet.has(h) ? `${h.name} (${h.severity}): ${h.reason}` : `${h.name} (${h.severity})`))].filter(Boolean).join('; ');
 
     // 3. "allow always" cache, only for decisions that would otherwise be held
     const cacheKey = `${req.agent_type}|${req.session_id ?? '-'}|${hash}`;
@@ -253,6 +294,9 @@ export class Gate {
   pending(): Approval[] { return this.approvals.list({ status: 'pending' }); }
 
   private closed = false;
+  private shuttingDown(): GateResult {
+    return { decision_id: randomUUID(), decision: 'deny', would_decision: 'deny', decided_by: 'abandoned', mode: 'enforce', severity: 'INFO', risk_score: 0, rule_ids: [], policy_ids: [], reason: 'Cortextrace is shutting down', approval_id: null, latency_ms: 0 };
+  }
   /**
    * Engine shutdown: every held action resolves as abandoned now (recorded while the store is still open), so no hold
    * timer can fire into a closed store later. Decisions asked after this point are denied without being recorded.

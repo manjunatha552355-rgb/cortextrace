@@ -42,11 +42,24 @@ async function boot(dir: string, port: number, isHeadless: boolean) {
   return startRuntime({ dataDir: dir, collectors: false, home, headless: isHeadless });
 }
 
+/**
+ * Test files run in parallel processes that also pick random ports. A port another file already holds leaves the API
+ * unbound (startRuntime degrades instead of failing) and requests then reach the other process: retry on a new port.
+ */
+async function bootListening(dir: string, isHeadless: boolean, avoid: number[] = []): Promise<[Runtime, number]> {
+  for (let attempt = 0; ; attempt++) {
+    const port = 20000 + Math.floor(Math.random() * 20000);
+    if (avoid.includes(port)) continue;
+    const rt = await boot(dir, port, isHeadless);
+    if (rt.engine.interfaces.tcp.listening || attempt >= 5) return [rt, port];
+    await rt.stop();
+  }
+}
+
 before(async () => {
-  dPort = 20000 + Math.floor(Math.random() * 20000);
-  hPort = dPort + 7;
-  desktop = await boot(desk.dir, dPort, false);
-  headless = await boot(head.dir, hPort, true);
+  [desktop, dPort] = await bootListening(desk.dir, false);
+  [headless, hPort] = await bootListening(head.dir, true, [dPort]);
+  assert.ok(desktop.engine.interfaces.tcp.listening && headless.engine.interfaces.tcp.listening, 'both test APIs listen');
   headless.engine.store.insertAlert({ alert_id: ALERT, dedup_key: 'k', incident_id: 'inc-9', first_ts: 1, last_ts: 1, count: 1, rule_id: 'r', title: 't', severity: 'HIGH', agent_id: 'a', agent_type: 'claude-code', session_id: null, detection_id: 'd', status: 'open', acked_at: null });
 });
 
@@ -198,4 +211,33 @@ test('control token: new each run, user-only, deleted on exit', async () => {
 
 test('a second engine on a data directory that is already served refuses to start', async () => {
   await assert.rejects(() => startRuntime({ dataDir: desk.dir, collectors: false, home, headless: true }), /already running/);
+});
+
+test('WS-H: sensor status is read-only over HTTP, off by default, and no device action is reachable over HTTP', async () => {
+  const tok = desktop.engine.tokens.api;
+  const st = await call({ port: dPort }, '/api/v2/sensor/status', { token: tok });
+  assert.equal(st.status, 200);
+  assert.equal(st.body.enabled, false);
+  assert.equal(st.body.state, 'off');
+  assert.deepEqual((await call({ port: dPort }, '/api/v2/sensor/commands', { token: tok })).body, []);
+  for (const path of ['/api/v2/sensor/status', '/api/v2/devices/x/actions', '/api/v2/sensor/isolate']) {
+    const r = await call({ port: dPort }, path, { method: 'POST', token: tok, body: { type: 'isolate' } });
+    assert.ok([403, 404, 405].includes(r.status), `${path} -> ${r.status}`);
+  }
+  const spec = (await call({ port: dPort }, '/api/v2/openapi.json')).body;
+  assert.ok(spec.paths['/api/v2/sensor/status'].get);
+});
+
+test('WS-D: governance read routes work with the API token; consent cannot be withdrawn or given over HTTP', async () => {
+  const e = desktop.engine;
+  const tok = e.tokens.api;
+  for (const p of ['/api/v2/consent/notice', '/api/v2/consent/history', '/api/v2/consents', '/api/v2/escalations', '/api/v2/backups', '/api/v2/legal-holds', '/api/v2/audit?category=consent']) {
+    const r = await call({ port: dPort }, p, { token: tok });
+    assert.equal(r.status, 200, p);
+    assert.equal((await call({ port: dPort }, p)).status, 401, `${p} needs a token`);
+  }
+  assert.ok(Array.isArray((await call({ port: dPort }, '/api/v2/backups', { token: tok })).body.retention));
+  // withdrawal and acknowledgement are not HTTP actions: no route on the TCP listener, refused on the socket
+  for (const p of ['/api/v2/consent/withdraw', '/api/v2/consent']) assert.ok([403, 404].includes((await call({ port: dPort }, p, { method: 'POST', token: tok, body: {} })).status), p);
+  assert.ok([403, 404].includes((await call({ port: dPort }, '/api/v2/escalations/x/acknowledge', { method: 'POST', token: tok, body: {} })).status));
 });

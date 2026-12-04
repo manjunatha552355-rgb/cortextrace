@@ -21,7 +21,7 @@ export interface EgressRule {
 }
 export interface EgressVerdict { allowed: boolean; mode: 'learn' | 'enforce'; reason: string; rule_id: string | null; doh: boolean }
 
-const hostGlob = (pattern: string, host: string) => {
+export const hostGlob = (pattern: string, host: string) => {
   const p = pattern.toLowerCase();
   const h = host.toLowerCase();
   if (p === h || p === '*') return true;

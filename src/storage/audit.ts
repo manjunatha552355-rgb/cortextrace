@@ -61,6 +61,10 @@ export interface AuditQuery { category?: AuditCategory; subject?: string; action
 export interface Anchor { seq: number; head_hash: string; anchored_at: number }
 /** A remote anchor whose signature has already been checked by the caller. */
 export interface VerifiedRemoteAnchor { seq: number; head_hash: string }
+/** Audit retention cut (V2_OPEN_QUESTIONS Q7): entries 1..cut_seq were deleted; cut_hash (signed) replaces the genesis hash. */
+export interface RetentionCut { cut_seq: number; cut_hash: string; cut_at: number; deleted: number; public_key: string; signature: string }
+export const cutMessage = (seq: number, hash: string) => `cortextrace/audit_cut/v1
+${seq}:${hash}`;
 
 /**
  * Append-only SHA-256 hash chain over security-relevant actions (items 28 and 80).
@@ -70,6 +74,15 @@ export interface VerifiedRemoteAnchor { seq: number; head_hash: string }
 export class AuditLog {
   private store: Store;
   readonly anchorFile: string;
+  /**
+   * Public key (PEM) trusted to sign retention cuts (the device governance key). A cut signed by any other key, or not
+   * signed, fails verification. Same-user ceiling: the key lives on this device; remote anchors cover that attacker.
+   */
+  cutKeyPem: (() => string) | null = null;
+  /** every key that may have signed a cut (after a key rotation the earlier ones); when set it replaces the single `cutKeyPem` check */
+  cutKeyPems: (() => string[]) | null = null;
+  /** signature check, injected to keep this module free of key handling */
+  verifySig: ((message: string, signature: string, publicKeyPem: string) => boolean) | null = null;
 
   constructor(store: Store, anchorFile: string) {
     this.store = store;
@@ -128,6 +141,36 @@ export class AuditLog {
     return r ? toEntry(r) : null;
   }
 
+  lastCut(): RetentionCut | null {
+    return (this.store.db.prepare('SELECT * FROM ws_d_audit_cuts ORDER BY cut_seq DESC LIMIT 1').get() as RetentionCut | undefined) ?? null;
+  }
+
+  /**
+   * Deletes the prefix of the chain older than `beforeTs` and records a signed retention cut. The newest entry is never
+   * cut, so the chain keeps a head. The caller audits the cut (the entry links to the cut's anchor). Returns null when
+   * nothing is old enough.
+   */
+  retentionCut(beforeTs: number, signer: { sign(m: string): string; publicKeyPem(): string }): RetentionCut | null {
+    return this.store.tx(() => {
+      const head = this.head();
+      const row = this.store.db.prepare('SELECT seq, hash FROM audit_log WHERE ts < ? AND seq < ? ORDER BY seq DESC LIMIT 1').get(beforeTs, head.seq) as Row | undefined;
+      if (!row) return null;
+      const prev = this.lastCut();
+      const cut: RetentionCut = {
+        cut_seq: row.seq, cut_hash: row.hash, cut_at: Date.now(), deleted: row.seq - (prev?.cut_seq ?? 0),
+        public_key: signer.publicKeyPem(), signature: signer.sign(cutMessage(row.seq, row.hash)),
+      };
+      this.store.db.prepare('INSERT INTO ws_d_audit_cuts (cut_seq, cut_hash, cut_at, deleted, public_key, signature) VALUES (?,?,?,?,?,?)')
+        .run(cut.cut_seq, cut.cut_hash, cut.cut_at, cut.deleted, cut.public_key, cut.signature);
+      // The append-only triggers are lifted only inside this transaction, only for the prefix, and restored before commit.
+      this.store.db.exec(`DROP TRIGGER audit_log_no_delete; DROP TRIGGER audit_anchors_no_delete;
+        DELETE FROM audit_log WHERE seq <= ${cut.cut_seq}; DELETE FROM audit_anchors WHERE seq <= ${cut.cut_seq};
+        CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+        CREATE TRIGGER audit_anchors_no_delete BEFORE DELETE ON audit_anchors BEGIN SELECT RAISE(ABORT, 'audit_anchors is append-only'); END;`);
+      return cut;
+    });
+  }
+
   /** Records the current head if it moved since the last anchor. Returns the new anchor, or null. */
   anchor(): Anchor | null {
     const h = this.head();
@@ -163,6 +206,18 @@ export class AuditLog {
     let expected = 1;
     let prev = GENESIS_HASH;
     let firstBad: number | null = null;
+    // A valid signed retention cut replaces the genesis hash; anything below it is no longer expected (Q7).
+    const cut = this.lastCut();
+    let floor = 0;
+    if (cut) {
+      const trusted = this.cutKeyPems ? this.cutKeyPems() : this.cutKeyPem ? [this.cutKeyPem()] : [];
+      const keyOk = trusted.some((k) => k.trim() === cut.public_key.trim());
+      if (keyOk && this.verifySig?.(cutMessage(cut.cut_seq, cut.cut_hash), cut.signature, cut.public_key)) {
+        expected = cut.cut_seq + 1; prev = cut.cut_hash; floor = cut.cut_seq;
+      } else {
+        problems.push({ severity: 'CRITICAL', code: 'retention_cut_invalid', seq: cut.cut_seq, message: `the retention cut at entry ${cut.cut_seq} is not signed by this device's governance key: entries were deleted without a valid cut` });
+      }
+    }
     const hashes = new Map<number, string>();
     const anchorSeqs = new Set([...this.anchors().map((a) => a.seq), ...this.fileAnchors().map((a) => a.seq), ...(remote ?? []).map((a) => a.seq)]);
     const stmt = this.store.db.prepare(VERIFY_SQL);
@@ -182,6 +237,7 @@ export class AuditLog {
     const headSeq = expected - 1;
 
     const checkAnchor = (a: { seq: number; head_hash: string }, where: string, prefix: string) => {
+      if (a.seq <= floor) return; // anchored before a valid retention cut
       const h = hashes.get(a.seq);
       if (h === undefined) problems.push({ severity: 'CRITICAL', code: `${prefix}truncated`, seq: a.seq, message: `${where} anchor at entry ${a.seq} but the log ends at ${headSeq}: entries were deleted or the database was restored from an older copy` });
       else if (h !== a.head_hash) problems.push({ severity: 'CRITICAL', code: `${prefix}anchor_mismatch`, seq: a.seq, message: `entry ${a.seq} does not match the ${where} anchor: the chain was rewritten` });
@@ -192,7 +248,7 @@ export class AuditLog {
     for (const a of table) checkAnchor(a, 'local', '');
     const fileSeqs = new Set(file.map((a) => a.seq));
     for (const a of file.filter((x) => x.seq > 0)) if (!table.some((t) => t.seq === a.seq)) checkAnchor(a, 'anchor-file', '');
-    const missingFromFile = table.filter((a) => !fileSeqs.has(a.seq)).length;
+    const missingFromFile = table.filter((a) => a.seq > floor && !fileSeqs.has(a.seq)).length;
     if (missingFromFile) problems.push({ severity: 'WARNING', code: 'anchor_file_incomplete', seq: null, message: `${missingFromFile} anchors are missing from ${this.anchorFile}` });
 
     let remoteInfo: VerifyResult['remote'] = null;
@@ -203,7 +259,7 @@ export class AuditLog {
     }
     return {
       ok: !problems.some((p) => p.severity === 'CRITICAL'), checked: headSeq, head_seq: headSeq,
-      head_hash: headSeq ? prev : GENESIS_HASH, verified_at: Date.now(), first_bad_seq: firstBad, problems, remote: remoteInfo,
+      head_hash: headSeq > floor ? prev : (cut && floor ? cut.cut_hash : GENESIS_HASH), verified_at: Date.now(), first_bad_seq: firstBad, problems, remote: remoteInfo,
     };
   }
 
@@ -213,14 +269,15 @@ export class AuditLog {
       const out = createWriteStream(file, { mode: 0o600 });
       out.on('error', reject);
       let n = 0;
-      let last = { seq: 0, hash: GENESIS_HASH };
+      const cut = this.lastCut();
+      let last = cut ? { seq: cut.cut_seq, hash: cut.cut_hash } : { seq: 0, hash: GENESIS_HASH };
       for (const r of this.store.db.prepare('SELECT * FROM audit_log ORDER BY seq').iterate() as Iterable<Row>) {
         const e = toEntry(r);
         out.write(`${JSON.stringify(e)}\n`);
         last = { seq: e.seq, hash: e.hash };
         n++;
       }
-      out.write(`${JSON.stringify({ type: 'trailer', count: n, head_seq: last.seq, head_hash: last.hash, exported_at: new Date().toISOString() })}\n`);
+      out.write(`${JSON.stringify({ type: 'trailer', count: n, head_seq: last.seq, head_hash: last.hash, exported_at: new Date().toISOString(), retention_cut: cut })}\n`);
       out.end(() => resolve({ count: n, head_seq: last.seq, head_hash: last.hash }));
     });
   }
