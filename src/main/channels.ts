@@ -20,6 +20,8 @@ export const CHANNELS = [
   'snapshots', 'rollback.plan', 'rollback.run', 'replay', 'replay.content',
   'sandbox.status', 'sandbox.run', 'sandbox.changes', 'sandbox.merge', 'sandbox.stop', 'pick.folder',
   'offline.bundles', 'offline.import',
+  // WS-F: guided onboarding self-test (item 60)
+  'selftest.run', 'export.save',
   // WS-B: MCP and supply chain, injection, classification, git, LLM, identity, threat intel (items 9 to 14, 16, 40, 42, 45)
   'mcp.list', 'mcp.get', 'mcp.set_status', 'mcp.manifest_decide', 'mcp.diff', 'mcp.discover', 'mcp.rewrite', 'mcp.restore',
   'packages.list', 'packages.check',

@@ -9,9 +9,10 @@ Second and third pass, all built and tested:
 - Uninstall-token routes (WSC-17), bundle long-poll (WSC-18).
 - ClickHouse EventStore and `storage.events` switch (WSC-21), Signer interface with local, command and AWS KMS providers (WSC-22).
 - Packaging: deploy/ (Dockerfile, Compose, Helm chart, example config).
+- Web console (`console/`, served under `/console/`, `docs/CONSOLE.md`, WSC-23 to WSC-27): every screen of items 17 to 21, 52, 56, 58, 60 and 69 to 70 that the existing routes allow, `npm run build:console`, `npm run e2e:console`.
 
-Tests: tests/wsc-*.test.ts (fixture tests/wsc-fixture.ts; fakes: tests/clickhouse-fake.ts, tests/kms-fake.ts, tests/saml-idp.ts, tests/signer-command-stub.ts). Benchmark: npm run bench:fleet. The one test skipped by design runs against a real ClickHouse when CLICKHOUSE_URL is set.
+Tests: tests/wsc-*.test.ts, tests/console-vm.test.ts (fixture tests/wsc-fixture.ts; fakes: tests/clickhouse-fake.ts, tests/kms-fake.ts, tests/saml-idp.ts, tests/signer-command-stub.ts). Benchmark: npm run bench:fleet. The one test skipped by design runs against a real ClickHouse when CLICKHOUSE_URL is set.
 
 Contract changes made after the freeze are all additive and logged: WSC-17 to WSC-20 (routes, schemas, optional `FleetRoute.form`); pins.json and docs/fleet-openapi.json regenerated.
 
-Not built: gRPC streaming (WSC-5); AWS KMS instance-profile/web-identity credentials; ClickHouse archive-before-delete (TTL only); console screens (console workstream); consent, escalation, backups, legal-hold, CI-token, integration callback and stream routes (other workstreams, answer 503). Needing real infrastructure (manual checks): real Postgres, ClickHouse, KMS/HSM, SAML IdPs, SCIM IdP, hardware WebAuthn key, Helm/Compose installs, TPM device keys, platform signing.
+Not built: gRPC streaming (WSC-5); AWS KMS instance-profile/web-identity credentials; ClickHouse archive-before-delete (TTL only); console gaps listed in WSC-25 (no session-revoke, bundle-list, incident, dashboard or onboarding routes; custom roles cannot be bound through the API; no reason on DELETE routes; no live WebSocket feed); consent, escalation, backups, legal-hold, CI-token, integration callback and stream routes (other workstreams, answer 503). Needing real infrastructure (manual checks): real Postgres, ClickHouse, KMS/HSM, SAML IdPs, SCIM IdP, hardware WebAuthn key, Helm/Compose installs, TPM device keys, platform signing.

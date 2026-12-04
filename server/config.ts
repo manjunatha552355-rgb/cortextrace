@@ -61,6 +61,8 @@ export const serverConfigSchema = z.strictObject({
     /** WebAuthn relying party id (the console's host name) and origin */
     rp_id: z.string().min(1).default('localhost'), origin: z.string().min(1).default('https://localhost:8443'),
   }).prefault({}),
+  /** the web console (console/), served as static files under /console/ from the build output */
+  console: z.strictObject({ enabled: z.boolean().default(true), dir: z.string().default('dist/console') }).prefault({}),
   session: z.strictObject({
     lifetime_s: z.number().int().min(300).max(86_400).default(8 * 3600), idle_s: z.number().int().min(60).max(86_400).default(1800),
     step_up_s: z.number().int().min(30).max(3600).default(300),

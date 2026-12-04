@@ -16,5 +16,5 @@
     "resolveJsonModule": true,
     "isolatedModules": true
   },
-  "include": ["src", "tests", "scripts", "server"]
+  "include": ["src", "tests", "scripts", "server", "console"]
 }

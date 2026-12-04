@@ -20,7 +20,7 @@ const agentHome = mkdtempSync(join(tmpdir(), 'ct-e2e-agents-'));
 const realConfigs = ['.claude/settings.json', '.cursor/hooks.json', '.codex/hooks.json', '.codex/config.toml', '.gemini/settings.json'].map((p) => join(homedir(), p));
 const snapshot = () => realConfigs.map((f) => (existsSync(f) ? readFileSync(f, 'utf8') : null));
 const before = snapshot();
-const env = { ...process.env, CORTEXTRACE_HOME: home, CORTEXTRACE_AGENT_HOME: agentHome, CORTEXTRACE_E2E_DIR: shots, CORTEXTRACE_E2E_WAIT: '2200', ...(process.env.E2E_APP ? { CORTEXTRACE_ALLOW_E2E_IN_PACKAGED: '1' } : {}) };
+const env = { ...process.env, CORTEXTRACE_HOME: home, CORTEXTRACE_AGENT_HOME: agentHome, CORTEXTRACE_E2E_DIR: shots, ...(process.env.E2E_APP ? { CORTEXTRACE_ALLOW_E2E_IN_PACKAGED: '1' } : {}) };
 delete env.ELECTRON_RUN_AS_NODE;
 // E2E_APP runs an installed/packaged binary instead of the source checkout.
 // Headless Linux (xvfb) has no GPU; page capture fails with UnknownVizError unless GPU compositing is off.
@@ -63,6 +63,8 @@ if (report.errors.length) failures.push(`renderer errors:\n  ${report.errors.joi
 for (const r of report.results) {
   if (!r.sidebar || !r.title) failures.push(`page ${r.page} did not render the dashboard shell`);
   if (r.text < 20) failures.push(`page ${r.page} rendered almost no content (${r.text} chars)`);
+  if (r.ready === false) failures.push(`page ${r.page} never finished rendering (still loading or empty after ${r.ms} ms)`);
+  for (const v of (r.a11y ?? []).filter((x) => x.impact === 'serious')) failures.push(`a11y ${r.page}: ${v.rule} ${v.target}: ${v.message}`);
 }
 if (!existsSync(join(shots, '99-session-detail.png'))) failures.push('session detail not captured');
 if (!existsSync(join(shots, '00-window-minimized.png'))) failures.push('capture failed while the window was minimized (occlusion)');
@@ -76,6 +78,7 @@ for (const [verdict, decision] of wantGate) {
   const g = (report.gate ?? []).find((x) => x.verdict === verdict);
   if (!g || !g.modal || g.decision !== decision || g.decided_by !== 'user') failures.push(`gate modal ${verdict}: ${JSON.stringify(g)}`);
 }
+if (!report.bulk?.bar || !report.bulk.approved) failures.push('bulk approve of identical low-risk requests failed: ' + JSON.stringify(report.bulk));
 if (!report.killed) failures.push('"Deny and kill session" did not kill the session');
 if (!existsSync(join(shots, '98-gate-modal.png'))) failures.push('gate modal not captured');
 {
@@ -94,4 +97,6 @@ if (!existsSync(join(shots, '98-gate-modal.png'))) failures.push('gate modal not
 }
 console.log(`screenshots: ${shots}`);
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
+const slow = [...report.results].sort((x, y) => (y.ms ?? 0) - (x.ms ?? 0)).slice(0, 5).map((r) => `${r.page} ${r.ms} ms`).join(", ");
+console.log(`slowest pages to render: ${slow}`);
 console.log(`e2e ok: ${report.results.length} pages rendered without renderer errors`);

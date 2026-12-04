@@ -13,7 +13,7 @@ import { SEVERITIES, EVENT_TYPES, SOURCES, AUDIT_CATEGORIES, DATA_CLASSES } from
 import type { ChangeContext } from '../core/config.ts';
 import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
-import { actionHash } from '../gate/action.ts';
+import { actionHash, actionRequestSchema } from '../gate/action.ts';
 import { isTrustedRendererUrl } from './trust.ts';
 import { CANARY_KINDS } from '../detection/canary.ts';
 import { PROFILES } from '../sandbox/sandbox.ts';
@@ -211,21 +211,55 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await shot('00-window-minimized');
   w.restore();
   progress('minimized capture ok');
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,canaries,sandbox,usage,behaviour,browser,updates,settings,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,consent,escalations,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors,canaries,sandbox,usage,behaviour,browser,updates').split(',');
   await wait(2500);
   await shot('00-onboarding');
-  rt!.engine.config.update({ ui: { onboarded: true } });
+  // CORTEXTRACE_E2E_THEME=dark|high-contrast re-runs the a11y checks (contrast) in another theme
+  rt!.engine.config.update({ ui: { onboarded: true, ...(process.env.CORTEXTRACE_E2E_THEME ? { theme: process.env.CORTEXTRACE_E2E_THEME as 'dark' } : {}) } });
   w.webContents.reload();
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   await wait(1500);
-  const results: { page: string; text: number; title: string; sidebar: boolean }[] = [];
+  const results: { page: string; text: number; title: string; sidebar: boolean; ready: boolean; ms: number; a11y: { rule: string; impact: string; target: string; message: string }[] }[] = [];
+  // A page is rendered when its <main> is a fresh element (main is keyed by page, so a new page remounts it), has content,
+  // and holds no loading marker (aria-busy="true", used by every loading and skeleton state). No fixed sleep: a slow page is
+  // measured (ms) and reported, never captured half-drawn. PAGE_READY_MAX_MS only bounds a page that never finishes.
+  const PAGE_READY_MAX_MS = 20_000;
+  const probeJs = '(() => { const m = document.querySelector("main.content"); return { fresh: !!m && !m.__e2eSeen, busy: !!m?.querySelector("[aria-busy=true]"), text: m?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") }; })()';
+  // Start from the first listed page, whatever the app's default route is, so the loop below never waits for a remount
+  // that cannot happen (navigating to the page already on screen keeps the same <main>).
+  await w.webContents.executeJavaScript(`location.hash = '#/${pages[0]}'`);
+  for (const t0 = Date.now(); Date.now() - t0 < PAGE_READY_MAX_MS; await wait(100)) { const pr = await w.webContents.executeJavaScript(probeJs); if (!pr.busy && pr.text >= 20) break; }
+  let prevPage = pages[0]!.split('?')[0]!;
   for (const [i, p] of pages.entries()) {
+    const samePage = p.split('?')[0] === prevPage; // a tab switch keeps the same <main>
+    prevPage = p.split('?')[0]!;
+    await w.webContents.executeJavaScript('{ const m = document.querySelector("main.content"); if (m) m.__e2eSeen = true; }');
+    const t0 = Date.now();
     await w.webContents.executeJavaScript(`location.hash = '#/${p}'`);
-    await wait(Number(process.env.CORTEXTRACE_E2E_WAIT ?? 2500));
-    const probe = await w.webContents.executeJavaScript('({ text: document.querySelector("main.content")?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") })');
-    results.push({ page: p, ...probe });
+    let probe = { fresh: false, busy: true, text: 0, title: '', sidebar: false };
+    let ready = false;
+    while (!ready && Date.now() - t0 < PAGE_READY_MAX_MS) {
+      await wait(100);
+      probe = await w.webContents.executeJavaScript(probeJs);
+      ready = (probe.fresh || (samePage && Date.now() - t0 >= 300)) && !probe.busy && probe.text >= 20;
+    }
+    const ms = Date.now() - t0;
+    await wait(150); // let the frame paint before the screenshot
+    // item 59: the renderer's WCAG checks run on every page; serious violations fail the run
+    const a11y = await w.webContents.executeJavaScript('window.__cortexA11y ? window.__cortexA11y() : []');
+    results.push({ page: p, text: probe.text, title: probe.title, sidebar: probe.sidebar, ready, ms, a11y });
     await shot(`${String(i + 1).padStart(2, '0')}-${p}`);
     progress(`page ${p}`);
+  }
+  // item 57: the incident page for the first real incident, in the same checks
+  const firstAlert = rt!.engine.store.listAlerts({ limit: 1 })[0];
+  if (firstAlert) {
+    await w.webContents.executeJavaScript(`location.hash = '#/incident?id=${encodeURIComponent(firstAlert.incident_id)}'`);
+    await wait(2500);
+    const probe = await w.webContents.executeJavaScript('({ text: document.querySelector("main.content")?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") })');
+    const a11y = await w.webContents.executeJavaScript('window.__cortexA11y ? window.__cortexA11y() : []');
+    results.push({ page: 'incident', ...probe, a11y });
+    await shot('97-incident');
   }
   const firstSession = rt!.engine.store.listSessions({ limit: 1 })[0];
   if (firstSession) {
@@ -239,6 +273,21 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   for (const sid of ['e2e-gate', 'e2e-kill']) engine.store.touchSession({ session_id: sid, agent_id: 'sdk-agent@e2e', agent_type: 'sdk-agent', process_id: null, workspace: null, user: null, started_at: Date.now(), last_activity: Date.now() }, 1);
   await w.webContents.executeJavaScript(`location.hash = '#/approvals'`);
   await wait(800);
+  // Bulk approval (items 3, 56): two identical LOW access requests, selected with the keyboard (x, j, x), approved from the bulk bar.
+  const bulkReq = { kind: 'network' as const, target: 'https://e2e-bulk.example/x', agent_type: 'sdk-agent', session_id: 'e2e-gate' };
+  const bulkIds = [engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id, engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id];
+  await wait(3500); // the inbox polls every 3 s
+  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))`);
+  await wait(250); // let React re-render between keys, as a person would
+  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }))`);
+  await wait(250); // let React re-render between keys, as a person would
+  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))`);
+  await wait(250); // let React re-render between keys, as a person would
+  const bulkBar = await w.webContents.executeJavaScript(`!!document.querySelector('[data-testid=inbox-bulk-bar]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`);
+  if (bulkBar) await w.webContents.executeJavaScript(`document.querySelector('[data-testid=inbox-bulk-approve]').click()`);
+  for (let i = 0; i < 30 && bulkBar && !bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved'); i++) await wait(100);
+  const bulk = { bar: bulkBar, approved: bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved') };
+  progress(`bulk approve: ${JSON.stringify(bulk)}`);
   const gate: { verdict: string; decision: string; decided_by: string; modal: boolean }[] = [];
   const typeReason = `(() => { const t = document.querySelector('[data-testid=gate-modal] [data-testid=gate-reason]'); if (!t) return false; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'e2e reason'); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`;
   for (const [verdict, testid] of [['allow_once', 'gate-allow-once'], ['allow_always', 'gate-allow-always'], ['deny', 'gate-deny'], ['deny_kill', 'gate-deny-kill']] as const) {
@@ -257,7 +306,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     progress(`gate ${verdict}: modal=${modal} decision=${r.decision}`);
   }
   const killed = engine.store.getSession('e2e-kill')?.status === 'killed';
-  writeFileSync(join(outDir, 'report.json'), JSON.stringify({ errors, results, gate, killed }, null, 2));
+  writeFileSync(join(outDir, 'report.json'), JSON.stringify({ errors, results, gate, killed, bulk }, null, 2));
   progress('report written, quitting');
   quitting = true;
   app.quit();
@@ -371,8 +420,9 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   events: eventQueryArgs, 'events.count': eventQueryArgs,
   event: z.object({ id: s }),
   agents: none, processes: none, system: none, rules: none, 'config.get': none, integrations: none,
-  'maintenance.integrity': none, 'maintenance.retention': none, 'maintenance.rediscover': none,
-  'export.diagnostics': none, 'open.dataDir': none, 'app.quit': none, 'security.status': none, 'audit.verify': none, 'audit.export': none,
+  'maintenance.integrity': none, 'maintenance.retention': z.object({ reason }), 'maintenance.rediscover': none,
+  'export.diagnostics': none, 'open.dataDir': none, 'app.quit': none, 'security.status': none, 'audit.verify': none, 'audit.export': none, 'selftest.run': none,
+  'export.save': z.object({ name: z.string().min(1).max(200), mime: z.string().max(100), text: z.string().max(20_000_000).optional(), base64: z.string().max(28_000_000).optional() }),
   'agent.trust': z.object({ agent_id: s, trust: z.enum(['trusted', 'untrusted', 'unknown']), reason }),
   sessions: z.object({ agent_id: s.optional(), active_since: n.optional(), limit: n.optional() }),
   session: z.object({ id: s }),
@@ -398,7 +448,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'policy.lint': z.object({ yaml: z.string().max(256 * 1024) }),
   'policy.save': z.object({ yaml: z.string().min(1).max(256 * 1024), comment: z.string().min(1).max(2000), reason }),
   'policy.test': z.object({ yaml: z.string().max(256 * 1024), action: z.record(z.string(), z.unknown()).optional(), event_id: s.optional() }),
-  'policy.promote': z.object({ policy_id: s }),
+  'policy.promote': z.object({ policy_id: s, reason }),
   'policy.rollback': z.object({ policy_id: s, version: z.number().int().positive(), comment: z.string().min(1).max(2000), reason }),
   'policy.remove': z.object({ policy_id: s, reason }),
   'policy.dryrun': z.object({ policy_id: s, days: z.number().int().min(1).max(30).optional() }),
@@ -532,7 +582,7 @@ function registerIpc() {
     integrations: () => e().integrations(),
     'integration.set': ({ adapter_id, integration_id, install, reason: r }) => e().installIntegration(adapter_id, integration_id, install, asUser(r)),
     'maintenance.integrity': () => e().integrity(),
-    'maintenance.retention': () => { e().retention(); return e().store.stats(); },
+    'maintenance.retention': ({ reason: r }) => { e().retention(asUser(r)); return e().store.stats(); },
     'maintenance.rediscover': () => { e().discoverInstalled(); return true; },
     'export.events': async ({ query, format }) => {
       const fmt = format === 'csv' ? 'csv' : 'jsonl';
@@ -579,12 +629,25 @@ function registerIpc() {
     'policy.lint': ({ yaml }) => e().lintPolicies(yaml),
     'policy.save': ({ yaml, comment, reason: r }) => e().savePolicies(yaml, comment, asUser(r)),
     'policy.test': ({ yaml, action, event_id }) => e().testPolicies(yaml, { action: action as any, event_id }),
-    'policy.promote': ({ policy_id }) => e().promotePolicy(policy_id, asUser()),
+    'policy.promote': ({ policy_id, reason: r }) => e().promotePolicy(policy_id, asUser(r)),
     'policy.rollback': ({ policy_id, version, comment, reason: r }) => e().rollbackPolicy(policy_id, version, comment, asUser(r)),
     'policy.remove': ({ policy_id, reason: r }) => { e().removePolicy(policy_id, asUser(r)); return true; },
     'policy.dryrun': ({ policy_id, days }) => e().dryRunReport(policy_id, days ?? 7),
     // ---- kill switch (item 4): reason and explicit confirmation required ----
     'session.kill': ({ session_id, reason: r }) => e().killSession(session_id, asUser(r)),
+    'selftest.run': () => e().selfTest(asUser('guided onboarding self-test')),
+    // generated files (reports, incident exports, graph images): the person picks the place; nothing is written silently
+    'export.save': async ({ name, mime, text, base64 }) => {
+      if (text == null && base64 == null) throw new Error('nothing to save');
+      const ext = (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? 'txt').toLowerCase();
+      const r = await dialog.showSaveDialog(win!, { defaultPath: name.replace(/[\\/:*?"<>|]/g, '_'), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+      if (r.canceled || !r.filePath) return null;
+      const data = text != null ? Buffer.from(text, 'utf8') : Buffer.from(base64!, 'base64');
+      writeFileSync(r.filePath, data, { mode: 0o600 });
+      e().auditExport('report', r.filePath, data.length, asUser());
+      void mime;
+      return { file: r.filePath, bytes: data.length };
+    },
     // ---- egress (item 15) ----
     // ---- secrets broker, vaults, redaction, exposure (WS-A, items 5 to 8) ----
     'broker.status': () => e().hub.status(),

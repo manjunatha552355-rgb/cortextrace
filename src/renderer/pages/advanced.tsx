@@ -383,9 +383,9 @@ export function ReplayPlayer({ sessionId }: { sessionId: string }) {
   const nextOf = (pred: (s: any) => boolean) => { const n = steps.findIndex((s, i) => i > idx && pred(s)); if (n >= 0) setIdx(n); };
   const gapAfter = (i: number) => q.data?.gaps.find((g: any) => g.after_index === i);
   return (
-    <Card title={t('replay.title')} sub={q.data ? `${steps.length} steps · content level ${q.data.content_level}` : undefined}>
+    <Card title={t('adv.replay.title')} sub={q.data ? `${steps.length} steps · content level ${q.data.content_level}` : undefined}>
       <Guard q={q}>
-        {!steps.length ? <Empty title={t('replay.title')}>{t('replay.empty')}</Empty> : (
+        {!steps.length ? <Empty title={t('adv.replay.title')}>{t('adv.replay.empty')}</Empty> : (
           <div>
             <div className="toolbar" role="group" aria-label="Playback controls">
               <button className="btn sm" data-testid="replay-play" onClick={() => setPlaying((p) => !p)} aria-pressed={playing}>{playing ? 'Pause' : 'Play'}</button>
@@ -402,7 +402,7 @@ export function ReplayPlayer({ sessionId }: { sessionId: string }) {
                     <button className={`btn sm ghost${i === idx ? ' active' : ''}`} style={{ display: 'flex', width: '100%', textAlign: 'left', gap: 6 }} aria-current={i === idx} onClick={() => setIdx(i)}>
                       <span className="dim">{new Date(s.ts).toLocaleTimeString()}</span> <span>{s.label.slice(0, 60)}</span>{s.detection && <SevBadge s={s.severity} />}
                     </button>
-                    {gapAfter(i) && <div className="dim" style={{ fontSize: 12, padding: '2px 8px' }}>— {gapAfter(i).reason}. {t('replay.gap')}</div>}
+                    {gapAfter(i) && <div className="dim" style={{ fontSize: 12, padding: '2px 8px' }}>— {gapAfter(i).reason}. {t('adv.replay.gap')}</div>}
                   </div>
                 ))}
               </div>
