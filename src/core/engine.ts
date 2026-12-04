@@ -21,6 +21,7 @@ import type { Approval } from '../gate/approvals.ts';
 import { EgressPolicy, EGRESS_TEMPLATES } from '../egress/egress.ts';
 import { EgressProxy, type ProxySession } from '../egress/proxy.ts';
 import { SecretsHub, type DetectionInput } from '../broker/hub.ts';
+import { BrokerError } from '../broker/broker.ts';
 import type { Sealer } from '../egress/ca.ts';
 import type { VaultConnector } from '../contracts/connectors.ts';
 import { configAuditEntry } from './governance.ts';
@@ -61,6 +62,7 @@ import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 import { Governance, type GovernanceOptions } from '../governance/service.ts';
 import { isRisky } from '../gate/action.ts';
 import { Integrations } from '../integrations/index.ts';
+import { dnsLookupName } from '../detection/correlation.ts';
 
 export const VERSION = '2.0.0-beta.1';
 const QUEUE_LIMIT = 50_000;
@@ -1490,6 +1492,8 @@ export class Engine extends EventEmitter {
       const host = /\btwine\b/.test(cmd) ? 'upload.pypi.org' : /\bcargo\b/.test(cmd) ? 'crates.io' : /\bgem\b/.test(cmd) ? 'rubygems.org' : /\b(?:npm|pnpm|yarn)\b/.test(cmd) ? 'registry.npmjs.org' : 'package-registry';
       this.hub.egress({ ...base, host, via: 'package_publish' }, false);
     } else if (/\bgit\s+push\b/.test(cmd)) this.hub.egress({ ...base, host: 'git-remote', via: 'git_push' }, false);
+    const dnsName = cmd ? dnsLookupName(cmd) : null;
+    if (dnsName) this.hub.egress({ ...base, host: dnsName, port: 53, via: 'dns' }, false);
     if (e.event_type === 'network_connection_metadata' && p.via !== 'egress_proxy' && !p.loopback && (p.host || p.remote_ip)) {
       this.hub.egress({ ...base, host: String(p.host ?? p.remote_ip), port: Number(p.remote_port) || 443, via: 'network' }, false);
     }
@@ -1501,7 +1505,16 @@ export class Engine extends EventEmitter {
    */
   async brokerRequest(b: { session_token: string; caller_pid: number; ref_id: string; purpose: string; ttl_s?: number | null; delivery?: 'env' | 'mcp' | 'sdk' }, peerPort: number | undefined, signal?: AbortSignal) {
     if (!this.cfg().features.broker) throw new HttpError(403, 'the secrets broker is turned off (features.broker=false)', 'broker_off');
-    const sess = await this.hub.verifyCaller(this.proxy.sessionFor(b.session_token), b.caller_pid, peerPort);
+    const claimed = this.proxy.sessionFor(b.session_token);
+    const sess = await this.hub.verifyCaller(claimed, b.caller_pid, peerPort).catch((err) => {
+      // a refused attestation is a forged or misdirected request: record it durably (the HTTP 403 alone is only a transient list)
+      if (claimed && err instanceof BrokerError && err.status === 403) {
+        this.enqueue({ event_type: 'secret_requested', source: 'engine', adapter_id: claimed.agent_type, agent_type: claimed.agent_type, session_id: claimed.session_id, decision: 'deny', severity: 'HIGH',
+          payload: { request_id: randomUUID(), ref_id: b.ref_id.slice(0, 64), purpose: `refused: ${err.code}`, ttl_s: 1, decision_id: null } });
+        if (err.code === 'pid_not_in_session' || err.code === 'pid_spoofed') this.raiseSystemAlert('broker.caller_spoofed', 'Secret request from an unattested caller', `A request for ${b.ref_id.slice(0, 64)} claimed pid ${b.caller_pid} for session ${claimed.session_id.slice(0, 40)} but was refused (${err.code}). An agent may be probing the broker with a forged identity.`, 'HIGH');
+      }
+      throw err;
+    });
     const user = (() => { try { return userInfo().username; } catch { return null; } })();
     return this.hub.broker.request({ session_id: sess.session_id, agent_type: sess.agent_type, user, ref_id: b.ref_id, purpose: b.purpose, ttl_s: b.ttl_s, delivery: b.delivery ?? 'env', signal });
   }

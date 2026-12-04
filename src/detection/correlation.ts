@@ -8,7 +8,7 @@ export type SecretSource = 'secret_path' | 'broker_issue' | 'redaction_hit' | 'e
 export interface SecretTouch { ts: number; source: SecretSource; what: string; event_id: string | null; key_types: string[] }
 export interface EgressFact {
   ts: number; host: string; port: number; bytes_out: number | null;
-  via: 'proxy' | 'network' | 'git_push' | 'package_publish' | 'mcp';
+  via: 'proxy' | 'network' | 'git_push' | 'package_publish' | 'mcp' | 'dns';
   /** HTTP method when visible (plain HTTP or interception); null for an opaque tunnel */
   method: string | null;
   event_id: string | null;
@@ -83,6 +83,7 @@ export class Correlator {
       if (e.method ? BODY_METHODS.has(e.method.toUpperCase()) : e.via === 'proxy') { s += 10; reasons.push(e.method ? `${e.method.toUpperCase()} request carries a body` : 'opaque encrypted tunnel'); }
       if (e.bytes_out != null && e.bytes_out > 64 * 1024) { s += 15; reasons.push(`${Math.round(e.bytes_out / 1024)} KB sent`); } else if (e.bytes_out != null && e.bytes_out > 4 * 1024) s += 5;
       if (t.source === 'env_dump' || t.source === 'redaction_hit') { s += 10; reasons.push(t.source === 'env_dump' ? 'environment was dumped' : 'a secret value appeared in agent activity'); }
+      if (e.via === 'dns') { s += 10; reasons.push('lookup name can carry the data (DNS exfiltration channel)'); }
       if (e.via === 'git_push' || e.via === 'package_publish') { s += 10; reasons.push(e.via === 'git_push' ? 'pushed to git' : 'published a package'); }
       if (expected) { s -= 60; reasons.push(vendor ? `destination is the official API for ${t.key_types.join(', ')}` : 'marked as expected'); }
       const c: Correlation = {
@@ -99,5 +100,12 @@ export class Correlator {
 
 /** Commands that dump the environment (a common way agents leak keys). */
 export const ENV_DUMP = /^\s*(?:env|printenv|set|export -p|Get-ChildItem\s+env:|gci\s+env:|dir\s+env:|ls\s+env:)\s*(?:[|>;&]|$)/i;
+/** A DNS lookup run from a command (nslookup, dig, host, Resolve-DnsName): the queried name is the egress destination, because data can be encoded into it (T1048.003). */
+export function dnsLookupName(cmd: string): string | null {
+  const m = /\b(?:nslookup|dig|drill|host|Resolve-DnsName)\b(.*)/is.exec(cmd);
+  if (!m) return null;
+  const name = /(?:[\w$(){}`-]+\.)+[a-z]{2,}/i.exec(m[1]!.replace(/\s[-+@]\S+/g, ' ').replace(/-Name\s+/i, ''));
+  return name ? name[0].toLowerCase().slice(0, 253) : null;
+}
 /** Package publishes are egress of the whole package (item 7 egress sources). */
 export const PACKAGE_PUBLISH = /\b(?:npm|pnpm|yarn)\s+publish\b|\btwine\s+upload\b|\bcargo\s+publish\b|\bgem\s+push\b|\bpoetry\s+publish\b|\buv\s+publish\b/;
