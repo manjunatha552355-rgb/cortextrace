@@ -361,6 +361,26 @@ export const configSchema = z.object({
     /** optional RSA public key (PEM) of the organisation: every backup data key is also wrapped for it (recovery after device loss) */
     recovery_public_key: z.string().max(8192).nullable().default(null),
   }).prefault({}),
+  // Privileged endpoint sensor (items 62 to 75, WS-H). Off by default: personal mode stays unprivileged. Every key lives
+  // under `sensor` (rather than the spec's top-level names) so it cannot collide with another area's namespace.
+  sensor: z.object({
+    enabled: z.boolean().default(false),
+    /** override of the OS default endpoint (SENSOR_ENDPOINTS); null = default */
+    endpoint: z.string().max(1024).nullable().default(null),
+    edr: z.object({ prevention: z.enum(['detect_only', 'prevent']).default('detect_only'), compat_mode: z.enum(['auto', 'on', 'off']).default('auto') }).prefault({}),
+    devices: z.object({ stale_after_days: z.number().int().min(1).max(365).default(7) }).prefault({}),
+    checks: z.object({ patch_max_age_days: z.number().int().min(1).max(365).default(30), enabled: z.array(z.string().max(64)).max(64).default([]) }).prefault({}),
+    apps: z.object({ mode: z.enum(['audit', 'block', 'allow_only']).default('audit') }).prefault({}),
+    isolation: z.object({ allow_hosts: z.array(z.string().max(253)).max(50).default([]) }).prefault({}),
+    ransomware: z.object({ cache_gb: z.number().min(0).max(500).default(5), cache_hours: z.number().min(1).max(168).default(24), auto_isolate: z.boolean().default(true) }).prefault({}),
+    dlp: z.object({ content_inspection: z.enum(['off', 'on']).default('off') }).prefault({}),
+    actions: z.object({ wipe_requires_two_person: z.boolean().default(true) }).prefault({}),
+    mail: z.object({ remediation: z.enum(['tag_only', 'quarantine', 'remove']).default('tag_only') }).prefault({}),
+    extension_mode: z.enum(['audit', 'block']).default('audit'),
+    /** extension ids the fleet console blocks or allows (item 73); delivered in the signed bundle and turned into browser policy by the sensor */
+    extensions: z.object({ blocked: z.array(z.string().max(128)).max(500).default([]), allowed: z.array(z.string().max(128)).max(500).default([]) }).prefault({}),
+    work_profile: z.object({ folders: z.array(z.string().max(1024)).max(64).default([]), repos: z.array(z.string().max(500)).max(256).default([]), browser_profile: z.string().max(200).nullable().default(null) }).prefault({}),
+  }).prefault({}),
   /** WS-I item 36: community rule packs. Nothing is fetched until source_url is set; a pack is loaded only if signed by a trusted key. */
   marketplace: z.object({
     /** https URL or local path of a signed rule pack index; empty = not configured (no network use) */
@@ -516,6 +536,21 @@ export function weakenings(a: Config, b: Config): string[] {
   if (!a.marketplace.auto_update && b.marketplace.auto_update) w.push('auto-install third-party rule pack updates');
   if (a.egress.mode === 'enforce' && b.egress.mode === 'learn') w.push('stop enforcing egress allowlists');
   if (a.egress.block_doh && !b.egress.block_doh) w.push('allow DNS over HTTPS');
+  // privileged sensor (WS-H)
+  if (a.sensor.enabled && !b.sensor.enabled) w.push('turn off the privileged sensor channel');
+  if (a.sensor.edr.prevention === 'prevent' && b.sensor.edr.prevention === 'detect_only') w.push('reduce endpoint protection to detection only');
+  if (a.sensor.edr.compat_mode !== 'on' && b.sensor.edr.compat_mode === 'on') w.push('force endpoint compatibility mode (detection only)');
+  const APPS = { audit: 0, block: 1, allow_only: 2 } as const;
+  if (APPS[b.sensor.apps.mode] < APPS[a.sensor.apps.mode]) w.push('relax application control');
+  if (a.sensor.extension_mode === 'block' && b.sensor.extension_mode === 'audit') w.push('stop blocking browser extensions');
+  if (a.sensor.extensions.blocked.some((x) => !b.sensor.extensions.blocked.includes(x))) w.push('unblock a browser extension');
+  if (addsTo(a.sensor.isolation.allow_hosts, b.sensor.isolation.allow_hosts)) w.push('widen the hosts an isolated device can reach');
+  if (a.sensor.ransomware.auto_isolate && !b.sensor.ransomware.auto_isolate) w.push('stop auto-isolating on ransomware');
+  if (b.sensor.ransomware.cache_gb < a.sensor.ransomware.cache_gb || b.sensor.ransomware.cache_hours < a.sensor.ransomware.cache_hours) w.push('shrink the ransomware rollback cache');
+  if (a.sensor.dlp.content_inspection === 'off' && b.sensor.dlp.content_inspection === 'on') w.push('read file content for DLP');
+  if (a.sensor.actions.wipe_requires_two_person && !b.sensor.actions.wipe_requires_two_person) w.push('allow a wipe without a second approver');
+  if (b.sensor.devices.stale_after_days > a.sensor.devices.stale_after_days) w.push('wait longer before flagging stale devices');
+  if (b.sensor.checks.patch_max_age_days > a.sensor.checks.patch_max_age_days) w.push('accept older patches');
   // WS-G
   const SENS = { low: 0, medium: 1, high: 2 } as const;
   if (a.anomaly.enabled && !b.anomaly.enabled) w.push('turn off anomaly detection');

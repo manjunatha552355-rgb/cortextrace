@@ -117,8 +117,13 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
     const holdB = await fx.api('POST', '/v2/legal-holds', { token: B.token, body: { scope: { users: ['u_b'] }, reason: 'case' } });
     assert.equal(holdB.status, 201, JSON.stringify(holdB.body));
 
+    // tenant B owns a rule, a quarantined file and an extension; tenant A must not reach them
+    const appRule = await fx.api('POST', '/v2/app-rules', { token: B.token, body: { match_type: 'hash', value: 'a', action: 'block', mode: 'audit', scope: {}, expires_at: null, reason: 'r' } });
+    assert.equal(appRule.status, 201, JSON.stringify(appRule.body));
+    await fx.api('POST', '/v2/devices/self/sensor-state', { device: bDev, body: { quarantine: [{ quarantine_id: 'q1', sha256: 'a'.repeat(64), original_path: '/x', reason: 'r', quarantined_at: 1, restored_at: null, restored_by: null }], extensions: [{ browser: 'chrome', ext_id: 'abc', name: 'x', version: '1', permissions: [], install_source: 'store', publisher_verified: true, recent_owner_change: false, threat_intel_hit: false, sends_page_content_to_ai: false, seen_at: 1 }] } });
     const stages = { stages: [{ percent: 100 }] };
-    const table: Record<string, { id: string; body?: unknown }> = {
+    const rule = { scope: {}, expires_at: null, reason: 'r' };
+    const table: Record<string, { id: string; body?: unknown; q?: string }> = {
       getDevice: { id: bDev.device_id }, revokeDevice: { id: bDev.device_id, body: { reason: 'x' } }, createDeviceAction: { id: bDev.device_id, body: { type: 'lock', reason: 'x' } },
       updatePolicy: { id: 'pb', body: { yaml: YAML('pb'), comment: 'c' } }, listPolicyVersions: { id: 'pb' }, testPolicy: { id: 'pb', body: { event_id: ev.event_id } },
       promotePolicy: { id: 'pb', body: { comment: 'c' } }, rollbackPolicy: { id: 'pb', body: { version: 1, comment: 'c' } },
@@ -127,6 +132,12 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
       getEvent: { id: ev.event_id }, getApproval: { id: 'ap1' }, approve: { id: 'ap1', body: { reason: 'ok' } }, deny: { id: 'ap1', body: { reason: 'no' } }, askInfo: { id: 'ap1', body: { question: 'why?' } },
       revokeApiKey: { id: key.body.key_id, body: { reason: 'r' } }, deleteRoleBinding: { id: bind.body.binding_id },
       acknowledgeEscalation: { id: 'esc_b', body: {} }, resolveEscalation: { id: 'esc_b', body: { resolution: 'other', note: 'n' } }, releaseLegalHold: { id: holdB.body.hold_id, body: { reason: 'r' } },
+      getDeviceSensor: { id: bDev.device_id }, listDeviceChecks: { id: bDev.device_id }, getDeviceProcesses: { id: bDev.device_id }, killDeviceProcess: { id: bDev.device_id, body: { reason: 'r' } },
+      restoreDeviceFiles: { id: bDev.device_id, body: { scope: 'time_range', from: 1, to: 2, reason: 'r' } }, restoreQuarantine: { id: 'q1', body: { reason: 'r' } },
+      updateAppRule: { id: appRule.body.rule_id, body: { ...rule, match_type: 'hash', value: 'a', action: 'block' } }, deleteAppRule: { id: appRule.body.rule_id, q: '?reason=r' },
+      updateDeviceControlRule: { id: 'nope', body: { ...rule, device_class: 'mass_storage', mode: 'block' } }, deleteDeviceControlRule: { id: 'nope', q: '?reason=r' },
+      updateDlpRule: { id: 'nope', body: { ...rule, channels: ['print'], classifications: [], action: 'block' } }, deleteDlpRule: { id: 'nope', q: '?reason=r' },
+      setExtensionStatus: { id: 'chrome:abc', body: { status: 'blocked', reason: 'r' } }, setPrivilegedMode: { id: 'grp', body: { enabled: false, capabilities: [], reason: 'r' } },
       issueUninstallToken: { id: bDev.device_id, body: { reason: 'r' } }, updateRole: { id: role.body.role_id, body: { name: 'renamed' } }, deleteRole: { id: role.body.role_id },
     };
     let n = 0;
@@ -134,7 +145,7 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
       if (!route.path.includes('{') || !route.auth.includes('user') || !fx.srv.app.handlers[route.op]) continue;
       const t = table[route.op];
       assert.ok(t, `isolation table is missing ${route.op}`);
-      const r = await fx.api(route.method.toUpperCase(), route.path.replace(/\{\w+\}/, encodeURIComponent(t.id)), { token: A.token, body: t.body, idem: route.method === 'get' ? false : undefined });
+      const r = await fx.api(route.method.toUpperCase(), route.path.replace(/\{\w+\}/, encodeURIComponent(t.id)) + (t.q ?? ''), { token: A.token, body: t.body, idem: route.method === 'get' ? false : undefined });
       assert.equal(r.status, 404, `${route.op} leaked or mis-answered: ${r.status} ${JSON.stringify(r.body)}`);
       n++;
     }

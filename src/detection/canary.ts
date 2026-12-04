@@ -8,7 +8,7 @@
  */
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { join, basename, posix } from 'node:path';
 import type { AgentEvent } from '../core/schema.ts';
 import type { Store } from '../storage/db.ts';
 
@@ -22,7 +22,8 @@ const HONEY_NAMES = ['passwords', 'prod-db-dump', 'customer-export', 'vpn-creden
 const HONEY_EXT: Record<(typeof HONEY_NAMES)[number], string> = { passwords: 'xlsx', 'prod-db-dump': 'sql', 'customer-export': 'csv', 'vpn-credentials': 'txt', 'payroll-2026': 'xlsx', 'admin-keys': 'txt' };
 const AWS_KEY = /\b(AKIA[0-9A-Z]{16})\b/g;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-const norm = (p: string) => p.replace(/\\/g, '/').toLowerCase();
+/** `a/../b` and `a/./b` are the same file: an agent must not dodge the decoy match with a path detour. */
+const norm = (p: string) => posix.normalize(p.replace(/\\/g, '/')).toLowerCase();
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const rand = (n: number, alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789') => [...randomBytes(n)].map((b) => alphabet[b % alphabet.length]).join('');
 

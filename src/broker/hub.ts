@@ -209,7 +209,7 @@ export class SecretsHub {
   }
 
   /** Scores one egress fact. Raises HIGH or CRITICAL; returns whether a synchronous block applies (proxy coverage only). */
-  egress(f: { session_id: string; agent_type: string; pid?: number | null; host: string; port: number; bytes: number | null; method: string | null; via: 'proxy' | 'network' | 'git_push' | 'package_publish' | 'mcp'; event_id?: string | null }, canBlock: boolean) {
+  egress(f: { session_id: string; agent_type: string; pid?: number | null; host: string; port: number; bytes: number | null; method: string | null; via: 'proxy' | 'network' | 'git_push' | 'package_publish' | 'mcp' | 'dns'; event_id?: string | null }, canBlock: boolean) {
     const cfg = this.d.cfg();
     if (this.d.isStopped()) return { block: false, reason: '' };
     this.correlator.setWindow(cfg.egress.correlation_window_s);

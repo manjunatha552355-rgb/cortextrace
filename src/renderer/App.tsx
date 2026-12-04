@@ -23,6 +23,7 @@ import { CompliancePage } from './pages/compliance.tsx';
 import { MarketplacePage } from './pages/marketplace.tsx';
 import { CanariesPage, UsagePage, SandboxPage, UpdatesPage, BrowserPage, BehaviourPage } from './pages/advanced.tsx';
 import { SecretsPage, RedactionToast } from './pages/secrets.tsx';
+import { EndpointPage } from './pages/endpoint.tsx';
 import { ConsentScreen, ConsentBanner, ConsentAdminPage, EscalationsPage } from './pages/governance.tsx';
 import { RulesPage, PosturePage, IdentityPage, NotificationsPage, SiemPage, AiInventoryPage, ConnectorsPage } from './pages/integrations.tsx';
 
@@ -162,6 +163,7 @@ export function App() {
     case 'settings': page = <SettingsPage {...props} />; break;
     case 'consent': page = <ConsentAdminPage {...props} />; break;
     case 'escalations': page = <EscalationsPage {...props} />; break;
+    case 'endpoint': page = <EndpointPage {...props} />; break;
     case 'audit': page = <AuditPage {...props} />; break;
     case 'approvals': page = <ApprovalsPage {...props} />; break;
     case 'decisions': page = <DecisionsPage {...props} />; break;

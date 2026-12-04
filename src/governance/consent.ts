@@ -38,6 +38,9 @@ export interface ConsentDeps {
 }
 
 type Row = Record<string, any>;
+/** company data collected on this device (item 74); never the audit chain, consent records, config, keys or sensor_commands */
+const WIPE_TABLES = ['events', 'detections', 'alerts', 'sessions', 'gate_decisions', 'approvals', 'content_provenance',
+  'sensor_quarantine', 'sensor_ransomware_events', 'sensor_file_cache_entries', 'sensor_compliance_checks', 'sensor_vulnerabilities', 'sensor_browser_extensions', 'sensor_dlp_events', 'sensor_mail_verdicts'] as const;
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 export class ConsentService {
@@ -243,6 +246,28 @@ export class ConsentService {
     const n = Number(this.d.store.db.prepare(`UPDATE events SET payload = json_remove(payload, '$.prompt', '$.output') WHERE ts >= ? AND (json_extract(payload, '$.prompt') IS NOT NULL OR json_extract(payload, '$.output') IS NOT NULL)`).run(since).changes);
     this.d.audit({ actor: ctx.actor, action: 'data.deleted', category: 'data_lifecycle', target: 'content_capture', subject: this.d.userId, after: { events_anonymised: n, since } });
     return { deleted: n, held: false };
+  }
+
+  /**
+   * The one selective wipe of company data on this device (items 69, 74): the BYOD grace expiry and a fleet-signed wipe_selective both call it.
+   * It removes what CorteXtrace collected on this device (events, sessions, detections, alerts, gate decisions, approvals, content provenance and
+   * the sensor's endpoint tables) and anonymises prompt and output text; it keeps the audit chain, the consent records, configuration and the
+   * sensor command history (the evidence of the wipe itself). A legal hold pauses all of it. Files held by the native sensor (quarantine, ransomware
+   * file cache) are the sensor's to purge: this process only removes their index rows.
+   */
+  wipeWorkProfile(): { deleted: number; held: boolean } {
+    const ctx = { actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' }, reason: 'selective wipe of company data' } as ChangeContext;
+    const text = this.deleteContent(0, ctx);
+    if (text.held) return text;
+    const db = this.d.store.db;
+    let rows = 0;
+    db.exec('BEGIN');
+    try {
+      for (const t of WIPE_TABLES) rows += Number(db.prepare(`DELETE FROM ${t}`).run().changes);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    this.d.audit({ actor: ctx.actor, action: 'data.deleted', category: 'data_lifecycle', target: 'work_profile', subject: this.d.userId, after: { rows_removed: rows, tables: WIPE_TABLES.length } });
+    return { deleted: text.deleted + rows, held: false };
   }
 
   /** Periodic: the work-profile selective wipe after the grace period; consent record retention. */

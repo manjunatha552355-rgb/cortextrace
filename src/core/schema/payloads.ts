@@ -63,7 +63,7 @@ export const DETECTION_DETAIL_SCHEMAS = {
 const proc = { pid: z.number().int(), ppid: z.number().int().nullable(), exe: z.string().max(4096), sha256: sha256.nullable(), signer: z.string().max(200).nullable(), user: z.string().max(200).nullable() };
 export const SENSOR_SUBTYPES = [
   'process_start', 'process_exit', 'image_load', 'file_activity', 'registry_change', 'network_connect', 'dns_query',
-  'privilege_change', 'script_activity', 'dlp', 'posture_check', 'app_control', 'ransomware_signal', 'extension_change',
+  'privilege_change', 'script_activity', 'dlp', 'posture_check', 'app_control', 'ransomware_signal', 'extension_change', 'quarantine_record', 'mail_verdict', 'extension_record',
 ] as const;
 export const sensorEventPayloadSchema = z.discriminatedUnion('subtype', [
   z.strictObject({ subtype: z.literal('process_start'), ...proc, cmdline: z.string().max(32_768), parent_chain: z.array(z.string().max(4096)).max(16) }),
@@ -78,13 +78,16 @@ export const sensorEventPayloadSchema = z.discriminatedUnion('subtype', [
   z.strictObject({ subtype: z.literal('dlp'), channel: z.enum(['removable_media', 'cloud_sync', 'browser_upload', 'clipboard', 'print', 'screen_capture', 'email_attachment', 'agent_egress']), rule_id: id, action: z.enum(['allow', 'warn', 'block', 'log']), file_sha256: sha256.nullable(), classification: z.enum(DATA_CLASSES).nullable(), destination: z.string().max(255).nullable(), justification_given: z.boolean() }),
   z.strictObject({ subtype: z.literal('posture_check'), check_id: z.string().max(64), status: z.enum(['pass', 'fail', 'unknown']), evidence: z.string().max(1000) }),
   z.strictObject({ subtype: z.literal('app_control'), ...proc, rule_id: id.nullable(), action: z.enum(['allowed', 'audited', 'blocked']), mode: z.enum(['audit', 'block', 'allow_only']) }),
-  z.strictObject({ subtype: z.literal('ransomware_signal'), pid: z.number().int(), signal: z.enum(['canary_touched', 'mass_rename', 'entropy_rise', 'ransom_note', 'shadow_copy_delete', 'backup_tamper']), files_affected: count, cached_files: count }),
+  z.strictObject({ subtype: z.literal('ransomware_signal'), pid: z.number().int(), signal: z.enum(['canary_touched', 'mass_rename', 'entropy_rise', 'ransom_note', 'shadow_copy_delete', 'backup_tamper']), files_affected: count, cached_files: count, process_chain: z.array(z.string().max(4096)).max(16) }),
+  z.strictObject({ subtype: z.literal('quarantine_record'), quarantine_id: id, sha256, original_path: z.string().max(4096), reason: z.string().max(500), quarantined_at_ms: count, restored_at_ms: count.nullable(), restored_by: z.string().max(200).nullable() }),
+  z.strictObject({ subtype: z.literal('mail_verdict'), message_id_hash: z.string().min(8).max(128), sender_domain: z.string().max(253), verdict: z.enum(['clean', 'suspicious', 'phishing']), signals: z.array(z.string().max(300)).max(30), action: z.enum(['none', 'tag', 'quarantine', 'remove']), target_user: z.string().max(200).nullable(), banner: z.string().max(500).nullable() }),
+  z.strictObject({ subtype: z.literal('extension_record'), browser: z.enum(['chrome', 'edge', 'brave', 'firefox', 'safari']), ext_id: z.string().max(128), name: z.string().max(200), version: z.string().max(64), permissions: z.array(z.string().max(100)).max(100), install_source: z.enum(['store', 'sideload', 'policy', 'unknown']), publisher_verified: z.boolean(), recent_owner_change: z.boolean(), threat_intel_hit: z.boolean(), sends_page_content_to_ai: z.boolean() }),
   z.strictObject({ subtype: z.literal('extension_change'), browser: z.enum(['chrome', 'edge', 'brave', 'firefox', 'safari']), ext_id: z.string().max(128), version: z.string().max(64), change: z.enum(['installed', 'updated', 'removed', 'blocked']), permissions: z.array(z.string().max(100)).max(100) }),
 ]);
 export type SensorEventPayload = z.infer<typeof sensorEventPayloadSchema>;
 
 // ---------- payload per event type ----------
-export const DEVICE_ACTIONS = ['kill', 'lock', 'wipe_selective', 'wipe_full_mdm', 'isolate', 'release', 'process_kill'] as const;
+export const DEVICE_ACTIONS = ['kill', 'lock', 'wipe_selective', 'wipe_full_mdm', 'isolate', 'release', 'process_kill', 'restore_files'] as const;
 
 export const PAYLOAD_SCHEMAS = {
   agent_started: loose({ executable: z.string().max(4096).nullish(), version: z.string().max(64).nullish() }),
@@ -157,6 +160,8 @@ export const PAYLOAD_SCHEMAS = {
     component: z.enum(['gate', 'egress', 'sensor', 'hooks', 'monitoring', 'audit', 'app']),
     route: z.enum(['setting', 'tamper', 'uninstall', 'process_stopped', 'hooks_removed', 'proxy_bypassed', 'heartbeat_lost']),
     by: z.enum(['user', 'admin', 'system', 'unknown']), audit_seq: z.number().int().positive().nullable(),
+    /** hooks_removed (WSH-30): the config file that changed, what happened to it and, when the sensor saw it, the process */
+    file: z.string().max(4096).optional(), change: z.enum(['removed', 'altered']).optional(), pid: z.number().int().optional(), process_name: z.string().max(200).optional(),
   }),
   /** item 31 */
   integrity_failed: z.strictObject({ component: z.string().max(64), expected_sha256: sha256.nullable(), actual_sha256: sha256.nullable(), detail: short }),

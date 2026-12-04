@@ -3,6 +3,7 @@
 // A unit test checks that every key used in console/src exists here.
 import { STRINGS_EN, t, type Catalogue, type StringKey } from '../../src/renderer/ui/strings.ts';
 import { SCREEN_STRINGS } from './strings-screens.ts';
+import { ENDPOINT_STRINGS } from './strings-endpoint.ts';
 
 export const CONSOLE_EN = {
   'app.name': 'CorteXtrace console',
@@ -61,6 +62,7 @@ export const CONSOLE_EN = {
   'status.active': 'Active', 'status.stale': 'Stale', 'status.revoked': 'Revoked', 'status.retired': 'Retired',
   'iso.none': 'Not isolated', 'iso.isolating': 'Isolating', 'iso.isolated': 'Isolated', 'iso.releasing': 'Releasing',
   ...SCREEN_STRINGS,
+  ...ENDPOINT_STRINGS,
 } as const;
 export type ConsoleKey = keyof typeof CONSOLE_EN;
 const ALL: Catalogue & Record<string, string> = { ...STRINGS_EN, ...CONSOLE_EN };
