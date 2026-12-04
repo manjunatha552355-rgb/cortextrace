@@ -282,13 +282,20 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   // Bulk approval (items 3, 56): two identical LOW access requests, selected with the keyboard (x, j, x), approved from the bulk bar.
   const bulkReq = { kind: 'network' as const, target: 'https://e2e-bulk.example/x', agent_type: 'sdk-agent', session_id: 'e2e-gate' };
   const bulkIds = [engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id, engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id];
-  await wait(3500); // the inbox polls every 3 s
-  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))`);
-  await wait(250); // let React re-render between keys, as a person would
-  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }))`);
-  await wait(250); // let React re-render between keys, as a person would
-  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))`);
-  await wait(250); // let React re-render between keys, as a person would
+  // Wait for conditions, never fixed sleeps: both request cards rendered (the inbox polls every 3 s), then each key
+  // only after the previous one took effect, then the bulk bar enabled. A step that never happens fails the run.
+  const until = async (js: string, max = 15_000) => { for (const t0 = Date.now(); Date.now() - t0 < max; await wait(100)) if (await w.webContents.executeJavaScript(js)) return true; return false; };
+  const checkedCount = `document.querySelectorAll('.inbox-check:checked').length`;
+  const focused = `(Array.prototype.indexOf.call(document.querySelectorAll('.inbox-card'), document.querySelector('.inbox-card[aria-current=true]')))`;
+  await until(`document.querySelectorAll('.inbox-check[aria-label*="e2e-bulk.example"]').length >= 2`);
+  for (const key of ['x', 'j', 'x']) {
+    const before = Number(await w.webContents.executeJavaScript(checkedCount));
+    const focusedBefore = Number(await w.webContents.executeJavaScript(focused));
+    await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`);
+    // x checks the focused card (count goes up); j moves the focus to the next card
+    await until(key === 'x' ? `${checkedCount} > ${before}` : `${focused} !== ${focusedBefore}`, 5000);
+  }
+  await until(`!!document.querySelector('[data-testid=inbox-bulk-approve]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`, 5000);
   const bulkBar = await w.webContents.executeJavaScript(`!!document.querySelector('[data-testid=inbox-bulk-bar]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`);
   if (bulkBar) await w.webContents.executeJavaScript(`document.querySelector('[data-testid=inbox-bulk-approve]').click()`);
   for (let i = 0; i < 30 && bulkBar && !bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved'); i++) await wait(100);
