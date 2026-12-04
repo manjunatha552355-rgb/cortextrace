@@ -20,6 +20,7 @@ import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
 import { SecretsPage, RedactionToast } from './pages/secrets.tsx';
+import { EndpointPage } from './pages/endpoint.tsx';
 import { ConsentScreen, ConsentBanner, ConsentAdminPage, EscalationsPage } from './pages/governance.tsx';
 import { RulesPage, PosturePage, IdentityPage, NotificationsPage, SiemPage, AiInventoryPage, ConnectorsPage } from './pages/integrations.tsx';
 
@@ -159,6 +160,7 @@ export function App() {
     case 'settings': page = <SettingsPage {...props} />; break;
     case 'consent': page = <ConsentAdminPage {...props} />; break;
     case 'escalations': page = <EscalationsPage {...props} />; break;
+    case 'endpoint': page = <EndpointPage {...props} />; break;
     case 'audit': page = <AuditPage {...props} />; break;
     case 'approvals': page = <ApprovalsPage {...props} />; break;
     case 'decisions': page = <DecisionsPage {...props} />; break;

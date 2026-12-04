@@ -209,7 +209,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await shot('00-window-minimized');
   w.restore();
   progress('minimized capture ok');
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,endpoint,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors').split(',');
   await wait(2500);
   await shot('00-onboarding');
   // CORTEXTRACE_E2E_THEME=dark|high-contrast re-runs the a11y checks (contrast) in another theme
@@ -500,6 +500,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'hold.create': z.object({ users: z.array(s).max(50).optional(), devices: z.array(s).max(50).optional(), incidents: z.array(s).max(50).optional(), reason: z.string().min(1).max(2000) }),
   'hold.release': z.object({ id: s, reason: z.string().min(1).max(2000) }),
   // ---- WS-E integrations ----
+  'sensor.status': none, 'sensor.commands': none,
   'rules.list': none, 'rules.detail': z.object({ id: s }), 'coverage.attack': none,
   'rules.import': z.object({ yaml: z.string().min(1).max(64 * 1024), field_map: z.record(z.string().max(100), z.string().max(100)).default({}), reason }),
   'rules.enable': z.object({ id: s, enabled: z.boolean(), reason }), 'rules.remove': z.object({ id: s, reason }),
@@ -711,6 +712,8 @@ function registerIpc() {
     'hold.create': ({ reason: r, ...scope }) => e().gov.backups.createHold(scope, r, asUser(r)),
     'hold.release': ({ id, reason: r }) => { e().gov.backups.releaseHold(id, r, asUser(r)); return true; },
     // ---- WS-E integrations: every change is audited and weakening ones need the admin role and a reason inside the engine ----
+    'sensor.status': () => e().sensor.status(),
+    'sensor.commands': () => e().store.db.prepare('SELECT command_id, type, issued_by, reason, received_at, status, detail FROM sensor_commands ORDER BY received_at DESC LIMIT 100').all(),
     'rules.list': () => e().connectors.rules.list(), 'rules.detail': ({ id }) => e().connectors.rules.detail(id),
     'rules.import': ({ yaml, field_map, reason: r }) => e().connectors.importSigma(yaml, field_map, asUser(r)),
     'rules.enable': ({ id, enabled, reason: r }) => e().connectors.setRuleEnabled(id, enabled, asUser(r)),

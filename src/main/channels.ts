@@ -35,6 +35,8 @@ export const CHANNELS = [
   'identity.users', 'identity.user', 'identity.revoke',
   'notify.routes', 'notify.route_save', 'notify.route_remove', 'notify.deliveries', 'notify.retry', 'notify.send_test',
   'posture', 'labels.list', 'labels.save', 'labels.remove', 'mdm.devices', 'mdm.deploy', 'deploy.packages',
+  // WS-H: the sensor on this device (items 62 to 75), read-only
+  'sensor.status', 'sensor.commands',
   'ai.list', 'ai.scan', 'ai.approve', 'ai.shadow', 'workloads', 'accounts.sessions',
 ] as const;
 export type Channel = (typeof CHANNELS)[number];
