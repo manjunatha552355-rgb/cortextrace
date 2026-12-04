@@ -35,7 +35,8 @@ test('engine to server: consent, escalation and backup run arrive, are verified 
       assert.equal(escs[0].escalation_id, e.escalation_id);
       assert.equal(escs[0].device_id, client.state.device_id, 'the certificate decides the device');
       assert.deepEqual(escs[0].notified, e.notified);
-      const runs = (await fx.api('GET', '/v2/backups', { token: owner.token })).body.items;
+      // the run the device reported (the listener's own maintenance timer may add the server's daily backup of type audit_anchors at any moment)
+      const runs = (await fx.api('GET', '/v2/backups', { token: owner.token })).body.items.filter((r: any) => r.type === 'endpoint_logs');
       assert.equal(runs.length, 1);
       assert.equal(runs[0].status, 'ok');
 
