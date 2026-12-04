@@ -658,7 +658,9 @@
                               "enum": [
                                 "policy_bundle",
                                 "command",
-                                "approval_verdict"
+                                "approval_verdict",
+                                "rule_pack",
+                                "evidence_pack"
                               ]
                             }
                           },
@@ -12465,7 +12467,9 @@
             "enum": [
               "policy_bundle",
               "command",
-              "approval_verdict"
+              "approval_verdict",
+              "rule_pack",
+              "evidence_pack"
             ]
           },
           "payload": {

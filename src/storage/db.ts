@@ -367,6 +367,27 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE sessions ADD COLUMN agent_account TEXT;
    ALTER TABLE sessions ADD COLUMN account_type TEXT;`,
   // ---------- end WS-E ----------
+  // ===== WS-I (items 29, 36): compliance evidence packs, rule marketplace. Tables are prefixed ws_i_; Appended after the WS-A..WS-E blocks (M1-M5). =====
+  `CREATE TABLE ws_i_evidence_packs (
+     pack_id TEXT PRIMARY KEY, framework TEXT NOT NULL, period_from INTEGER NOT NULL, period_to INTEGER NOT NULL, mode TEXT NOT NULL,
+     pseudonymised INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, generated_at INTEGER NOT NULL, generated_by TEXT NOT NULL,
+     files_manifest TEXT NOT NULL, manifest_sha256 TEXT, key_id TEXT, bytes INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE ws_i_compliance_status (
+     framework TEXT NOT NULL, day TEXT NOT NULL, control_id TEXT NOT NULL, status TEXT NOT NULL, detail TEXT NOT NULL, recorded_at INTEGER NOT NULL,
+     PRIMARY KEY (framework, day, control_id)
+   );
+   CREATE TABLE ws_i_marketplace_items (
+     item_id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, item_ref TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL,
+     author TEXT NOT NULL, key_id TEXT NOT NULL, sha256 TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL,
+     installed_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, content TEXT
+   );
+   CREATE INDEX ix_ws_i_items_pack ON ws_i_marketplace_items(pack_id);
+   CREATE TABLE ws_i_pack_seen (pack_id TEXT PRIMARY KEY, max_version TEXT NOT NULL, key_id TEXT NOT NULL, updated_at INTEGER NOT NULL);
+   CREATE TABLE ws_i_pack_revocations (
+     pack_id TEXT NOT NULL, version TEXT NOT NULL, reason TEXT NOT NULL, key_id TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (pack_id, version)
+   );
+   CREATE TABLE ws_i_pack_index (id INTEGER PRIMARY KEY CHECK (id = 1), fetched_at INTEGER NOT NULL, source TEXT NOT NULL, key_id TEXT NOT NULL, sha256 TEXT NOT NULL, body TEXT NOT NULL);`,
 ];
 
 export interface EventQuery {

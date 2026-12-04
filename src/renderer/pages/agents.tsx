@@ -38,7 +38,7 @@ export function AgentsPage({ nav }: PageProps) {
             <tbody>
               {rows.map((a) => (
                 <tr key={a.agent_id} className="clickable" onClick={() => setSelected(a)} aria-selected={selected?.agent_id === a.agent_id}>
-                  <td><AgentChip type={a.agent_type} /></td>
+                  <td><AgentChip type={a.agent_type} />{a.meta?.sdk && <span className="badge" style={{ marginLeft: 6 }} title={t('pg.agents.sdk_title', { version: a.version ? `, ${a.version}` : '' })}>{t('pg.agents.sdk_badge')}</span>}</td>
                   <td>{a.running ? <span className="chip"><span className="dot" />{t('pg.agents.running')}</span> : a.installed ? <span className="dim">{t('pg.agents.installed')}</span> : <span className="muted">{t('pg.agents.not_running')}</span>}</td>
                   <td className="dim">{a.runtime}</td>
                   <td className="mono dim">{a.version ?? '—'}</td>
