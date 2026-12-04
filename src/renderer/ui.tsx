@@ -26,7 +26,7 @@ export function EventInspector({ event, onClose, onOpenSession, onFilterCorrelat
         <dt>Duration</dt><dd>{fmtDuration(event.duration_ms)}</dd>
         <dt>Correlation</dt><dd>{event.correlation_id ? <button className="btn sm" onClick={() => onFilterCorrelation?.(event.correlation_id!)}>{event.correlation_id}</button> : '—'}</dd>
         <dt>Trace / span</dt><dd className="mono">{event.trace_id ?? '—'} {event.span_id ? `/ ${event.span_id}` : ''}{event.parent_span_id ? ` ← ${event.parent_span_id}` : ''}</dd>
-        <dt>Labels</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{event.security_labels.length ? event.security_labels.map((l) => <span key={l} className="badge">{l}</span>) : '—'}</dd>
+        <dt>Labels</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{event.security_labels.length ? event.security_labels.map((l) => <span key={l} className={`badge${l === 'untrusted_input' ? ' untrusted' : ''}`}>{l === 'untrusted_input' ? 'untrusted input' : l}</span>) : '—'}</dd>
         <dt>Event id</dt><dd className="mono">{event.event_id} <span className="muted">schema v{event.event_version}</span></dd>
       </dl>
       <div className="section-title">Payload (redacted)</div>

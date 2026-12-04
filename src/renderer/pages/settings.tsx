@@ -3,6 +3,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, SEVERITIES, agentName, fmtAgo, fmtDateTime } from '../lib.ts';
 import { VerifyBadge } from './audit.tsx';
 import { GateSettings } from './gate.tsx';
+import { PrivacyConsent, BackupsTab } from './governance.tsx';
 import { Card, Switch, Segmented, AgentChip, Logo, Empty, mutate, ipcMessage } from '../ui.tsx';
 
 function Row({ label, desc, children }: { label: string; desc?: ReactNode; children: ReactNode }) {
@@ -20,7 +21,7 @@ function ListField({ value, onCommit, placeholder }: { value: string[]; onCommit
 }
 
 const TABS = [
-  { id: 'general', label: 'General' }, { id: 'integrations', label: 'Integrations' }, { id: 'privacy', label: 'Privacy' },
+  { id: 'general', label: 'General' }, { id: 'integrations', label: 'Integrations' }, { id: 'privacy', label: 'Privacy' }, { id: 'backups', label: 'Backups' },
   { id: 'gate', label: 'Gate' }, { id: 'detection', label: 'Detection & alerts' }, { id: 'security', label: 'Security' }, { id: 'data', label: 'Data' }, { id: 'custom', label: 'Custom agents' }, { id: 'about', label: 'About' },
 ];
 
@@ -52,6 +53,8 @@ export function SettingsPage({ route, nav }: PageProps) {
         </Card>
       )}
       {tab === 'integrations' && <IntegrationsTab data={data} update={update} />}
+      {tab === 'privacy' && <PrivacyConsent cfg={c} />}
+      {tab === 'backups' && <BackupsTab />}
       {tab === 'privacy' && (
         <Card title="Privacy" sub="everything stays on this device unless you configure an export">
           <Row label="Prompts" desc="Metadata keeps length and a short hash. Detection still scans prompt text in memory before it is discarded.">

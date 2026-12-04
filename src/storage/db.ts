@@ -121,7 +121,210 @@ export const MIGRATIONS: string[] = [
    CREATE TABLE egress_learned (
      agent_type TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
      count INTEGER NOT NULL, PRIMARY KEY (agent_type, host, port)
+   );`,  // ---- WS-A (items 5 to 8): secrets broker, vault connectors, correlation exceptions, raw-key findings ----
+  // No secret values in any of these tables: references, fingerprints (first 8 hex of SHA-256) and settings only.
+  `CREATE TABLE vaults (
+     vault_id TEXT PRIMARY KEY, type TEXT NOT NULL, display_name TEXT NOT NULL, auth_method TEXT NOT NULL, config_json TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'unknown', last_ok_at INTEGER, last_error TEXT, wider_than_needed INTEGER NOT NULL DEFAULT 0,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE secret_refs (
+     ref_id TEXT PRIMARY KEY, vault_id TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, scope_agents TEXT NOT NULL, scope_users TEXT NOT NULL,
+     purpose TEXT NOT NULL, max_ttl_s INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'ok', last_used_at INTEGER, use_count INTEGER NOT NULL DEFAULT 0,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE issued_tokens (
+     token_id TEXT PRIMARY KEY, ref_id TEXT NOT NULL, vault_id TEXT NOT NULL, session_id TEXT NOT NULL, agent_type TEXT NOT NULL,
+     issued_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER, revoke_cause TEXT, fingerprint TEXT NOT NULL,
+     lease_id TEXT, revocable INTEGER NOT NULL, dynamic INTEGER NOT NULL, delivery TEXT NOT NULL,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE INDEX ix_issued_active ON issued_tokens(revoked_at, expires_at);
+   CREATE INDEX ix_issued_session ON issued_tokens(session_id);
+   CREATE INDEX ix_issued_ref ON issued_tokens(ref_id, issued_at);
+   CREATE TABLE correlation_exceptions (
+     exception_id TEXT PRIMARY KEY, secret TEXT NOT NULL, host TEXT NOT NULL, agent_type TEXT, detection_id TEXT, expires_at INTEGER NOT NULL,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE raw_key_findings (
+     finding_id TEXT PRIMARY KEY, location TEXT NOT NULL, name TEXT NOT NULL, key_type TEXT NOT NULL, fingerprint TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'open', ref_id TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL,
+     UNIQUE (location, name, fingerprint)
    );`,
+  // ===== WS-B (items 9 to 14, 16, 40, 42, 45): MCP and supply chain. One block; the integrator renumbers. =====
+  // Tables named in the spec data model keep their spec names; helper tables carry the wsb_ prefix.
+  `CREATE TABLE mcp_servers (
+     server_id TEXT PRIMARY KEY, name TEXT NOT NULL, transport TEXT NOT NULL, command TEXT, url TEXT, source TEXT NOT NULL,
+     source_digest TEXT, publisher TEXT, version TEXT, unpinned INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '[]',
+     risk_score REAL NOT NULL DEFAULT 0, risk_factors TEXT NOT NULL DEFAULT '[]', configs TEXT NOT NULL DEFAULT '[]', destinations TEXT NOT NULL DEFAULT '[]',
+     dynamic_tools TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, devices_count INTEGER NOT NULL DEFAULT 1,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE mcp_tools (
+     server_id TEXT NOT NULL, tool_name TEXT NOT NULL, description TEXT NOT NULL, input_schema TEXT NOT NULL, annotations TEXT NOT NULL,
+     PRIMARY KEY (server_id, tool_name)
+   );
+   CREATE TABLE mcp_manifests (
+     server_id TEXT NOT NULL, sha256 TEXT NOT NULL, version TEXT, canonical_json TEXT NOT NULL, status TEXT NOT NULL,
+     poisoning TEXT NOT NULL DEFAULT '[]', approved_by TEXT, approved_at INTEGER, created_at INTEGER NOT NULL,
+     PRIMARY KEY (server_id, sha256)
+   );
+   CREATE TABLE capability_snapshots (
+     subject_type TEXT NOT NULL, subject_id TEXT NOT NULL, version TEXT, sha256 TEXT NOT NULL, capabilities_json TEXT NOT NULL, created_at INTEGER NOT NULL,
+     PRIMARY KEY (subject_type, subject_id, sha256)
+   );
+   CREATE TABLE packages (
+     ecosystem TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', first_seen INTEGER NOT NULL, checked_at INTEGER NOT NULL,
+     verdict TEXT NOT NULL, risk_score REAL NOT NULL, signals_json TEXT NOT NULL, suggestion TEXT, stale INTEGER NOT NULL DEFAULT 0, installed_by_session TEXT,
+     PRIMARY KEY (ecosystem, name, version)
+   );
+   CREATE TABLE wsb_package_meta (
+     ecosystem TEXT NOT NULL, name TEXT NOT NULL, meta TEXT NOT NULL, fetched_at INTEGER NOT NULL, PRIMARY KEY (ecosystem, name)
+   );
+   CREATE TABLE agent_identities (
+     agent_type TEXT NOT NULL, binary_sha256 TEXT NOT NULL, version TEXT, binary_path TEXT NOT NULL, signature_status TEXT NOT NULL,
+     publisher TEXT, cert_sha256 TEXT, detail TEXT NOT NULL, first_seen INTEGER NOT NULL, first_seen_device TEXT, last_verified INTEGER NOT NULL,
+     PRIMARY KEY (agent_type, binary_sha256)
+   );
+   CREATE TABLE wsb_identity_exceptions (
+     exception_id TEXT PRIMARY KEY, agent_type TEXT NOT NULL, binary_sha256 TEXT, reason TEXT NOT NULL, status TEXT NOT NULL,
+     requested_by TEXT NOT NULL, approved_by TEXT, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL
+   );
+   CREATE TABLE classifications (
+     rule_id TEXT PRIMARY KEY, pattern_type TEXT NOT NULL, pattern TEXT NOT NULL, label TEXT NOT NULL, priority INTEGER NOT NULL DEFAULT 0,
+     tenant_id TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE content_provenance (
+     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, session_id TEXT, source_type TEXT NOT NULL, source_ref TEXT NOT NULL, hash TEXT NOT NULL,
+     trust TEXT NOT NULL, injection_score REAL NOT NULL, detectors TEXT NOT NULL, event_id TEXT
+   );
+   CREATE INDEX ix_provenance_session ON content_provenance(session_id, ts);
+   CREATE TABLE llm_endpoints (
+     endpoint_id TEXT PRIMARY KEY, provider TEXT NOT NULL, host_pattern TEXT NOT NULL, region TEXT, models TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL,
+     updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL
+   );
+   CREATE TABLE wsb_shadow_ai (
+     host TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, count INTEGER NOT NULL, agents TEXT NOT NULL, shape TEXT NOT NULL
+   );
+   CREATE TABLE indicators (
+     indicator_id TEXT PRIMARY KEY, type TEXT NOT NULL, value TEXT NOT NULL, source TEXT NOT NULL, confidence INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '',
+     first_seen INTEGER NOT NULL, expires_at INTEGER, suppressed INTEGER NOT NULL DEFAULT 0, suppress_reason TEXT, UNIQUE (type, value, source)
+   );
+   CREATE INDEX ix_indicators_value ON indicators(type, value);
+   CREATE TABLE indicator_matches (
+     match_id TEXT PRIMARY KEY, indicator_id TEXT NOT NULL, event_id TEXT, event_ts INTEGER, matched_at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL,
+     UNIQUE (indicator_id, event_id)
+   );`,
+  // ---- WS-D governance (items 76 to 79, 81). Tables prefixed ws_d_; the integrator renumbers this block. ----
+  `CREATE TABLE ws_d_notice_versions (
+     version TEXT PRIMARY KEY, sha256 TEXT NOT NULL, tenant_id TEXT, generated_from_config_sha TEXT NOT NULL,
+     source TEXT NOT NULL, legal_review TEXT NOT NULL, texts TEXT NOT NULL, published_at INTEGER NOT NULL
+   );
+   CREATE TABLE ws_d_consents (
+     rec_id INTEGER PRIMARY KEY, consent_id TEXT NOT NULL, user_id TEXT NOT NULL, device_id TEXT NOT NULL, tier TEXT NOT NULL,
+     notice_version TEXT NOT NULL, notice_sha256 TEXT NOT NULL, language TEXT NOT NULL, choices TEXT NOT NULL, status TEXT NOT NULL,
+     method TEXT NOT NULL, given_at INTEGER, withdrawn_at INTEGER, app_version TEXT NOT NULL, device_signature TEXT NOT NULL,
+     shared_comment TEXT, record TEXT NOT NULL, audit_seq INTEGER NOT NULL, created_at INTEGER NOT NULL
+   );
+   CREATE INDEX ix_ws_d_consents_user ON ws_d_consents(user_id, device_id, rec_id);
+   CREATE INDEX ix_ws_d_consents_id ON ws_d_consents(consent_id, rec_id);
+   -- Consent records are append-only: a change is a new row. Only the retention job deletes (after record_retention).
+   CREATE TRIGGER ws_d_consents_no_update BEFORE UPDATE ON ws_d_consents BEGIN SELECT RAISE(ABORT, 'consent records are append-only'); END;
+   CREATE TABLE ws_d_escalations (
+     escalation_id TEXT PRIMARY KEY, trigger TEXT NOT NULL, user_id TEXT, device_id TEXT, notified TEXT NOT NULL, status TEXT NOT NULL,
+     acknowledged_by TEXT, resolution TEXT, note TEXT, exception_expires_at INTEGER, created_at INTEGER NOT NULL, resolved_at INTEGER,
+     sla_due_at INTEGER NOT NULL, sla_escalated INTEGER NOT NULL DEFAULT 0, caused_by TEXT NOT NULL, group_count INTEGER NOT NULL DEFAULT 1,
+     flags TEXT NOT NULL DEFAULT '[]', delivered TEXT NOT NULL DEFAULT '[]'
+   );
+   CREATE INDEX ix_ws_d_escalations_status ON ws_d_escalations(status, created_at);
+   CREATE TABLE ws_d_outbox (
+     id INTEGER PRIMARY KEY, op TEXT NOT NULL, body TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, attempts INTEGER NOT NULL DEFAULT 0,
+     next_at INTEGER NOT NULL, last_error TEXT, created_at INTEGER NOT NULL
+   );
+   CREATE TABLE ws_d_backup_runs (
+     backup_id TEXT PRIMARY KEY, type TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER, size INTEGER NOT NULL DEFAULT 0,
+     location TEXT NOT NULL, status TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, detail TEXT
+   );
+   CREATE INDEX ix_ws_d_backup_runs ON ws_d_backup_runs(type, started_at);
+   CREATE TABLE ws_d_legal_holds (
+     hold_id TEXT PRIMARY KEY, scope TEXT NOT NULL, reason TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, released_at INTEGER
+   );
+   -- Audit retention cuts (V2_OPEN_QUESTIONS Q7): the signed anchor of the last deleted entry replaces the genesis hash.
+   CREATE TABLE ws_d_audit_cuts (
+     cut_seq INTEGER PRIMARY KEY, cut_hash TEXT NOT NULL, cut_at INTEGER NOT NULL, deleted INTEGER NOT NULL,
+     public_key TEXT NOT NULL, signature TEXT NOT NULL
+   );
+   CREATE TRIGGER ws_d_audit_cuts_no_update BEFORE UPDATE ON ws_d_audit_cuts BEGIN SELECT RAISE(ABORT, 'audit cuts are append-only'); END;
+   CREATE TRIGGER ws_d_audit_cuts_no_delete BEFORE DELETE ON ws_d_audit_cuts BEGIN SELECT RAISE(ABORT, 'audit cuts are append-only'); END;`,
+  // ---------- WS-E (items 22 to 27, 47 to 51): integrations. Tables prefixed wse_; the integrator may renumber this block. ----------
+  `CREATE TABLE wse_export_destinations (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+     cursor INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'new', lag_s REAL NOT NULL DEFAULT 0, last_error TEXT,
+     last_sent_at INTEGER, sent_total INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE wse_export_dlq (
+     id INTEGER PRIMARY KEY, destination_id TEXT NOT NULL, event_id TEXT NOT NULL, record TEXT NOT NULL, error TEXT NOT NULL,
+     attempts INTEGER NOT NULL, created_at INTEGER NOT NULL
+   );
+   CREATE INDEX ix_wse_dlq_dest ON wse_export_dlq(destination_id, id);
+   CREATE TABLE wse_rules (
+     rule_id TEXT PRIMARY KEY, source TEXT NOT NULL, title TEXT NOT NULL, level TEXT NOT NULL, yaml TEXT NOT NULL,
+     attack_ids TEXT NOT NULL, atlas_ids TEXT NOT NULL, owasp_ids TEXT NOT NULL, status TEXT NOT NULL, problems TEXT NOT NULL, field_map TEXT NOT NULL DEFAULT '{}',
+     version INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE wse_connectors (
+     id TEXT PRIMARY KEY, kind TEXT NOT NULL, type TEXT NOT NULL, name TEXT NOT NULL, config TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+     status TEXT NOT NULL DEFAULT 'new', last_error TEXT, last_sync INTEGER, cursor TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE wse_identity_users (
+     provider_id TEXT NOT NULL, idp_id TEXT NOT NULL, email TEXT NOT NULL, display_name TEXT NOT NULL, manager_id TEXT, groups TEXT NOT NULL,
+     active INTEGER NOT NULL, account_kind TEXT NOT NULL, risk_level TEXT, last_sync INTEGER NOT NULL, PRIMARY KEY (provider_id, idp_id)
+   );
+   CREATE INDEX ix_wse_idu_email ON wse_identity_users(email);
+   CREATE TABLE wse_identity_signals (
+     signal_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, idp_user_id TEXT NOT NULL, email TEXT, kind TEXT NOT NULL, outcome TEXT NOT NULL,
+     risk_level TEXT NOT NULL, ip TEXT, country TEXT, app TEXT, at INTEGER NOT NULL
+   );
+   CREATE INDEX ix_wse_ids_email ON wse_identity_signals(email, at);
+   CREATE TABLE wse_routing_rules (
+     id TEXT PRIMARY KEY, name TEXT NOT NULL, match TEXT NOT NULL, channel_ids TEXT NOT NULL, digest INTEGER NOT NULL DEFAULT 0,
+     enabled INTEGER NOT NULL DEFAULT 1, priority INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT NOT NULL
+   );
+   CREATE TABLE wse_deliveries (
+     id TEXT PRIMARY KEY, alert_id TEXT NOT NULL, channel_id TEXT NOT NULL, status TEXT NOT NULL, external_ref TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+     last_error TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, message TEXT, severity TEXT, next_attempt INTEGER NOT NULL DEFAULT 0, UNIQUE (alert_id, channel_id)
+   );
+   CREATE INDEX ix_wse_deliveries_ts ON wse_deliveries(created_at);
+   CREATE TABLE wse_approval_tokens (
+     token_id TEXT PRIMARY KEY, approval_id TEXT NOT NULL, action TEXT NOT NULL, approvers TEXT NOT NULL, expires_at INTEGER NOT NULL,
+     used_at INTEGER, used_by TEXT
+   );
+   CREATE INDEX ix_wse_tokens_approval ON wse_approval_tokens(approval_id);
+   CREATE TABLE wse_posture_snapshots (
+     id INTEGER PRIMARY KEY, scope TEXT NOT NULL, score REAL, factors TEXT NOT NULL, computed_at INTEGER NOT NULL, weights_version INTEGER NOT NULL
+   );
+   CREATE INDEX ix_wse_posture ON wse_posture_snapshots(scope, computed_at);
+   CREATE TABLE wse_label_mappings (
+     source TEXT NOT NULL, external_label_id TEXT NOT NULL, external_name TEXT NOT NULL, classification TEXT NOT NULL,
+     created_at INTEGER NOT NULL, created_by TEXT NOT NULL, PRIMARY KEY (source, external_label_id)
+   );
+   CREATE TABLE wse_inventory_items (
+     device_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, vendor TEXT, version TEXT, category TEXT NOT NULL, ai TEXT NOT NULL,
+     approval TEXT NOT NULL DEFAULT 'unreviewed', path TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, PRIMARY KEY (device_id, kind, name)
+   );
+   CREATE TABLE wse_mdm_devices (
+     device_key TEXT PRIMARY KEY, connector_id TEXT NOT NULL, mdm_id TEXT NOT NULL, serial TEXT, hostname TEXT NOT NULL, os TEXT NOT NULL, os_version TEXT NOT NULL,
+     owner_email TEXT, compliant INTEGER, managed INTEGER NOT NULL, last_check_in INTEGER, synced_at INTEGER NOT NULL
+   );
+   CREATE TABLE wse_workloads (
+     workload_id TEXT PRIMARY KEY, kind TEXT NOT NULL, provider TEXT NOT NULL, repo TEXT, namespace TEXT, image_digest TEXT, run_id TEXT,
+     started_at INTEGER NOT NULL, last_seen INTEGER NOT NULL
+   );
+   ALTER TABLE sessions ADD COLUMN user_id TEXT;
+   ALTER TABLE sessions ADD COLUMN agent_account TEXT;
+   ALTER TABLE sessions ADD COLUMN account_type TEXT;`,
+  // ---------- end WS-E ----------
 ];
 
 export interface EventQuery {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtDateTime, fmtAgo, agentName } from '../lib.ts';
+import { SecretLifetime } from './secrets.tsx';
 import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage } from '../ui.tsx';
 
 export interface ApprovalRow {
@@ -68,6 +69,7 @@ function ActionView({ a }: { a: ApprovalRow }) {
       <div className="gate-head"><AgentChip type={a.agent_type} /><SevBadge s={a.severity} /><span className="dim">{KIND_LABEL[a.kind] ?? a.kind}</span></div>
       <pre className="json gate-target" data-testid="gate-target">{a.request.target}</pre>
       {a.request.workspace && <div className="dim mono" style={{ fontSize: 12 }}>in {a.request.workspace}</div>}
+      {a.kind === 'secret_request' && <SecretLifetime approvalId={a.approval_id} asked={Number(a.request.arguments.ttl_s) || 900} />}
     </>
   );
 }
@@ -91,7 +93,8 @@ function WhyHeld({ a }: { a: ApprovalRow }) {
 export function GateModal() {
   const [queue, setQueue] = useState<ApprovalRow[]>([]);
   useEffect(() => {
-    void invoke<ApprovalRow[]>('gate.pending').then((p) => setQueue(p.filter((a) => !isAccess(a)).reverse()));
+    // merge, never replace: a held event that arrives while this first fetch is in flight must not be lost
+    void invoke<ApprovalRow[]>('gate.pending').then((p) => setQueue((q) => [...p.filter((x) => !isAccess(x) && !q.some((y) => y.approval_id === x.approval_id)).reverse(), ...q]));
     return window.cortex.onGate((m: any) => {
       if (m.type === 'held' && !isAccess(m.approval)) setQueue((q) => (q.some((x) => x.approval_id === m.approval.approval_id) ? q : [...q, m.approval]));
       if (m.type === 'resolved') setQueue((q) => q.filter((x) => x.approval_id !== m.approval.approval_id));
@@ -99,7 +102,8 @@ export function GateModal() {
   }, []);
   const a = queue[0];
   if (!a) return null;
-  const drop = () => setQueue((q) => q.slice(1));
+  // drop the decided action by id: its 'resolved' event may already have removed it, and q[0] can be the next held action
+  const drop = () => setQueue((q) => q.filter((x) => x.approval_id !== a.approval_id));
   return (
     <div className="gate-scrim" role="presentation">
       <section className="gate-modal" role="alertdialog" aria-modal="true" aria-labelledby="gate-title" data-testid="gate-modal">

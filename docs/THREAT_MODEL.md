@@ -83,3 +83,10 @@ What this protects against, stated plainly:
 - Windows does not expose other processes' working directories without debug privileges, so process-only sessions on Windows have no workspace.
 - Local events can be forged by any same-user process that has the ingest token (or via the OTLP port).
 - On Windows the named pipe uses the default pipe security descriptor, because Node cannot set an ACL on it. That default DACL lets other local users open the pipe, so the bearer token is the only gate (T18).
+
+## Secrets broker and outbound redaction (WS-A)
+
+- Values injected into a child's environment are readable by other processes of the same user (process environment, `/proc`). The broker bounds lifetime and revokes dynamic credentials; it cannot hide a value from a same-user attacker. Static secrets are a lease only: the value stays valid at the vault until it is rotated there.
+- The broker refuses callers it cannot tie to the session: wrong credential, pid outside the process tree, a connection owned by another pid, or no process inspection available.
+- Redaction covers proxied plain HTTP and, for `--intercept` runs, HTTPS to the named LLM hosts. Agents that ignore proxy settings, and HTTPS tunnels to other hosts, are not redacted (they are still correlated). The local CA is constrained to the named hosts, trusted only by the child that asked, and its key is sealed with the OS keychain (a user-only file where none exists).
+- Correlation can be evaded by an attacker who splits a secret across many small requests below the 4 KB tier and across destinations the device has already seen; the score then stays under the alert floor. The learning period (7 days) alerts but does not block.

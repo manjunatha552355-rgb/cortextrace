@@ -18,6 +18,8 @@ export class AlertManager {
   private log: Logger;
   private alertLogPath: string | null;
   private notify: (a: AlertRow, d: Detection) => void;
+  /** every processed, non-suppressed alert (new or bumped): notification routing, ticketing (WS-E). Never throws into detection. */
+  readonly listeners: ((o: AlertOutcome, d: Detection) => void)[] = [];
 
   constructor(store: Store, config: () => Config, log: Logger, alertLogPath: string | null, notify: (a: AlertRow, d: Detection) => void) {
     this.store = store;
@@ -28,6 +30,12 @@ export class AlertManager {
   }
 
   process(d: Detection): AlertOutcome | null {
+    const out = this.processInner(d);
+    if (out && out.alert.status !== 'suppressed') for (const l of this.listeners) { try { l(out, d); } catch (e) { this.log.warn('alerts', 'alert listener failed', { error: (e as Error).message }); } }
+    return out;
+  }
+
+  private processInner(d: Detection): AlertOutcome | null {
     const cfg = this.config().alerts;
     if (severityRank(d.severity) < severityRank(cfg.min_severity)) return null;
     const now = d.timestamp;
