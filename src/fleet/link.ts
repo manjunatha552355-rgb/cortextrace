@@ -6,7 +6,32 @@ import type { Engine } from '../core/engine.ts';
 import { FleetClient } from './client.ts';
 import { FleetAgent } from './agent.ts';
 import type { PolicyBundle } from '../contracts/policy.ts';
-import type { FleetCommand } from '../contracts/fleet.ts';
+import { FLEET_ROUTES, type FleetCommand } from '../contracts/fleet.ts';
+import type { FleetTransport } from '../governance/outbox.ts';
+import type { KeyVault } from '../governance/keys.ts';
+
+/**
+ * Delivery of governance records (consents, escalations, backup runs) over the mTLS channel. Before the first record the
+ * device pins its governance signing key (set once on the server; consent signatures are verified against it). A 4xx
+ * answer is permanent for that record, anything else (network, 5xx, 429) is retried by the outbox.
+ */
+export function fleetTransport(client: FleetClient, keys: Pick<KeyVault, 'publicKeyPem' | 'fingerprint'>): FleetTransport {
+  const fail = (op: string, status: number, body: any) => Object.assign(new Error(`${op} refused (${status}): ${body?.error?.message ?? 'unknown error'}`), { permanent: status >= 400 && status < 500 && status !== 408 && status !== 429 });
+  let pinned = false;
+  const send = async (op: string, body: unknown, idem: string) => {
+    const route = FLEET_ROUTES.find((r) => r.op === op);
+    if (!route || route.path.includes('{')) throw Object.assign(new Error(`${op} is not a device route`), { permanent: true });
+    const r = await client.call(route.method.toUpperCase(), route.path, body, { idem });
+    if (r.status >= 300) throw fail(op, r.status, r.body);
+    return r.body;
+  };
+  return {
+    async call(op, body, key) {
+      if (!pinned) { await send('registerGovernanceKey', { public_key_pem: keys.publicKeyPem() }, `govkey-${keys.fingerprint().slice(0, 32)}`); pinned = true; }
+      return send(op, body, key);
+    },
+  };
+}
 
 export const fleetDir = (dataDir: string) => join(dataDir, 'fleet');
 const POLL_MS = 10_000;
@@ -44,6 +69,7 @@ export function startFleetLink(engine: Engine, opts: { dir: string; version: str
     },
     readEvents: (fromTs, limit) => engine.store.queryEvents({ from: fromTs, order: 'asc', limit } as never),
   });
+  engine.gov.fleet = fleetTransport(client, engine.gov.keys);
   const t = setInterval(() => { if (!engine.stopped) void agent.tick().catch(() => {}); }, opts.poll_ms ?? POLL_MS);
   t.unref();
   return { agent, stop: () => clearInterval(t) };

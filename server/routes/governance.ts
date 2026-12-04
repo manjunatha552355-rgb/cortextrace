@@ -70,7 +70,7 @@ export const governanceHandlers: Record<string, Handler> = {
   async shipEscalation(ctx) {
     const p = ctx.principal as Device;
     const b = ctx.body;
-    if (b.device_id !== p.device_id) throw new ApiError(403, 'forbidden', 'an escalation is shipped by the device it is about');
+    // identity comes from the certificate, never from the payload (the engine's install id is not the fleet device id)
     await touchDevice(ctx.q, p.device_id, ctx.app.now());
     const cur = (await ctx.q('SELECT * FROM escalations WHERE escalation_id = $1', [b.escalation_id]))[0];
     if (cur) {

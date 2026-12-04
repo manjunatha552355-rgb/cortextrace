@@ -8,7 +8,7 @@ import type { AuditLog } from '../storage/audit.ts';
 import type { Store } from '../storage/db.ts';
 import { Backups } from './backup.ts';
 import { ConsentService } from './consent.ts';
-import { Escalations, type CausedBy } from './escalation.ts';
+import { Escalations, wireEscalation, type CausedBy } from './escalation.ts';
 import { KeyVault, verifySignature, type KeyProtector } from './keys.ts';
 import { Outbox, type FleetTransport } from './outbox.ts';
 import { noticeDiff } from './notice.ts';
@@ -29,6 +29,8 @@ export interface GovernanceOptions {
   replica?: () => BlobStore | null;
   userId?: string;
   consoleUrl?: string;
+  /** reporting manager and the managers above, from the identity connector (item 25), for escalation routing */
+  managerOf?: (userId: string | null) => { manager: string | null; chain: string[] };
 }
 
 export interface GovernanceDeps extends GovernanceOptions {
@@ -75,11 +77,14 @@ export class Governance {
     this.escalations = new Escalations({
       store: d.store, cfg: d.cfg, audit: appendAudit, alert: d.alert, channels: () => this.channels, log: d.log,
       deviceState: () => this.consent.state() === 'active' ? 'normal' : this.consent.state().replace('_', ' '),
-      consoleUrl: d.consoleUrl ?? 'https://console.invalid',
+      consoleUrl: d.consoleUrl ?? 'https://console.invalid', managerOf: d.managerOf,
+      ship: (e) => { try { this.outbox.enqueue('shipEscalation', { ...wireEscalation(e), caused_by: e.caused_by, flags: e.flags, group_count: e.group_count }, `esc-${e.escalation_id}-${e.status}`); } catch (err) { d.log('escalation not queued for the fleet server', { error: (err as Error).message.slice(0, 200) }); } },
     });
     this.backups = new Backups({
       store: d.store, cfg: d.cfg, keys: this.keys, audit: d.audit, appendAudit, dataDir: d.dataDir, deviceId: d.deviceId, userId: this.userId,
       alert: (id, t, r) => d.alert(id, t, r, 'HIGH'), replica: d.replica,
+      // only devices linked to a fleet server queue backup results (an unenrolled device would queue them forever)
+      ship: (run) => { if (this.fleet) try { this.outbox.enqueue('shipBackupRun', run, `bak-${run.backup_id}-${run.status}-${run.verified ? 'v' : 'u'}`); } catch (err) { d.log('backup run not queued for the fleet server', { error: (err as Error).message.slice(0, 200) }); } },
     });
     this.consent = new ConsentService({
       store: d.store, cfg: d.cfg, keys: this.keys, audit: appendAudit, emit: d.emit, outbox: this.outbox, escalations: this.escalations,

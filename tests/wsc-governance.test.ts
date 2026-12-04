@@ -88,9 +88,11 @@ test('escalations: shipped by the device, listed, acknowledged and resolved by p
     const sla = fx.clock.now + DAY;
 
     assert.equal((await ship(esc(dev, { created_at: fx.clock.now, sla_due_at: sla }))).status, 201);
-    assert.equal((await ship(esc(await fx.device(a), { escalation_id: 'e_x' }))).status, 403, 'a device ships only its own');
+    const other = await fx.device(a);
+    const foreign = await ship(esc(dev, { escalation_id: 'e_x', created_at: fx.clock.now, sla_due_at: sla }), other);
+    assert.equal(foreign.body.device_id, other.device_id, 'the device id comes from the certificate, not from the payload');
     assert.equal((await ship(esc(dev, { created_at: fx.clock.now, sla_due_at: sla }))).status, 201, 'a retry is accepted and not duplicated');
-    assert.equal((await fx.api('GET', '/v2/escalations', { token: responder.token })).body.items.length, 1);
+    assert.equal((await fx.api('GET', '/v2/escalations', { token: responder.token })).body.items.length, 2, 'e_1 once (the retry did not duplicate) and e_x');
     assert.equal((await fx.api('GET', '/v2/escalations?status=resolved', { token: auditor.token })).body.items.length, 0);
     assert.equal((await fx.api('GET', '/v2/escalations', { token: analyst.token })).status, 403, 'role check');
     assert.equal((await fx.api('GET', '/v2/escalations', { token: ownerB.token })).body.items.length, 0, 'tenant isolation');

@@ -8,6 +8,7 @@ import type { Store } from '../storage/db.ts';
 export interface FleetTransport {
   /** Calls one route of FLEET_ROUTES by op with the Idempotency-Key header; resolves with the parsed response body, throws on failure. */
   call(op: string, body: unknown, idempotencyKey: string): Promise<unknown>;
+  /** an error with `permanent: true` (the server refused the record, 4xx) does not block the records behind it */
 }
 
 const OPS = new Map(FLEET_ROUTES.map((r) => [r.op, r]));
@@ -45,6 +46,11 @@ export class Outbox {
           sent++;
         } catch (e) {
           if (isStopped()) break;
+          // a record the server refuses for good (4xx) would block every record behind it: it waits an hour per try and the others go on
+          if ((e as { permanent?: boolean }).permanent) {
+            this.store.db.prepare('UPDATE ws_d_outbox SET attempts = attempts + 1, next_at = ?, last_error = ? WHERE id = ?').run(Date.now() + 3600_000, String((e as Error).message).slice(0, 300), r.id);
+            continue;
+          }
           const delay = Math.min(3600_000, 30_000 * 2 ** r.attempts);
           this.store.db.prepare('UPDATE ws_d_outbox SET attempts = attempts + 1, next_at = ?, last_error = ? WHERE id = ?').run(Date.now() + delay, String((e as Error).message).slice(0, 300), r.id);
           break;
