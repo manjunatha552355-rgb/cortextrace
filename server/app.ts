@@ -13,6 +13,7 @@ import { Db, type Q } from './db.ts';
 import { pgConfigStore } from './storage/pg-config-store.ts';
 import { argon2idVerify, sha256 } from './crypto.ts';
 import type { ServerConfig } from './config.ts';
+import { serveConsole } from './console-static.ts';
 import { ClockSkewTracker, DuplicateCertDetector, hostOf, quarantineDevice } from './fleet-health.ts';
 
 export interface Alert { severity: 'INFO' | 'MEDIUM' | 'HIGH' | 'CRITICAL'; title: string; detail: string; tenant_id?: string }
@@ -128,7 +129,9 @@ export class FleetApp {
     this.metrics.requests++;
     try {
       const url = new URL(req.url, 'https://fleet.invalid');
-      const m = matchRoute(req.method, url.pathname);
+      const page = serveConsole(this.config.console, req.method, url.pathname);
+      if (page) return { ...page, headers: { 'x-request-id': rid, ...page.headers } };
+      const m =matchRoute(req.method, url.pathname);
       if (m === 'method') throw new ApiError(405, 'bad_request', 'method not allowed');
       if (!m) throw notFound('no such route');
       const { route, params } = m;
