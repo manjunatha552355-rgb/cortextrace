@@ -23,7 +23,7 @@ export const CONSOLE_EN = {
   'nav.sessions': 'My sessions', 'nav.group.operate': 'Operate', 'nav.group.govern': 'Govern', 'nav.group.admin': 'Administer',
   'top.tenant': 'Tenant', 'top.search': 'Search devices, policies and events', 'top.bell': 'Notifications', 'top.user': 'Account menu',
   'top.theme': 'Theme', 'top.view': 'View', 'top.signout': 'Sign out', 'top.menu': 'Menu', 'top.search_go': 'Search',
-  'theme.system': 'Follow system', 'theme.light': 'Light', 'theme.dark': 'Dark', 'theme.high-contrast': 'High contrast',
+  // theme.* come from the shared catalogue (src/renderer/ui/strings.ts)
   'view.analyst': 'Analyst', 'view.developer': 'Developer', 'view.executive': 'Executive',
   'bell.none': 'Nothing needs your attention.',
   'bell.approvals': '{count} approvals waiting',

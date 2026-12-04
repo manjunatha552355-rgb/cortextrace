@@ -21,7 +21,6 @@ export const SCREEN_STRINGS = {
   'home.empty.cta': 'Open the setup checklist',
   'home.mine': 'My devices', 'home.my_approvals': 'My approvals waiting',
   'home.exec_note': 'The executive view shows posture and trends only, no raw events.',
-  'home.tile_error': 'This tile could not be loaded.',
   'factor.silent': '{count} devices have not sent a heartbeat for 15 minutes', 'factor.silent.cta': 'Open devices',
   'factor.risk': '{count} devices need attention or are at risk', 'factor.risk.cta': 'Review devices',
   'factor.approvals': '{count} approvals have waited more than 15 minutes', 'factor.approvals.cta': 'Open approvals',
