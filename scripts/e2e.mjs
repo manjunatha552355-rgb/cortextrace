@@ -63,6 +63,7 @@ if (report.errors.length) failures.push(`renderer errors:\n  ${report.errors.joi
 for (const r of report.results) {
   if (!r.sidebar || !r.title) failures.push(`page ${r.page} did not render the dashboard shell`);
   if (r.text < 20) failures.push(`page ${r.page} rendered almost no content (${r.text} chars)`);
+  if (r.ready === false) failures.push(`page ${r.page} never finished rendering (still loading or empty after ${r.ms} ms)`);
 }
 if (!existsSync(join(shots, '99-session-detail.png'))) failures.push('session detail not captured');
 if (!existsSync(join(shots, '00-window-minimized.png'))) failures.push('capture failed while the window was minimized (occlusion)');
@@ -94,4 +95,6 @@ if (!existsSync(join(shots, '98-gate-modal.png'))) failures.push('gate modal not
 }
 console.log(`screenshots: ${shots}`);
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
+const slow = [...report.results].sort((x, y) => (y.ms ?? 0) - (x.ms ?? 0)).slice(0, 5).map((r) => `${r.page} ${r.ms} ms`).join(", ");
+console.log(`slowest pages to render: ${slow}`);
 console.log(`e2e ok: ${report.results.length} pages rendered without renderer errors`);

@@ -216,12 +216,30 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   w.webContents.reload();
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   await wait(1500);
-  const results: { page: string; text: number; title: string; sidebar: boolean }[] = [];
+  const results: { page: string; text: number; title: string; sidebar: boolean; ready: boolean; ms: number }[] = [];
+  // A page is rendered when its <main> is a fresh element (main is keyed by page, so a new page remounts it), has content,
+  // and holds no loading marker (aria-busy="true", used by every loading and skeleton state). No fixed sleep: a slow page is
+  // measured (ms) and reported, never captured half-drawn. PAGE_READY_MAX_MS only bounds a page that never finishes.
+  const PAGE_READY_MAX_MS = 20_000;
+  const probeJs = '(() => { const m = document.querySelector("main.content"); return { fresh: !!m && !m.__e2eSeen, busy: !!m?.querySelector("[aria-busy=true]"), text: m?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") }; })()';
+  // the page already on screen after the reload: navigating to it again does not remount <main>
+  let prevPage = String(await w.webContents.executeJavaScript('location.hash')).replace(/^#\/?/, '').split('?')[0] || 'overview';
   for (const [i, p] of pages.entries()) {
+    const samePage = p.split('?')[0] === prevPage; // a tab switch keeps the same <main>
+    prevPage = p.split('?')[0]!;
+    await w.webContents.executeJavaScript('{ const m = document.querySelector("main.content"); if (m) m.__e2eSeen = true; }');
+    const t0 = Date.now();
     await w.webContents.executeJavaScript(`location.hash = '#/${p}'`);
-    await wait(Number(process.env.CORTEXTRACE_E2E_WAIT ?? 2500));
-    const probe = await w.webContents.executeJavaScript('({ text: document.querySelector("main.content")?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") })');
-    results.push({ page: p, ...probe });
+    let probe = { fresh: false, busy: true, text: 0, title: '', sidebar: false };
+    let ready = false;
+    while (!ready && Date.now() - t0 < PAGE_READY_MAX_MS) {
+      await wait(100);
+      probe = await w.webContents.executeJavaScript(probeJs);
+      ready = (probe.fresh || (samePage && Date.now() - t0 >= 300)) && !probe.busy && probe.text >= 20;
+    }
+    const ms = Date.now() - t0;
+    await wait(150); // let the frame paint before the screenshot
+    results.push({ page: p, text: probe.text, title: probe.title, sidebar: probe.sidebar, ready, ms });
     await shot(`${String(i + 1).padStart(2, '0')}-${p}`);
     progress(`page ${p}`);
   }

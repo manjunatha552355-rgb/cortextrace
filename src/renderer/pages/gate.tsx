@@ -93,7 +93,8 @@ function WhyHeld({ a }: { a: ApprovalRow }) {
 export function GateModal() {
   const [queue, setQueue] = useState<ApprovalRow[]>([]);
   useEffect(() => {
-    void invoke<ApprovalRow[]>('gate.pending').then((p) => setQueue(p.filter((a) => !isAccess(a)).reverse()));
+    // merge, never replace: a held event that arrives while this first fetch is in flight must not be lost
+    void invoke<ApprovalRow[]>('gate.pending').then((p) => setQueue((q) => [...p.filter((x) => !isAccess(x) && !q.some((y) => y.approval_id === x.approval_id)).reverse(), ...q]));
     return window.cortex.onGate((m: any) => {
       if (m.type === 'held' && !isAccess(m.approval)) setQueue((q) => (q.some((x) => x.approval_id === m.approval.approval_id) ? q : [...q, m.approval]));
       if (m.type === 'resolved') setQueue((q) => q.filter((x) => x.approval_id !== m.approval.approval_id));
@@ -101,7 +102,8 @@ export function GateModal() {
   }, []);
   const a = queue[0];
   if (!a) return null;
-  const drop = () => setQueue((q) => q.slice(1));
+  // drop the decided action by id: its 'resolved' event may already have removed it, and q[0] can be the next held action
+  const drop = () => setQueue((q) => q.filter((x) => x.approval_id !== a.approval_id));
   return (
     <div className="gate-scrim" role="presentation">
       <section className="gate-modal" role="alertdialog" aria-modal="true" aria-labelledby="gate-title" data-testid="gate-modal">
