@@ -362,9 +362,9 @@ export function sensorHandlers(): Record<string, Handler> {
       return { roots: buildProcessTree(rows.map((r) => ({ ts: r.ts, payload: r.payload }))), truncated };
     },
     async killDeviceProcess(ctx) {
+      await loadDevice(ctx, ctx.params.id!); // another tenant's device answers 404 before anything else
       const pid = Number(ctx.params.pid);
       if (!Number.isInteger(pid) || pid <= 0) throw new ApiError(422, 'validation_failed', 'pid must be a positive integer');
-      await loadDevice(ctx, ctx.params.id!);
       return createCommand(ctx, { device_ids: [ctx.params.id!] }, { type: 'process_kill', reason: ctx.body.reason, params: { pid } });
     },
 

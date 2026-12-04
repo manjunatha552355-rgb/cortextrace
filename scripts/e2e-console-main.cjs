@@ -196,6 +196,44 @@ async function ownerRun() {
   await js(wc, `${modalBtn('Create')}.click()`);
   check('enrolment token is created and shown once', await waitFor(wc, `((document.querySelector('[data-testid=enrol-token]') || {}).textContent || '').length >= 32`, 15000));
 
+
+  // endpoint sensor flows (items 62 to 75): each write needs a reason, the dangerous ones the typed name, and the server must accept it
+  const tick = (label) => `[...document.querySelectorAll('.modal label')].find((l) => l.textContent.includes(${JSON.stringify(label)})).querySelector('input').click()`;
+  await go(wc, '/hunt');
+  await js(wc, `__t.set(__t.field('Indicator'), 'curl'); __t.btn('Run hunt').click()`);
+  check('hunt returns the matching endpoint events with the device', await waitFor(wc, `/matches on 1 devices/.test(document.getElementById('main').innerText) && document.querySelectorAll('.datalist tbody tr').length >= 2`, 15000), await js(wc, `document.getElementById('main').innerText.slice(0, 300)`));
+  await go(wc, '/quarantine');
+  await js(wc, `__t.btn('Restore').click()`);
+  await modalOpen(wc);
+  check('quarantine restore stays disabled without the reason and the device name', await js(wc, `${modalBtn('Restore')}.disabled`));
+  await js(wc, `__t.set(__t.field('Reason'), 'e2e: reviewed, false positive'); __t.set(__t.field('Type'), 'alpha-laptop')`);
+  await js(wc, `${modalBtn('Restore')}.click()`);
+  check('quarantine restore is accepted and shown as pending', await waitFor(wc, `/restore command was accepted/.test(document.getElementById('main').innerText) && /Restore pending/.test(document.getElementById('main').innerText)`, 15000));
+  await go(wc, '/extensions');
+  await js(wc, `__t.btn('Block').click()`);
+  await modalOpen(wc);
+  await js(wc, `__t.set(__t.field('Reason'), 'e2e: reads every page'); __t.set(__t.field('Type'), 'abcdef'); ${modalBtn('Block')}.click()`);
+  check('blocking an extension is saved and shown', await waitFor(wc, `/decision was saved/.test(document.getElementById('main').innerText) && /Blocked/.test(document.querySelector('.datalist').innerText)`, 15000));
+  await go(wc, '/applications');
+  await js(wc, `__t.btn('New application rule').click()`);
+  await modalOpen(wc);
+  await js(wc, `__t.set(__t.field('Value'), ${JSON.stringify('a'.repeat(64))}); __t.set(__t.field('Reason'), 'e2e: audit the tool'); ${modalBtn('Save')}.click()`);
+  check('an application rule is saved', await waitFor(wc, `/The rule was saved/.test(document.getElementById('main').innerText) && document.querySelectorAll('.datalist tbody tr').length === 1`, 15000));
+  await go(wc, '/privileged');
+  await js(wc, `__t.btn('Change').click()`);
+  await modalOpen(wc);
+  await js(wc, `${tick('Turn privileged mode on')}`);
+  await js(wc, `${tick('Endpoint detection and response')}; __t.set(__t.field('Consent notice version'), 'n2')`);
+  check('privileged mode needs the reason and the group name typed', await js(wc, `${modalBtn('Save and turn on')}.disabled`));
+  await js(wc, `__t.set(__t.field('Reason'), 'e2e: roll out EDR to engineering'); __t.set(__t.field('Type'), 'eng'); ${modalBtn('Save and turn on')}.click()`);
+  check('privileged mode is saved and says a bundle must follow', await waitFor(wc, `/Build and roll out a bundle/.test(document.getElementById('main').innerText) && /On/.test(document.querySelector('.card').innerText)`, 15000), await js(wc, `document.querySelector('.modal') ? document.querySelector('.modal').innerText.slice(0, 400) : document.getElementById('main').innerText.slice(0, 300)`));
+  await go(wc, `/devices/${plan.device.id}?tab=processes`);
+  check('the process tab shows the tree built from endpoint events', await waitFor(wc, `document.querySelectorAll('[role=treeitem]').length >= 2`, 15000));
+  await js(wc, `__t.btn('Kill').click()`);
+  await modalOpen(wc);
+  await js(wc, `__t.set(__t.field('Reason'), 'e2e: runaway download'); __t.set(__t.field('Type'), '10'); ${modalBtn('Kill')}.click()`);
+  check('a process kill is accepted by the fleet server', await waitFor(wc, `/kill command for process 10 was accepted/.test(document.getElementById('main').innerText)`, 15000));
+
   // policies: drawer, dry run test, promote dialog
   await go(wc, '/policies');
   await js(wc, `__t.all('.datalist tbody .link-btn').find((b) => b.textContent.includes('E2E policy')).click()`);

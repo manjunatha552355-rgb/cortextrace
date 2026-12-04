@@ -6,7 +6,7 @@ import type { ConsoleKey } from '../strings.ts';
 import { can } from './permissions.ts';
 
 export type ViewId = 'analyst' | 'developer' | 'executive';
-export type NavGroup = 'operate' | 'govern' | 'admin';
+export type NavGroup = 'operate' | 'endpoint' | 'govern' | 'admin';
 export interface NavItem { id: string; path: string; label: ConsoleKey; icon: string; group: NavGroup; ops: string[]; views: ViewId[] }
 
 export const NAV: NavItem[] = [
@@ -16,6 +16,17 @@ export const NAV: NavItem[] = [
   { id: 'approvals', path: '/approvals', label: 'nav.approvals', icon: 'approvals', group: 'operate', ops: ['listApprovals'], views: ['analyst', 'developer'] },
   { id: 'events', path: '/events', label: 'nav.events', icon: 'live', group: 'operate', ops: ['listEvents'], views: ['analyst'] },
   { id: 'alerts', path: '/alerts', label: 'nav.alerts', icon: 'threats', group: 'operate', ops: ['listEvents'], views: ['analyst'] },
+  { id: 'hunt', path: '/hunt', label: 'nav.hunt', icon: 'timeline', group: 'endpoint', ops: ['hunt'], views: ['analyst'] },
+  { id: 'quarantine', path: '/quarantine', label: 'nav.quarantine', icon: 'files', group: 'endpoint', ops: ['listQuarantine'], views: ['analyst'] },
+  { id: 'ransomware', path: '/ransomware', label: 'nav.ransomware', icon: 'threats', group: 'endpoint', ops: ['listRansomwareIncidents'], views: ['analyst'] },
+  { id: 'vulnerabilities', path: '/vulnerabilities', label: 'nav.vulnerabilities', icon: 'mcp', group: 'endpoint', ops: ['listVulnerabilities'], views: ['analyst'] },
+  { id: 'checks', path: '/checks', label: 'nav.checks', icon: 'health', group: 'endpoint', ops: ['getChecksSummary'], views: ['analyst'] },
+  { id: 'extensions', path: '/extensions', label: 'nav.extensions', icon: 'tools', group: 'endpoint', ops: ['listBrowserExtensions'], views: ['analyst'] },
+  { id: 'email', path: '/email', label: 'nav.email', icon: 'commands', group: 'endpoint', ops: ['listMailVerdicts'], views: ['analyst'] },
+  { id: 'applications', path: '/applications', label: 'nav.applications', icon: 'processes', group: 'endpoint', ops: ['listAppRules'], views: ['analyst'] },
+  { id: 'device-control', path: '/device-control', label: 'nav.device_control', icon: 'network', group: 'endpoint', ops: ['listDeviceControlRules'], views: ['analyst'] },
+  { id: 'dlp', path: '/dlp', label: 'nav.dlp', icon: 'gate', group: 'endpoint', ops: ['listDlpRules'], views: ['analyst'] },
+  { id: 'privileged', path: '/privileged', label: 'nav.privileged', icon: 'settings', group: 'endpoint', ops: ['listPrivilegedMode'], views: ['analyst'] },
   { id: 'policies', path: '/policies', label: 'nav.policies', icon: 'policies', group: 'govern', ops: ['listPolicies'], views: ['analyst'] },
   { id: 'audit', path: '/audit', label: 'nav.audit', icon: 'audit', group: 'govern', ops: ['listAudit'], views: ['analyst'] },
   { id: 'consent', path: '/consent', label: 'nav.consent', icon: 'gate', group: 'govern', ops: ['listConsents'], views: ['analyst'] },
