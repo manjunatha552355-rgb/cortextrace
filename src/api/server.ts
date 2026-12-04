@@ -386,6 +386,15 @@ export const ROUTES: Route[] = [
     method: 'POST', pattern: /^\/api\/v2\/consent\/withdraw$/, router: 'control', maxBody: 16 * 1024,
     handler: () => { throw new HttpError(403, 'consent can be withdrawn only in the desktop app (Settings › Privacy)', 'consent_ui_only'); },
   },
+  {
+    // Item 77 security: replacing the signing key is an admin action with a reason; the new key is signed by the old one for the fleet server (WSC-34).
+    method: 'POST', pattern: /^\/api\/v2\/control\/governance\/rotate-key$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ reason: z.string().trim().min(1).max(2000) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"reason": "..."}; a reason is required');
+      return refusal(() => engine.gov.rotateKey(cliActor(b.data.reason)));
+    },
+  },
   // ---- control router (headless socket only): kill and policy apply ----
   {
     method: 'POST', pattern: /^\/api\/v2\/control\/compliance\/([a-z0-9_]{2,32})\/packs$/, router: 'control', maxBody: 16 * 1024,
