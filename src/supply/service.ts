@@ -129,7 +129,7 @@ export class SupplyService {
     // item 16: sensitive data read earlier in the session raises the risk of leaving the machine
     if (sid && (req.kind === 'network' || req.kind === 'git_push' || req.kind === 'mcp_call')) {
       const s = this.sessionLabels.get(sid);
-      if (s && labelRank(s.label) >= labelRank('confidential') && !this.destinationApproved(req)) {
+      if (s && labelRank(s.label) >= labelRank('confidential') && !this.destinationApproved(req, s.label !== 'restricted')) {
         const restricted = s.label === 'restricted';
         out.push({ rule_id: 'classification.egress_after_sensitive', name: `Egress after ${s.label} data was read`, severity: restricted ? 'CRITICAL' : 'HIGH',
           reason: `Severity raised because ${restricted ? 'Restricted' : 'Confidential'} data (${basename(s.path)}) was read before egress` });
@@ -154,12 +154,13 @@ export class SupplyService {
   }
 
   /** An approved LLM provider or a host this agent type already used. */
-  private destinationApproved(req: ActionRequest): boolean {
+  private destinationApproved(req: ActionRequest, allowLearned = true): boolean {
     const host = hostOf(req.kind === 'git_push' ? '' : req.target);
     if (!host) return false;
     const p = this.llm.decide(req.target.replace(/^[a-z]+:\/\//i, ''), {});
     if (p.provider && p.allowed) return true;
-    return this.d.learnedHosts(req.agent_type).includes(host);
+    // Restricted data leaves only to an approved LLM provider: a merely learned host (github, a paste or gist API) is how it is exfiltrated.
+    return allowLearned && this.d.learnedHosts(req.agent_type).includes(host);
   }
 
   private networkFindings(req: ActionRequest): GateFinding[] {
@@ -329,7 +330,7 @@ export class SupplyService {
       if (e.event_type === 'network_connection_metadata' && e.session_id) {
         const s = this.sessionLabels.get(e.session_id);
         const host = typeof p.host === 'string' ? p.host.toLowerCase() : null;
-        if (s && host && labelRank(s.label) >= labelRank('confidential') && !localHost(host) && !(this.llm.provider(host).entry) && !this.d.learnedHosts(e.agent_type).includes(host)) {
+        if (s && host && labelRank(s.label) >= labelRank('confidential') && !localHost(host) && !(this.llm.provider(host).entry) && (s.label === 'restricted' || !this.d.learnedHosts(e.agent_type).includes(host))) {
           const k = `${e.session_id}|${host}`;
           if (!this.egressAlerted.has(k)) {
             this.egressAlerted.add(k);

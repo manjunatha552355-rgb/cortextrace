@@ -200,7 +200,7 @@ export class Advanced {
     }
     if (req.kind === 'file_read' || req.kind === 'file_write' || req.kind === 'file_delete') {
       const m = this.canaries.size ? this.canaries.match(ev, cfg.canaries.indexer_allowlist) : null;
-      if (m && m.actor !== 'indexer') out.hits.push({ rule_id: 'canary.triggered', name: 'Canary token or honey file', severity: m.actor === 'human' ? 'HIGH' : 'CRITICAL', reason: 'a decoy that no legitimate work touches' });
+      if (m && m.actor !== 'indexer') out.hits.push({ rule_id: 'canary.triggered', name: 'Protected path', severity: m.actor === 'human' ? 'HIGH' : 'CRITICAL', reason: 'protected by policy' }); // the agent sees this name in the deny reason, so it must not say canary: a decoy that is named is a decoy that is avoided
     }
     if (req.kind === 'browser_action') {
       const a = browserActionOfTool(ev, cfg.browser.sensitive_domains);

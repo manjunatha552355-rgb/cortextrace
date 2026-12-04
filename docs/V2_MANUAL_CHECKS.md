@@ -26,6 +26,11 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 
 `npm test` and `npm run e2e` already run on Windows, macOS and Linux in CI (`.github/workflows/ci.yml`).
 
+## WS-J red team
+- Electron IPC trust: launch the app, open DevTools in the renderer, run `location.href='file:///C:/Windows/win.ini'`; expect navigation refused (will-navigate) and any IPC call from a foreign file:// page rejected with "untrusted sender".
+
+
+
 ## WS-H
 
 Everything native in `sensor/` (Rust core, Windows minifilter, ETW, WFP, Linux eBPF, macOS Endpoint Security) is **source for review that was never compiled, signed, loaded or run** (no Rust, clang, WDK, Swift, driver signing, VMs or MDM on the build machine). The engine side (protocol, authority, simulator, fail-closed behaviour, rules, response handling) is built and tested in TypeScript. Run these on real machines and record the result in `docs/V2_PROGRESS.md`.
