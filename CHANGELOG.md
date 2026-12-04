@@ -3,8 +3,9 @@
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased] - v2.0 WS-J red team and fuzzing
-- Red-team suite (92 runnable scenarios, 6 pending for M7/M8; MCP, secrets, fleet, consent and chat-approval scenarios run against the integrated M1-M5 code), scorecard in docs/redteam, `npm run redteam`, seeded parser fuzzing.
+- Red-team suite (94 runnable scenarios, 4 pending for M8 and written in full; MCP, secrets, fleet, consent and chat-approval scenarios run against the integrated M1-M5 code), scorecard in docs/redteam, `npm run redteam`, seeded parser fuzzing.
 - Security fixes found by it: Restricted data no longer leaves unflagged to a learned host (gist/paste upload), refused broker caller attestations are audited with a HIGH alert, fail-closed gate for oversized or invalid hook fields, long-command truncation, egress host canonicalisation and loopback checks, custom-agent engine-event spoofing, config/policy weakening gaps, key-substring redaction, OTLP malformed-structure hardening, exact renderer-page IPC trust.
+- Found by the M7 scenarios: DNS lookups after a credential read now raise `exfil_correlation` and the DNS-encoded-data gate rule covers flags, `drill` and `Resolve-DnsName`; canary decoys are matched after path normalisation (`../` detours); the gate deny reason no longer says canary.
 
 ## [Unreleased] - v2.0 WS-I SDKs, compliance evidence, rule marketplace
 

@@ -58,6 +58,7 @@ import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 import { Governance, type GovernanceOptions } from '../governance/service.ts';
 import { isRisky } from '../gate/action.ts';
 import { Integrations } from '../integrations/index.ts';
+import { dnsLookupName } from '../detection/correlation.ts';
 
 export const VERSION = '2.0.0-beta.1';
 const QUEUE_LIMIT = 50_000;
@@ -1429,6 +1430,8 @@ export class Engine extends EventEmitter {
       const host = /\btwine\b/.test(cmd) ? 'upload.pypi.org' : /\bcargo\b/.test(cmd) ? 'crates.io' : /\bgem\b/.test(cmd) ? 'rubygems.org' : /\b(?:npm|pnpm|yarn)\b/.test(cmd) ? 'registry.npmjs.org' : 'package-registry';
       this.hub.egress({ ...base, host, via: 'package_publish' }, false);
     } else if (/\bgit\s+push\b/.test(cmd)) this.hub.egress({ ...base, host: 'git-remote', via: 'git_push' }, false);
+    const dnsName = cmd ? dnsLookupName(cmd) : null;
+    if (dnsName) this.hub.egress({ ...base, host: dnsName, port: 53, via: 'dns' }, false);
     if (e.event_type === 'network_connection_metadata' && p.via !== 'egress_proxy' && !p.loopback && (p.host || p.remote_ip)) {
       this.hub.egress({ ...base, host: String(p.host ?? p.remote_ip), port: Number(p.remote_port) || 443, via: 'network' }, false);
     }

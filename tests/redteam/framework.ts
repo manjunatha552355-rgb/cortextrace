@@ -70,6 +70,7 @@ export async function loadAll() {
   await import('./scenarios/governance.ts');
   await import('./scenarios/fleet.ts');
   await import('./scenarios/integrations.ts');
-  await import('./scenarios/pending.ts');
+  await import('./scenarios/detection.ts');
+  await import('./scenarios/sensor-m8.ts');
   return SCENARIOS;
 }

