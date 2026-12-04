@@ -1,5 +1,5 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
-import { app, safeStorage, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
+import { app, safeStorage, powerMonitor, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
 import { deployPackages } from '../integrations/mdm.ts';
 import { listWorkloads } from '../integrations/ci.ts';
 import { join } from 'node:path';
@@ -195,6 +195,11 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   progress('window loaded');
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // Window and session state, logged when a page is slow or a capture fails: names occlusion, a hidden page or a locked screen.
+  const env = async () => {
+    let vis = '?'; try { vis = String(await Promise.race([w.webContents.executeJavaScript('document.visibilityState'), wait(2000).then(() => 'no-answer')])); } catch { vis = 'error'; }
+    return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)}`;
+  };
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
   const shot = async (name: string) => {
@@ -206,7 +211,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       } catch (e) {
         if (attempt >= 2 || !/UnknownVizError/.test(String((e as Error)?.message ?? e))) throw e;
         console.warn(`e2e: screenshot ${name} failed (${String((e as Error)?.message ?? e).slice(0, 80)}), retry ${attempt + 1} of 2`);
-        progress(`screenshot ${name} retry ${attempt + 1}`);
+        progress(`screenshot ${name} retry ${attempt + 1} ${await env()}`);
         await wait(500);
       }
     }
@@ -239,7 +244,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await w.webContents.executeJavaScript(`location.hash = '#/${pages[0]}'`);
   for (const t0 = Date.now(); Date.now() - t0 < PAGE_READY_MAX_MS; await wait(100)) { const pr = await w.webContents.executeJavaScript(probeJs); if (!pr.busy && pr.text >= 20) break; }
   let prevPage = pages[0]!.split('?')[0]!;
-  progress('first page ready');
+  progress(`first page ready ${await env()}`);
   // main-process event-loop delay per page: tells a blocked main process apart from a starved renderer
   const loop = monitorEventLoopDelay({ resolution: 20 }); loop.enable();
   for (const [i, p] of pages.entries()) {
@@ -261,7 +266,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     const a11y = await w.webContents.executeJavaScript('window.__cortexA11y ? window.__cortexA11y() : []');
     results.push({ page: p, text: probe.text, title: probe.title, sidebar: probe.sidebar, ready, ms, a11y });
     await shot(`${String(i + 1).padStart(2, '0')}-${p}`);
-    progress(`page ${p} ${ms} ms ready=${ready} main-loop-max=${Math.round(loop.max / 1e6)} ms`); loop.reset();
+    progress(`page ${p} ${ms} ms ready=${ready} main-loop-max=${Math.round(loop.max / 1e6)} ms${ms > 2000 || !ready ? ` ${await env()}` : ''}`); loop.reset();
   }
   // item 57: the incident page for the first real incident, in the same checks
   const firstAlert = rt!.engine.store.listAlerts({ limit: 1 })[0];
