@@ -73,6 +73,7 @@ const policyEventId = cmdEvent.event_id;
 
   // ---- serve ----
   const listener = await fx.srv.listen();
+  await fx.srv.tick(); // the maintenance pass makes the server's daily backup and drills it (item 81), so the Backups page has a real run
   const base = `https://127.0.0.1:${listener.port}`;
   const owned = [
     { path: '/', expect: 'Posture score', label: 'home' }, { path: '/devices', expect: 'alpha-laptop', label: 'devices' },
@@ -82,7 +83,7 @@ const policyEventId = cmdEvent.event_id;
     { path: '/alerts?tab=incidents', expect: 'Not available on this server yet', label: 'incidents' },
     ...['users', 'groups', 'roles', 'bindings'].map((t) => ({ path: `/access?tab=${t}`, expect: 'Users and roles', label: `access-${t}` })),
     { path: '/tenants', expect: 'Tenants', label: 'tenants' }, { path: '/audit', expect: 'Audit log', label: 'audit' }, { path: '/onboarding', expect: 'Setup checklist', label: 'onboarding' },
-    { path: '/consent', expect: 'No consent records', label: 'consent' }, { path: '/escalations', expect: 'Nothing escalated', label: 'escalations' }, { path: '/backups', expect: 'No backup runs recorded', label: 'backups' },
+    { path: '/consent', expect: 'No consent records', label: 'consent' }, { path: '/escalations', expect: 'Nothing escalated', label: 'escalations' }, { path: '/backups', expect: 'audit_anchors', label: 'backups' },
     { path: '/search?q=alpha', expect: 'Search results', label: 'search' }, { path: '/devices/nope', expect: 'not found|Something went wrong', label: 'device-missing' },
   ];
   const owner503 = [{ status: 404, path: '/v2/devices/nope' }];

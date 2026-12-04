@@ -101,10 +101,10 @@ async function ownerRun() {
   check('home shows the posture score and the not-available trend note', await js(wc, `/Posture score/.test(document.getElementById('main').innerText) && !!document.querySelector('.ring[role=img]') && /no posture history/.test(document.getElementById('main').innerText)`));
   check('home tiles show the severity labels with text (not colour alone)', await js(wc, `__t.all('.sev-tile .sev-label').length === 5 && __t.all('.sev-tile .sev-label svg').length === 5`));
 
-  // escalations, backups and legal holds are served now (WSC-32): the seeded server has none, so each shows its empty state
-  for (const [route, what] of [['/escalations', 'Nothing escalated'], ['/backups', 'No backup runs recorded'], ['/backups', 'No legal holds']]) {
+  // escalations, backups and legal holds are served now (WSC-32): the seeded server has no escalation or hold (empty states) and one server backup, drilled
+  for (const [route, what] of [['/escalations', 'Nothing escalated'], ['/backups', 'audit_anchors'], ['/backups', 'No legal holds']]) {
     const t = await go(wc, route).then(() => js(wc, `document.getElementById('main').innerText`));
-    check(`${route} shows its empty state (${what})`, t.includes(what) && !/Not available on this server yet/.test(t), t.slice(0, 200));
+    check(`${route} shows ${what}`, t.includes(what) && !/Not available on this server yet/.test(t), t.slice(0, 200));
   }
   // consent records are served now (WSC-30): the seeded server has none, so the empty state shows
   check('consent shows its empty state, not a not-available notice', /No consent records/.test(await go(wc, '/consent').then(() => js(wc, `document.getElementById('main').innerText`))));
