@@ -192,6 +192,8 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   const errors: string[] = [];
   w.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
   w.webContents.on('render-process-gone', (_e, d) => errors.push(`renderer gone: ${d.reason}`));
+  w.webContents.on('unresponsive', () => progress('renderer unresponsive'));
+  w.webContents.on('responsive', () => progress('renderer responsive again'));
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   progress('window loaded');
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -200,6 +202,8 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     let vis = '?'; try { vis = String(await Promise.race([w.webContents.executeJavaScript('document.visibilityState'), wait(2000).then(() => 'no-answer')])); } catch { vis = 'error'; }
     return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)}`;
   };
+  // Every renderer call here is bounded: a call that never answers fails the run at once, naming the step and the window state.
+  const ejs = async (js: string, step: string) => Promise.race([w.webContents.executeJavaScript(js), wait(10_000).then(async () => { const m = `renderer did not answer within 10 s at step "${step}" ${await env()}`; progress(m); throw new Error(m); })]);
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
   const shot = async (name: string) => {
@@ -288,27 +292,29 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   const engine = rt!.engine;
   engine.config.update({ gate: { mode: 'enforce' } });
   for (const sid of ['e2e-gate', 'e2e-kill']) engine.store.touchSession({ session_id: sid, agent_id: 'sdk-agent@e2e', agent_type: 'sdk-agent', process_id: null, workspace: null, user: null, started_at: Date.now(), last_activity: Date.now() }, 1);
-  await w.webContents.executeJavaScript(`location.hash = '#/approvals'`);
+  progress('session detail captured');
+  await ejs(`location.hash = '#/approvals'`, 'open approvals');
   await wait(800);
   // Bulk approval (items 3, 56): two identical LOW access requests, selected with the keyboard (x, j, x), approved from the bulk bar.
   const bulkReq = { kind: 'network' as const, target: 'https://e2e-bulk.example/x', agent_type: 'sdk-agent', session_id: 'e2e-gate' };
   const bulkIds = [engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id, engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id];
   // Wait for conditions, never fixed sleeps: both request cards rendered (the inbox polls every 3 s), then each key
   // only after the previous one took effect, then the bulk bar enabled. A step that never happens fails the run.
-  const until = async (js: string, max = 15_000) => { for (const t0 = Date.now(); Date.now() - t0 < max; await wait(100)) if (await w.webContents.executeJavaScript(js)) return true; return false; };
+  const until = async (js: string, step: string, max = 15_000) => { for (const t0 = Date.now(); Date.now() - t0 < max; await wait(100)) if (await ejs(js, step)) return true; progress(`bulk: "${step}" not met within ${max} ms`); return false; };
   const checkedCount = `document.querySelectorAll('.inbox-check:checked').length`;
   const focused = `(Array.prototype.indexOf.call(document.querySelectorAll('.inbox-card'), document.querySelector('.inbox-card[aria-current=true]')))`;
-  await until(`document.querySelectorAll('.inbox-check[aria-label*="e2e-bulk.example"]').length >= 2`);
+  progress('bulk: requests queued');
+  await until(`document.querySelectorAll('.inbox-check[aria-label*="e2e-bulk.example"]').length >= 2`, 'cards rendered');
   for (const key of ['x', 'j', 'x']) {
-    const before = Number(await w.webContents.executeJavaScript(checkedCount));
-    const focusedBefore = Number(await w.webContents.executeJavaScript(focused));
-    await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`);
+    const before = Number(await ejs(checkedCount, `count before ${key}`));
+    const focusedBefore = Number(await ejs(focused, `focus before ${key}`));
+    await ejs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`, `key ${key}`);
     // x checks the focused card (count goes up); j moves the focus to the next card
-    await until(key === 'x' ? `${checkedCount} > ${before}` : `${focused} !== ${focusedBefore}`, 5000);
+    await until(key === 'x' ? `${checkedCount} > ${before}` : `${focused} !== ${focusedBefore}`, `effect of ${key}`, 5000);
   }
-  await until(`!!document.querySelector('[data-testid=inbox-bulk-approve]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`, 5000);
-  const bulkBar = await w.webContents.executeJavaScript(`!!document.querySelector('[data-testid=inbox-bulk-bar]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`);
-  if (bulkBar) await w.webContents.executeJavaScript(`document.querySelector('[data-testid=inbox-bulk-approve]').click()`);
+  await until(`!!document.querySelector('[data-testid=inbox-bulk-approve]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`, 'bulk button enabled', 5000);
+  const bulkBar = await ejs(`!!document.querySelector('[data-testid=inbox-bulk-bar]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`, 'bulk bar check');
+  if (bulkBar) await ejs(`document.querySelector('[data-testid=inbox-bulk-approve]').click()`, 'bulk approve click');
   for (let i = 0; i < 30 && bulkBar && !bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved'); i++) await wait(100);
   const bulk = { bar: bulkBar, approved: bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved') };
   progress(`bulk approve: ${JSON.stringify(bulk)}`);
