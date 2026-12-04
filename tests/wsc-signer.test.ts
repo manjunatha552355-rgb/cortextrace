@@ -45,8 +45,10 @@ test('command signer: public key and signatures over stdin/stdout, and every fai
   const wrong = await commandSigner(cmd('wrong-key'), 't_a');
   await assert.rejects(wrong.sign(msg), /does not verify/);
   await assert.rejects(commandSigner(cmd('fail'), 't_a'), /exit 3.*HSM is locked/);
-  const hang = await commandSigner(cmd('hang', { timeout_s: 1 }), 't_a');
-  await assert.rejects(hang.sign(msg), /timed out/);
+  // a command that never answers is killed at timeout_s and is an error (runCommand serves both verbs, so one hang covers both)
+  const t0 = Date.now();
+  await assert.rejects(commandSigner(cmd('hang', { timeout_s: 1 }), 't_a'), /timed out after 1 s/);
+  assert.ok(Date.now() - t0 < 10_000, 'the timeout fires instead of waiting for the command');
   await assert.rejects((await commandSigner(cmd('big'), 't_a')).sign(msg), /too much/);
   await assert.rejects(commandSigner({ ...cmd(), path: 'does-not-exist-hsm-wrapper' }, 't_a'), /could not start/);
   // environment: only PATH-like basics, CT_TENANT_ID and the variables named in the config reach the command

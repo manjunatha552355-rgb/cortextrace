@@ -11,6 +11,31 @@ See [docs/SENSOR.md](docs/SENSOR.md). The native sensor in `sensor/` is source f
 - Endpoint logic with tests: application allowlisting, device control, DLP decisions, work-profile scope, compliance checks and health score, vulnerability matching, browser extension risk and policy documents, ransomware guard and rollback cache, phishing scoring, process tree, hunt, restorable quarantine, privileged-mode settings.
 - `sensor.*` config (off by default, weakening rules), `sensor_*` tables, read-only `GET /api/v2/sensor/status` and `/api/v2/sensor/commands`, DNS canary hook `engine.canaryDns`.
 - `sensor/`: Rust core, Windows minifilter, ETW and WFP backend, Linux eBPF programs and loader, macOS Endpoint Security client, packaging notes; TypeScript-generated authority parity fixtures for the Rust core.
+
+## [Unreleased] - v2.0 M6 UI screens (WS-F)
+
+Items 52 to 61; see [docs/V2_UI.md](docs/V2_UI.md) and decisions WSF-1 to WSF-24.
+
+### Added
+- Home dashboard led by the posture score, with top actions, tiles, charts and lists (item 52).
+- Live feed with URL filters, saved views, pause with buffer, group by session and export (item 53).
+- Attack-chain graph and session replay on the incident and session pages (item 54), and the incident page with SLA, response and notes (item 57).
+- Visual policy builder with templates and sample matches (item 55); approval inbox with keyboard shortcuts (item 56).
+- Role views and a view switcher (item 58); command palette, shortcut sheet, density, high-contrast theme and an in-house WCAG check run by e2e on every page (item 59).
+- Health check with fix paths and a safe self-test (item 60); local executive reports as Markdown, CSV and print layout (item 61).
+- IPC `selftest.run` and `export.save`; `disk_free_mb` in system health; samples in the policy back-test.
+- Executive reports (item 61): PowerPoint (PPTX) export without a new dependency, logo and accent colour on HTML, PDF and PPTX with text kept at 4.5:1, and scheduled reports written to a folder (`reports.schedules`, audited as `report.scheduled`); golden files for the report model.
+- Offline banner; a confirmation dialog with impact, reason and typed phrase for kill session, promote and remove policy, egress enforce and rule removal, evidence deletion and integration removal; `reason` on `policy.promote` and `maintenance.retention`.
+- `tests/wsf-rules.test.ts` (static UI rules) and a strings guard that covers every page.
+
+### Changed
+- `ui.theme` also accepts `high-contrast`. The Approvals page is the inbox (the multi-select bulk bar was removed).
+- All page copy moved into `src/renderer/ui/strings-pages.ts`; pages show a skeleton, then an error with a support log id and Retry, when their first load fails (they used to show "Loading" forever); empty states offer a next step.
+- Adding a report delivery folder needs the admin role and a reason (a weakening change).
+
+### Fixed
+- The report text read "The score is no earlier history to compare with" and lower-cased acronyms in recommendations ("12 mcp servers").
+
 ## [Unreleased] - v2.0 WS-A Secrets and outbound (M2b)
 
 See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md); decisions WSA-1 to WSA-15 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
@@ -51,6 +76,8 @@ See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md);
 ## [Unreleased] - WS-C Fleet server
 
 ### Added
+- Web console (`console/`, React 19, Vite, `@cortextrace/ui`): sign-in through the existing OIDC and SAML flows, Home with the posture score, devices and device detail with lock, wipe, isolate, release, uninstall token and revoke, enrolment tokens, policies with dry run, promote, signed bundles and staged rollout, the approvals inbox (keyboard and mobile), events and alerts, users, groups, roles and tenants with a tenant switcher, audit log with chain verification, the setup checklist, role-based views, and a "not available on this server yet" state for routes this build does not serve. Served by the fleet server under `/console/` with a strict CSP (`console:` config, `npm run build:console`, WSC-23 to WSC-27, `docs/CONSOLE.md`).
+- Tests: `tests/wsc-console.test.ts` (static serving, CSP, auth guard), `tests/console-vm.test.ts` (view models and guards), `npm run e2e:console` (Electron over every screen, in-page accessibility and contrast check).
 - Self-hosted fleet server (`server/`): mutual TLS 1.3 only, internal root and issuing CA, 30-day device certificates renewed from day 20, hashed enrolment tokens, per-device revocation that bites within the 15 s auth cache.
 - Postgres schema with forced row-level security on every tenant table (tested on PGlite), per-tenant data and signing keys, crypto-shredding, MSP child tenants audited on both sides, reversible migrations.
 - Routes for devices, enrolment, policies, signed policy bundles (staged rollout, automatic rollback), fleet commands (kill, lock, wipe, isolate, release with second approver and typed confirmation), ingest (gzip and zstd, de-duplication, quotas), a query API with a cost guard, audit verify and export, the approvals inbox, API keys, role bindings and OIDC sign-in.

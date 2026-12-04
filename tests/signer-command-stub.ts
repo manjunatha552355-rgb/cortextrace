@@ -11,7 +11,8 @@ if (mode === 'leak-check' && process.env.CT_NOT_LISTED_SECRET) { process.stderr.
 if (mode === 'require-pin' && verb === 'sign' && process.env.CT_PIN !== '4711') { process.stderr.write('PIN missing'); process.exit(5); }
 if (mode.startsWith('tenant:') && process.env.CT_TENANT_ID !== mode.slice(7)) { process.stderr.write('wrong tenant'); process.exit(6); }
 if (mode === 'fail') { process.stderr.write('HSM is locked'); process.exit(3); }
-if (mode === 'hang' && verb === 'sign') setInterval(() => {}, 1000);
+// `hang` never answers, on either verb: the timeout must fire whatever the machine load (a 1 s budget cannot also cover a cold node start).
+if (mode === 'hang') setInterval(() => {}, 1000);
 else if (verb === 'public-key') process.stdout.write(`${raw(key)}\n`);
 else if (verb === 'sign') {
   const chunks: Buffer[] = [];
