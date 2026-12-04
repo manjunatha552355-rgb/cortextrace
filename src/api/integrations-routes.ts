@@ -14,7 +14,7 @@ export interface IntegrationRoute {
   method: 'GET' | 'POST'; pattern: RegExp; router: Router; maxBody?: number; doc: { path: string; summary: string; params?: string[]; query?: string[] };
   handler: (c: { engine: Engine; params: string[]; query: URLSearchParams; body: unknown }) => unknown | Promise<unknown>;
 }
-const num = (q: URLSearchParams, k: string) => { const v = q.get(k); if (v == null || v === '') return undefined; const n = Number(v); if (!Number.isFinite(n)) throw new HttpError(400, `${k} must be a number`); return n; };
+const num = (q: URLSearchParams, k: string) => { const v = q.get(k); if (v == null || v === '') return undefined; const n = Number(v); if (!Number.isSafeInteger(n) || n < 0) throw new HttpError(400, `${k} must be a non-negative integer`); return n; }; // same rule as intParam in server.ts: a fraction or negative in LIMIT is a 500 or "no limit"
 const dec = (s: string) => decodeURIComponent(s);
 const cli = (reason: string | null) => { let user = 'local-user'; try { user = userInfo().username; } catch { /* default */ } return { actor: { type: 'user' as const, id: user, role: 'admin', via: 'cli' }, reason }; };
 const safeRow = <T extends { config?: unknown }>(r: T) => r; // configs carry credential references only (contract 6), so rows are safe to return
