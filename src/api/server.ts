@@ -1,12 +1,17 @@
+import { INTEGRATION_ROUTES } from './integrations-routes.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { userInfo } from 'node:os';
 import { gunzip, inflate as inflateFn } from 'node:zlib';
 import { promisify } from 'node:util';
 import { z } from 'zod';
+import { WSG_ROUTES } from './wsg-routes.ts';
 import { HttpError, VERSION, type Engine } from '../core/engine.ts';
 import { SEVERITIES, EVENT_TYPES, AGENT_EVENT_TYPES, DATA_CLASSES, DECISIONS, type EventType } from '../core/schema.ts';
 import { OPENAPI } from './openapi.ts';
+import { ChangeRefused } from '../core/config.ts';
+import { BrokerError } from '../broker/broker.ts';
+import { registerWorkload, verifyWorkloadBytes, workloadPublicKey } from '../supply/identity.ts';
 
 /**
  * Routers by trust (item 34):
@@ -18,7 +23,7 @@ import { OPENAPI } from './openapi.ts';
  */
 type Router = 'meta' | 'ingest' | 'read' | 'control';
 
-interface Route {
+export interface Route {
   method: 'GET' | 'POST';
   pattern: RegExp;
   router: Router;
@@ -26,7 +31,7 @@ interface Route {
   /** accepts gzip / deflate bodies (OTLP exporters compress) */
   otlp?: boolean;
   /** may return a promise (held gate decisions); `signal` aborts when the client disconnects */
-  handler: (ctx: { engine: Engine; params: string[]; query: URLSearchParams; body: unknown; signal: AbortSignal }) => unknown;
+  handler: (ctx: { engine: Engine; params: string[]; query: URLSearchParams; body: unknown; signal: AbortSignal; /** TCP port of the caller (null on the socket listener) */ peerPort: number | undefined }) => unknown;
 }
 
 const MB = 1024 * 1024;
@@ -82,6 +87,17 @@ export const apiEventSchema = z.object({
   attack: z.array(z.string().max(32)).max(32).optional(),
 });
 
+/** A refused weakening change is the caller's problem (403 / 422), never an internal error. Works for sync and async handlers. */
+function refusal<T>(fn: () => T): T {
+  const map = (e: unknown) => (e instanceof ChangeRefused ? new HttpError(e.code === 'admin_required' ? 403 : 422, e.message) : e);
+  try {
+    const r = fn();
+    return (r instanceof Promise ? r.catch((e) => { throw map(e); }) : r) as T;
+  } catch (e) { throw map(e); }
+}
+const periodQuery = (q: URLSearchParams) => ({ from: intParam(q, 'from'), to: intParam(q, 'to') });
+function brokerHttp(e: unknown): Error { return e instanceof BrokerError ? new HttpError(e.status, e.message, e.code) : (e as Error); }
+
 const controlBody = z.object({ reason: z.string().max(2000).optional() }).strict();
 function cliActor(reason: string | null) {
   let user = 'local-user';
@@ -93,6 +109,7 @@ function cliActor(reason: string | null) {
 const both = (path: string) => new RegExp(`^(?:/api/v2|/v1)${path}$`);
 
 export const ROUTES: Route[] = [
+  ...(INTEGRATION_ROUTES as Route[]),
   { method: 'GET', pattern: both('/health'), router: 'meta', handler: ({ engine }) => ({ ok: true, version: VERSION, paused: engine.cfg().monitoring.paused }) },
   { method: 'GET', pattern: both('/openapi\\.json'), router: 'meta', handler: () => OPENAPI },
   {
@@ -107,6 +124,42 @@ export const ROUTES: Route[] = [
     handler: ({ engine, body }) => {
       const parsed = z.array(apiEventSchema).max(5000).safeParse(Array.isArray(body) ? body : [body]);
       if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      // an agent with a registered workload key (item 13.4) must sign its batches: the unsigned path would let any local process speak for it
+      for (const t of new Set(parsed.data.map((e) => e.agent_type))) if (workloadPublicKey(engine.store, t)) throw new HttpError(403, `${t} has a workload identity: send signed batches to /api/v2/sdk/events`, 'signature_required');
+      return { accepted: engine.ingestApiEvents(parsed.data) };
+    },
+  },
+  // ---- workload identity for SDK agents (items 13.4 and 35): register once, then sign every batch ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/sdk\/register$/, router: 'ingest', maxBody: 4096,
+    handler: ({ engine, body }) => {
+      const b = z.object({ agent_type: z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"agent_type": "..."}');
+      const t = b.data.agent_type;
+      // built-in agents are verified by the engine (signatures, publishers), never by a self-registered key
+      if (engine.registry.get(t) || engine.registry.get(`custom.${t}`)) throw new HttpError(403, `${t} is a known agent type and cannot take a workload key`, 'reserved_agent_type');
+      if (workloadPublicKey(engine.store, t)) throw new HttpError(409, `${t} already has a workload identity; use the key file saved at the first registration`, 'already_registered');
+      const keys = registerWorkload(engine.store, t);
+      engine.audit.append({ actor: { type: 'system', id: 'sdk', role: null, via: 'api' }, action: 'sdk.workload_registered', category: 'system', target: t, subject: null, before: null, after: { public_key_sha256: createHash('sha256').update(keys.public_key).digest('hex') }, reason: null });
+      return keys;
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/sdk\/events$/, router: 'ingest', maxBody: MB,
+    handler: ({ engine, body }) => {
+      const b = z.object({ agent_type: z.string().regex(/^[a-zA-Z0-9._-]{1,64}$/), events_json: z.string().max(MB), signature: z.string().max(200) }).strict().safeParse(body);
+      if (!b.success) throw new HttpError(422, 'body must be {"agent_type", "events_json", "signature"}');
+      const { agent_type: t, events_json, signature } = b.data;
+      if (!workloadPublicKey(engine.store, t)) throw new HttpError(404, `${t} has no workload identity; register it first`, 'not_registered');
+      if (!verifyWorkloadBytes(engine.store, t, Buffer.from(`${t}\n${events_json}`, 'utf8'), signature)) {
+        engine.audit.append({ actor: { type: 'system', id: 'sdk', role: null, via: 'api' }, action: 'sdk.signature_rejected', category: 'system', target: t, subject: null, before: null, after: null, reason: 'bad signature on an event batch' });
+        throw new HttpError(401, 'signature does not match the registered workload key', 'bad_signature');
+      }
+      let raw: unknown;
+      try { raw = JSON.parse(events_json); } catch { throw new HttpError(400, 'events_json is not JSON'); }
+      const parsed = z.array(apiEventSchema).max(5000).safeParse(raw);
+      if (!parsed.success) throw new HttpError(422, parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+      if (parsed.data.some((e) => e.agent_type !== t)) throw new HttpError(422, 'every event must carry the signing agent_type', 'agent_type_mismatch');
       return { accepted: engine.ingestApiEvents(parsed.data) };
     },
   },
@@ -141,10 +194,13 @@ export const ROUTES: Route[] = [
   // ---- egress (item 15): `cortextrace run` opens a proxy session for the child it launches ----
   {
     method: 'POST', pattern: /^\/api\/v2\/egress\/sessions$/, router: 'ingest', maxBody: 4096,
-    handler: ({ engine, body }) => {
-      const b = z.object({ agent_type: z.string().min(1).max(64) }).strict().safeParse(body ?? {});
-      if (!b.success) throw new HttpError(422, 'body must be {"agent_type": "..."}');
-      return engine.openProxySession(b.data.agent_type);
+    handler: async ({ engine, body }) => {
+      const b = z.object({ agent_type: z.string().min(1).max(64), intercept: z.boolean().optional(), root_pid: z.number().int().positive().optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"agent_type": "...", "intercept"?: boolean, "root_pid"?: number}');
+      // item 8: TLS interception is opt-in per run (cortextrace run --intercept); the CA is trusted by that child only
+      const ic = b.data.intercept ? await engine.hub.prepareIntercept().catch((e) => { throw new HttpError(409, (e as Error).message); }) : null;
+      const s = engine.openProxySession(b.data.agent_type, { intercept: !!ic, root_pid: b.data.root_pid ?? null });
+      return ic ? { ...s, ca_env: ic.env, ca: { sha256: ic.info.sha256, hosts: ic.info.hosts } } : s;
     },
   },
   {
@@ -155,7 +211,50 @@ export const ROUTES: Route[] = [
       return engine.closeProxySession(decodeURIComponent(params[0]!), b.data.token);
     },
   },
+  ...WSG_ROUTES,
+  // ---- secrets broker (item 5) and redaction (item 8) ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/broker\/request$/, router: 'ingest', maxBody: 8 * 1024,
+    handler: async ({ engine, body, signal, peerPort }) => {
+      const b = z.object({
+        session_token: z.string().min(32).max(128), caller_pid: z.number().int().positive(), ref_id: z.string().min(1).max(64), purpose: z.string().min(1).max(500),
+        ttl_s: z.number().int().positive().max(86400).nullish(), delivery: z.enum(['env', 'mcp', 'sdk']).optional(),
+      }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"session_token", "caller_pid", "ref_id", "purpose", "ttl_s"?, "delivery"?}');
+      try { return await engine.brokerRequest(b.data, peerPort, signal); } catch (e) { throw brokerHttp(e); }
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/broker\/tokens$/, router: 'read', handler: ({ engine, query }) => engine.hub.broker.tokens({ active: query.get('active') === 'true', ref_id: query.get('ref_id') ?? undefined, session_id: query.get('session_id') ?? undefined, limit: intParam(query, 'limit') }) },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/broker\/tokens\/([0-9a-f-]{36})\/revoke$/, router: 'control', maxBody: 16 * 1024,
+    handler: async ({ engine, params, body }) => {
+      const b = z.object({ reason: z.string().min(1).max(2000) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"reason": "..."} (a reason is required)');
+      try { return (await engine.hub.broker.revoke(params[0]!, 'manual', cliActor(b.data.reason))) ?? (() => { throw new HttpError(404, 'token not found'); })(); } catch (e) { throw brokerHttp(e); }
+    },
+  },
+  { method: 'GET', pattern: /^\/api\/v2\/redactions$/, router: 'read', handler: ({ engine, query }) => engine.store.queryEvents({ types: ['redaction_applied'], session_id: query.get('session_id') ?? undefined, from: intParam(query, 'from'), limit: intParam(query, 'limit') ?? 200, order: 'desc' }) },
+  {
+    // pure function of the posted text and the current settings; nothing is stored or logged
+    method: 'POST', pattern: /^\/api\/v2\/redaction\/test$/, router: 'read', maxBody: 64 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ text: z.string().max(64 * 1024) }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"text": "..."}');
+      return engine.hub.test(b.data.text);
+    },
+  },
   { method: 'GET', pattern: /^\/api\/v2\/egress\/learned$/, router: 'read', handler: ({ engine, query }) => engine.egress.learned(query.get('agent') ?? undefined) },
+  // ---- privileged sensor (items 62 to 75): read-only status and action history; actions arrive only as fleet-signed commands, never over HTTP ----
+  { method: 'GET', pattern: /^\/api\/v2\/sensor\/status$/, router: 'read', handler: ({ engine }) => engine.sensor.status() },
+  { method: 'GET', pattern: /^\/api\/v2\/sensor\/commands$/, router: 'read', handler: ({ engine }) => engine.store.db.prepare('SELECT command_id, type, issued_by, approved_by, reason, received_at, status, detail, finished_at FROM sensor_commands ORDER BY received_at DESC LIMIT 200').all() },
+  // ---- compliance evidence (item 29) and rule marketplace (item 36): read views here; generating packs, installing and promoting are control actions ----
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/frameworks$/, router: 'read', handler: ({ engine }) => ({ items: engine.compliance.frameworks(), tasks: engine.compliance.tasks() }) },
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/packs$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.compliance.packs(query.get('framework') ?? undefined) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/packs\/(ep-[0-9a-f-]{36})$/, router: 'read', handler: ({ engine, params }) => { const p = engine.compliance.pack(params[0]!); return { ...p, verification: p.status === 'ready' ? engine.compliance.verify(p.pack_id) : null }; } },
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/packs\/(ep-[0-9a-f-]{36})\/download$/, router: 'read', handler: ({ engine, params }) => engine.compliance.bundle(params[0]!) },
+  { method: 'GET', pattern: /^\/api\/v2\/compliance\/([a-z0-9_]{2,32})\/status$/, router: 'read', handler: async ({ engine, params, query }) => { const p = periodQuery(query); return { ...(await engine.compliance.status(params[0]!, p.from, p.to)), trend: engine.compliance.trend(params[0]!, 30) }; } },
+  { method: 'GET', pattern: /^\/api\/v2\/marketplace\/items$/, router: 'read', handler: ({ engine, query }) => ({ ...engine.marketplace.catalog({ search: query.get('search') ?? undefined, type: query.get('type') ?? undefined }), installed: engine.marketplace.items(), trusted_keys: engine.marketplace.trustedKeys().map((k) => ({ key_id: k.key_id, label: k.label, pinned: k.pinned })) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/marketplace\/items\/([a-z0-9._-]{1,120})$/, router: 'read', handler: ({ engine, params }) => engine.marketplace.item(params[0]!) },
   // ---- WS-B: MCP, packages, injection, classification, LLM, intel. Reads and decisions here; control actions are IPC or the control socket ----
   { method: 'GET', pattern: /^\/api\/v2\/mcp\/servers$/, router: 'read', handler: ({ engine }) => engine.supply.mcp.list() },
   {
@@ -262,7 +361,64 @@ export const ROUTES: Route[] = [
       return engine.supply.decideManifest(params[0]!, params[1]!, params[2] as 'approve' | 'block', cliActor(b.data.reason));
     },
   },
+  // ---- consent (items 76 to 78, WS-D): reading is open to the read router; giving and withdrawing are not HTTP actions ----
+  // ---- governance reads (items 77, 79, 80, 81): control actions (acknowledge, resolve, holds, backup now) are IPC only ----
+  { method: 'GET', pattern: /^\/api\/v2\/consents$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.gov.consent.list({ user: query.get('user') ?? undefined, device: query.get('device') ?? undefined, status: query.get('status') ?? undefined }) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/escalations$/, router: 'read', handler: ({ engine, query }) => ({ items: engine.gov.escalations.list(query.get('status') ?? undefined) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/backups$/, router: 'read', handler: ({ engine }) => engine.gov.backupStatus() },
+  { method: 'GET', pattern: /^\/api\/v2\/legal-holds$/, router: 'read', handler: ({ engine }) => ({ items: engine.gov.backups.holds(true) }) },
+  { method: 'GET', pattern: /^\/api\/v2\/audit$/, router: 'read', handler: ({ engine, query }) => engine.audit.list({ category: (query.get('category') as any) ?? undefined, subject: query.get('subject') ?? undefined, action: query.get('action') ?? undefined, limit: intParam(query, 'limit') ?? 100, cursor: intParam(query, 'cursor') }) },
+  { method: 'GET', pattern: /^\/api\/v2\/consent\/notice$/, router: 'read', handler: ({ engine, query }) => engine.gov.consent.notice(query.get('language')?.slice(0, 16) ?? 'en') },
+  { method: 'GET', pattern: /^\/api\/v2\/consent\/history$/, router: 'read', handler: ({ engine }) => ({ items: engine.gov.consent.history() }) },
+  {
+    // Desktop: consent is a click in the app window (IPC). Headless: an admin accepts on behalf of the service account.
+    method: 'POST', pattern: /^\/api\/v2\/consent$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, body }) => {
+      const b = z.object({ choices: z.record(z.string().max(64), z.boolean()), reason: z.string().min(1).max(2000), notice_version: z.string().max(80).optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"choices": {...}, "reason": "...", "notice_version"?: "..."}');
+      try {
+        return engine.gov.consent.give(b.data.choices, cliActor(b.data.reason), { method: 'admin_on_behalf', notice_version: b.data.notice_version }).record;
+      } catch (e) { throw new HttpError(403, (e as Error).message, 'consent_refused'); }
+    },
+  },
+  {
+    // Item 78 security: withdrawal needs a person in the app window; no process (agent, script, CLI) can withdraw.
+    method: 'POST', pattern: /^\/api\/v2\/consent\/withdraw$/, router: 'control', maxBody: 16 * 1024,
+    handler: () => { throw new HttpError(403, 'consent can be withdrawn only in the desktop app (Settings › Privacy)', 'consent_ui_only'); },
+  },
   // ---- control router (headless socket only): kill and policy apply ----
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/compliance\/([a-z0-9_]{2,32})\/packs$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, params, body }) => {
+      const b = z.object({ from: z.number().int().positive(), to: z.number().int().positive(), mode: z.enum(['summary', 'full']).default('summary'), identify_users: z.boolean().optional(), reason: z.string().max(2000).optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"from": ms, "to": ms, "mode"?: "summary"|"full", "identify_users"?: boolean, "reason"?: string}');
+      return refusal(() => engine.compliance.generate(params[0]!, { from: b.data.from, to: b.data.to, mode: b.data.mode, identify_users: b.data.identify_users }, cliActor(b.data.reason ?? null)));
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/marketplace\/refresh$/, router: 'control', maxBody: 4096,
+    handler: ({ engine }) => engine.marketplace.refresh(),
+  },
+  {
+    // spec: POST /v2/marketplace/items/{id}/install; it is a control action, so it lives on the control router
+    method: 'POST', pattern: /^\/api\/v2\/control\/marketplace\/items\/([a-z0-9-]{2,24})\/install$/, router: 'control', maxBody: 3 * MB,
+    handler: ({ engine, params, body }) => {
+      const b = z.object({ pack_file: z.string().max(2 * MB).optional(), reason: z.string().max(2000).optional() }).strict().safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"pack_file"?: "<signed pack file text>", "reason"?: string}');
+      const ctx = cliActor(b.data.reason ?? null);
+      const file = b.data.pack_file;
+      return refusal(() => (file ? engine.marketplace.install(file, ctx) : engine.marketplace.installFromIndex(params[0]!, ctx)));
+    },
+  },
+  {
+    method: 'POST', pattern: /^\/api\/v2\/control\/marketplace\/items\/([a-z0-9._-]{1,120})\/(promote|uninstall)$/, router: 'control', maxBody: 16 * 1024,
+    handler: ({ engine, params, body }) => {
+      const b = controlBody.safeParse(body ?? {});
+      if (!b.success) throw new HttpError(422, 'body must be {"reason"?: string}');
+      const ctx = cliActor(b.data.reason ?? null);
+      return refusal(() => (params[1] === 'promote' ? engine.marketplace.promote(params[0]!, ctx) : engine.marketplace.uninstall(params[0]!, ctx)));
+    },
+  },
   {
     method: 'POST', pattern: /^\/api\/v2\/control\/sessions\/([^/]{1,200})\/kill$/, router: 'control', maxBody: 16 * 1024,
     handler: async ({ engine, params, body }) => {
@@ -455,7 +611,7 @@ export function createApiServer(engine: Engine, opts: ListenOptions): Server {
       // A client that disconnects while its gate decision is held (agent killed, hook timed out) aborts the hold.
       const ac = new AbortController();
       res.once('close', () => { if (!res.writableFinished) ac.abort(); });
-      const result = await route.handler({ engine, params, query: url.searchParams, body, signal: ac.signal });
+      const result = await route.handler({ engine, params, query: url.searchParams, body, signal: ac.signal, peerPort: via === 'tcp' ? req.socket.remotePort : undefined });
       engine.metrics.inc('api.requests');
       send(res, 200, result);
     } catch (e) {

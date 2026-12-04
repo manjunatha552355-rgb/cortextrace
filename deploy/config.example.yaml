@@ -1,0 +1,11 @@
+# Copy to deploy/config.yaml. No secrets here: the key-encryption key and the database URL come from the secrets directory.
+public_url: https://fleet.example.com:8443
+hostnames: [fleet.example.com]
+data_dir: /data
+storage:
+  object_store: { type: file, path: /data/blobs }
+tenancy: { mode: single }
+bootstrap: { tenant_name: Acme, owner_email: you@acme.example }
+# oidc: { issuer: https://idp.example.com, client_id: cortextrace, client_secret_env: CT_OIDC_SECRET, group_roles: { sec-admins: admin } }
+# break_glass: { enabled: true, rp_id: fleet.example.com, origin: https://fleet.example.com:8443 }
+# To use your own certificate instead of the internal CA: tls: { cert_file: /etc/cortextrace/tls.crt, key_file: /etc/cortextrace/tls.key }

@@ -1,0 +1,12 @@
+metric,value
+posture_score,66
+posture_band,At risk
+incidents,3
+blocked_actions,5
+agents,9
+sessions,800
+shadow_ai,2
+factor:mcp,24
+factor:gate.observe,10
+posture:2026-09-01,80
+posture:2026-10-01,70

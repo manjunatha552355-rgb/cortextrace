@@ -1,0 +1,26 @@
+name: Cortextrace
+description: Run a command under Cortextrace (egress proxy, policy bundle, event upload). Fails the step when the gate denies an action.
+inputs:
+  run:
+    description: Command to run
+    required: true
+  server-url:
+    description: Cortextrace fleet server URL (https). Enables OIDC token exchange and event upload.
+    required: false
+  policy-file:
+    description: Path to a policy bundle (YAML) applied before the command runs
+    required: false
+  fail-on-deny:
+    description: Fail the step when the gate denied an action
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CORTEXTRACE_SERVER_URL: ${{ inputs.server-url }}
+        CORTEXTRACE_POLICY_FILE: ${{ inputs.policy-file }}
+        CORTEXTRACE_FAIL_ON_DENY: ${{ inputs.fail-on-deny }}
+      run: |
+        # id-token: write permission on the job lets the runner mint the OIDC token used for the short-lived ingest credential
+        npx --yes cortextrace ci -- bash -c "${{ inputs.run }}"

@@ -1,0 +1,21 @@
+// Local posture (items 27 and 52 in personal mode): the same score the home page shows, from IPC data. Shared by Home and Reports.
+import { useMemo, useState } from 'react';
+import { useQuery } from '../lib.ts';
+import { scorePosture, localPostureFactors, localPostureInput, type Posture } from '../ui.tsx';
+
+export function useLocalPosture(): { posture: Posture | null; error: string | null; refetch: () => void } {
+  // the query arguments are the cache key: a clock read on every render would refetch on every render
+  const [t0] = useState(Date.now());
+  const alerts = useQuery<any[]>('alerts', { status: 'open', from: t0 - 90 * 86400_000 }, { interval: 10_000 });
+  const suppressed = useQuery<any[]>('alerts', { status: 'suppressed', from: t0 - 30 * 86400_000 }, { interval: 60_000 });
+  const pending = useQuery<any[]>('gate.pending', null, { interval: 5000 });
+  const agents = useQuery<any[]>('agents', null, { interval: 30_000 });
+  const sys = useQuery<any>('system', null, { interval: 15_000 });
+  const integ = useQuery<any[]>('integrations', null, { interval: 60_000 });
+  const cfg = useQuery<any>('config.get', null, { interval: 30_000 });
+  const posture = useMemo(() => (alerts.data && pending.data && agents.data && sys.data && cfg.data
+    ? scorePosture(localPostureFactors(localPostureInput({ alerts: alerts.data, suppressed: suppressed.data, pending: pending.data, agents: agents.data, sys: sys.data, cfg: cfg.data, integ: integ.data })))
+    : null), [alerts.data, suppressed.data, pending.data, agents.data, sys.data, cfg.data, integ.data]);
+  const err = [alerts, pending, agents, sys, cfg].find((q) => q.error);
+  return { posture, error: err?.error ?? null, refetch: () => { void err?.refetch(); } };
+}

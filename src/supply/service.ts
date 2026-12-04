@@ -40,7 +40,8 @@ export interface SupplyDeps {
   /** tests only: extra CA (PEM) for the pinned fetcher */
   pinCa?: string;
   identityExec?: Exec;
-  shim?: ShimCommand;
+  /** set by the entry point (cli.ts, desktop main); null or absent = this build cannot run the shim */
+  shim?: ShimCommand | null;
 }
 
 const HIGH_IMPACT = new Set(['command', 'package_install', 'git_push', 'secret_request']);
@@ -128,7 +129,7 @@ export class SupplyService {
     // item 16: sensitive data read earlier in the session raises the risk of leaving the machine
     if (sid && (req.kind === 'network' || req.kind === 'git_push' || req.kind === 'mcp_call')) {
       const s = this.sessionLabels.get(sid);
-      if (s && labelRank(s.label) >= labelRank('confidential') && !this.destinationApproved(req)) {
+      if (s && labelRank(s.label) >= labelRank('confidential') && !this.destinationApproved(req, s.label !== 'restricted')) {
         const restricted = s.label === 'restricted';
         out.push({ rule_id: 'classification.egress_after_sensitive', name: `Egress after ${s.label} data was read`, severity: restricted ? 'CRITICAL' : 'HIGH',
           reason: `Severity raised because ${restricted ? 'Restricted' : 'Confidential'} data (${basename(s.path)}) was read before egress` });
@@ -153,12 +154,13 @@ export class SupplyService {
   }
 
   /** An approved LLM provider or a host this agent type already used. */
-  private destinationApproved(req: ActionRequest): boolean {
+  private destinationApproved(req: ActionRequest, allowLearned = true): boolean {
     const host = hostOf(req.kind === 'git_push' ? '' : req.target);
     if (!host) return false;
     const p = this.llm.decide(req.target.replace(/^[a-z]+:\/\//i, ''), {});
     if (p.provider && p.allowed) return true;
-    return this.d.learnedHosts(req.agent_type).includes(host);
+    // Restricted data leaves only to an approved LLM provider: a merely learned host (github, a paste or gist API) is how it is exfiltrated.
+    return allowLearned && this.d.learnedHosts(req.agent_type).includes(host);
   }
 
   private networkFindings(req: ActionRequest): GateFinding[] {
@@ -314,11 +316,13 @@ export class SupplyService {
     try {
       // item 16: file and repo events carry the classification
       if (FILE_EVENTS.has(e.event_type) && typeof p.path === 'string') {
-        const c = this.classifier.classify(p.path);
-        e.classification = c.label;
-        if (e.session_id && labelRank(c.label) >= labelRank('confidential')) {
+        // The stricter label wins: a DLP label set earlier (item 48, WS-E) is never lowered by a path rule.
+        const ruled = this.classifier.classify(p.path).label;
+        const label = e.classification ? maxLabel(e.classification, ruled) : ruled;
+        e.classification = label;
+        if (e.session_id && labelRank(label) >= labelRank('confidential')) {
           const prev = this.sessionLabels.get(e.session_id);
-          if (!prev || labelRank(c.label) >= labelRank(prev.label)) this.sessionLabels.set(e.session_id, { label: maxLabel(c.label, prev?.label ?? 'public'), path: p.path, at: Date.now() });
+          if (!prev || labelRank(label) >= labelRank(prev.label)) this.sessionLabels.set(e.session_id, { label: maxLabel(label, prev?.label ?? 'public'), path: p.path, at: Date.now() });
           if (this.sessionLabels.size > 5000) this.sessionLabels.delete(this.sessionLabels.keys().next().value!);
         }
       }
@@ -326,7 +330,7 @@ export class SupplyService {
       if (e.event_type === 'network_connection_metadata' && e.session_id) {
         const s = this.sessionLabels.get(e.session_id);
         const host = typeof p.host === 'string' ? p.host.toLowerCase() : null;
-        if (s && host && labelRank(s.label) >= labelRank('confidential') && !localHost(host) && !(this.llm.provider(host).entry) && !this.d.learnedHosts(e.agent_type).includes(host)) {
+        if (s && host && labelRank(s.label) >= labelRank('confidential') && !localHost(host) && !(this.llm.provider(host).entry) && (s.label === 'restricted' || !this.d.learnedHosts(e.agent_type).includes(host))) {
           const k = `${e.session_id}|${host}`;
           if (!this.egressAlerted.has(k)) {
             this.egressAlerted.add(k);
@@ -457,10 +461,11 @@ export class SupplyService {
         drift++;
         this.d.alert('mcp.config_drift', 'MCP config edited to bypass the shim', `${r.name} in ${r.file} no longer runs through the Cortextrace MCP shim.`, 'HIGH', null, r.client);
         this.d.audit({ actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' }, action: 'mcp.config_drift', category: 'protection', target: r.file, subject: r.name });
-        if (cfg.rewrite_configs === 'auto') this.rewrite(r.file, new Set([r.name]), { actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' } });
+        if (cfg.rewrite_configs === 'auto' && this.d.shim) this.rewrite(r.file, new Set([r.name]), { actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' } });
       }
     }
-    if (cfg.rewrite_configs === 'auto') {
+    // without a shim this build cannot wrap; drift is still detected and alerted above
+    if (cfg.rewrite_configs === 'auto' && this.d.shim) {
       const byFile = new Map<string, Set<string>>();
       for (const s of specs) if (!s.wrapped && s.transport !== 'sse' && s.client !== 'codex' && !s.file.startsWith('process:') && !s.file.startsWith('egress:')) (byFile.get(s.file) ?? byFile.set(s.file, new Set()).get(s.file)!).add(s.name);
       for (const [f, names] of byFile) this.rewrite(f, names, { actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' } });
@@ -498,7 +503,10 @@ export class SupplyService {
     } catch { /* best effort */ }
   }
 
-  private shimCmd(): ShimCommand { return this.d.shim ?? { command: process.env.CORTEXTRACE_CLI_NODE ?? 'node', args: [process.env.CORTEXTRACE_CLI ?? resolve(import.meta.dirname, '..', 'cli.ts')] }; }
+  private shimCmd(): ShimCommand {
+    if (!this.d.shim) throw new Error('MCP config rewriting is unavailable: this build ships no Cortextrace CLI for the shim (set CORTEXTRACE_CLI to a cli.ts to enable it)');
+    return this.d.shim;
+  }
 
   /** Routes the named servers of one config file through the shim (backup first, audited). */
   rewrite(file: string, names: Set<string> | null, ctx: ChangeContext) {
@@ -519,7 +527,8 @@ export class SupplyService {
     checkChange(ctx, ['remove the MCP shim from an agent config']);
     const real = file.split('#')[0]!;
     const cf = configFiles(this.d.home, []).find((c) => c.file === real);
-    const res = rewriteConfig(real, cf?.paths ?? [['mcpServers'], ['servers']], names, this.shimCmd(), join(this.d.dataDir, 'mcp-backups'), cf?.client ?? 'unknown', 'restore');
+    // restore only unwraps (the original command is stored after `--`), so it works even when this build has no shim
+    const res = rewriteConfig(real, cf?.paths ?? [['mcpServers'], ['servers']], names, this.d.shim ?? { command: '', args: [] }, join(this.d.dataDir, 'mcp-backups'), cf?.client ?? 'unknown', 'restore');
     if (res.wrapped.length) {
       this.kvSet('mcp.rewritten', this.kvGet<{ file: string; name: string }[]>('mcp.rewritten', []).filter((r) => !(r.file === real && res.wrapped.includes(r.name))));
       this.d.audit({ actor: ctx.actor, action: 'mcp.config_restored', category: 'protection', target: real, after: { restored: res.wrapped, backup: res.backup }, reason: ctx.reason ?? null });

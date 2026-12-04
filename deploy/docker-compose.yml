@@ -1,0 +1,71 @@
+# CorteXtrace fleet server for small installs (single node, up to about 2,000 devices): server + Postgres 16.
+#
+#   1. cp -r deploy/secrets.example deploy/secrets && fill the files (see deploy/secrets.example/README)
+#   2. cp deploy/config.example.yaml deploy/config.yaml     (set public_url and hostnames)
+#   3. docker compose -f deploy/docker-compose.yml up -d
+#
+# Secure by default: there are NO default passwords or keys (compose refuses to start when they are missing), the
+# server only speaks TLS 1.3, containers run as non-root with a read-only root filesystem and no capabilities, the
+# database is on a private network and publishes no port.
+name: cortextrace
+
+services:
+  server:
+    image: ${CORTEXTRACE_IMAGE:-cortextrace/server:2.0.0}
+    build: { context: .., dockerfile: deploy/Dockerfile.server }
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      # required, from the secrets directory: never written into this file or the image (server/main.ts reads the files)
+      CORTEXTRACE_SERVER_KEK_FILE: /run/secrets/server_kek
+      CORTEXTRACE_POSTGRES_URL_FILE: /run/secrets/postgres_url
+    secrets: [server_kek, postgres_url]
+    ports:
+      - "${CORTEXTRACE_PORT:-8443}:8443"
+    volumes:
+      - ./config.yaml:/etc/cortextrace/config.yaml:ro
+      - server-data:/data
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    networks: [frontend, backend]
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ct_owner
+      POSTGRES_DB: cortextrace
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    read_only: true
+    tmpfs: [/tmp, /run/postgresql]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]   # what the official image needs to initialise its data directory
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ct_owner -d cortextrace"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [backend]
+
+secrets:
+  server_kek: { file: ./secrets/server_kek }
+  postgres_url: { file: ./secrets/postgres_url }
+  postgres_password: { file: ./secrets/postgres_password }
+
+volumes:
+  server-data: {}
+  db-data: {}
+
+networks:
+  frontend: {}
+  # internal: no route to the outside, the database is unreachable from anywhere but the server
+  backend: { internal: true }

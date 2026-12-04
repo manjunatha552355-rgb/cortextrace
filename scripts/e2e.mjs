@@ -20,11 +20,13 @@ const agentHome = mkdtempSync(join(tmpdir(), 'ct-e2e-agents-'));
 const realConfigs = ['.claude/settings.json', '.cursor/hooks.json', '.codex/hooks.json', '.codex/config.toml', '.gemini/settings.json'].map((p) => join(homedir(), p));
 const snapshot = () => realConfigs.map((f) => (existsSync(f) ? readFileSync(f, 'utf8') : null));
 const before = snapshot();
-const env = { ...process.env, CORTEXTRACE_HOME: home, CORTEXTRACE_AGENT_HOME: agentHome, CORTEXTRACE_E2E_DIR: shots, CORTEXTRACE_E2E_WAIT: '2200', ...(process.env.E2E_APP ? { CORTEXTRACE_ALLOW_E2E_IN_PACKAGED: '1' } : {}) };
+const env = { ...process.env, CORTEXTRACE_HOME: home, CORTEXTRACE_AGENT_HOME: agentHome, CORTEXTRACE_E2E_DIR: shots, ...(process.env.E2E_APP ? { CORTEXTRACE_ALLOW_E2E_IN_PACKAGED: '1' } : {}) };
 delete env.ELECTRON_RUN_AS_NODE;
 // E2E_APP runs an installed/packaged binary instead of the source checkout.
 // Headless Linux (xvfb) has no GPU; page capture fails with UnknownVizError unless GPU compositing is off.
 const gpuArgs = process.platform === 'linux' ? ['--disable-gpu'] : [];
+// Phase timestamps: tell slow app start, slow app run, slow process exit and slow post-checks apart.
+const T0 = Date.now(); const lap = (m) => console.log(`[e2e +${((Date.now() - T0) / 1000).toFixed(1)} s] ${m}`);
 const app = process.env.E2E_APP ? spawn(process.env.E2E_APP, gpuArgs, { env, stdio: 'inherit' }) : spawn(electron, [root, ...gpuArgs], { env, stdio: 'inherit' });
 const exited = new Promise((r) => app.on('exit', r));
 
@@ -38,6 +40,7 @@ const { simulate, httpSink } = await import(pathToFileURL(join(root, 'src/synthe
 const tokens = JSON.parse(readFileSync(join(home, 'tokens.json'), 'utf8'));
 const sent = await simulate(httpSink(base, `http://127.0.0.1:${apiPort + 1}`, tokens.ingest), { agents: 12, eventsPerMinute: 3000, suspiciousRatio: 0.05, durationSec: 6 });
 console.log(`synthetic actions sent: ${sent}`);
+lap('api up, synthetic load sent');
 // M1: a v2 SDK event on /api/v2 (decision must be ignored), and a control route that must be refused over HTTP.
 const v2 = await fetch(`${base}/api/v2/events`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify([{ event_version: 2, event_type: 'command_execution', agent_type: 'sdk-agent', session_id: 'e2e-v2', payload: { command: 'git status' }, decision: 'allow' }]) });
 const control = await fetch(`${base}/api/v2/control/alerts/00000000-0000-4000-8000-000000000000/acknowledge`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.api}` }, body: '{}' });
@@ -54,6 +57,7 @@ if (code === 'timeout') {
   const log = existsSync(join(shots, 'progress.log')) ? readFileSync(join(shots, 'progress.log'), 'utf8').trim().split('\n').slice(-8).join('\n  ') : '(no progress log)';
   throw new Error(`app did not finish e2e run; last steps:\n  ${log}`);
 }
+lap('app process exited');
 const report = JSON.parse(readFileSync(join(shots, 'report.json'), 'utf8'));
 const failures = [];
 // Regression: an uncaught main-process error (e.g. using the store after shutdown) must fail the run, not hide behind a dialog.
@@ -63,9 +67,13 @@ if (report.errors.length) failures.push(`renderer errors:\n  ${report.errors.joi
 for (const r of report.results) {
   if (!r.sidebar || !r.title) failures.push(`page ${r.page} did not render the dashboard shell`);
   if (r.text < 20) failures.push(`page ${r.page} rendered almost no content (${r.text} chars)`);
+  if (r.ready === false) failures.push(`page ${r.page} never finished rendering (still loading or empty after ${r.ms} ms)`);
+  for (const v of (r.a11y ?? []).filter((x) => x.impact === 'serious')) failures.push(`a11y ${r.page}: ${v.rule} ${v.target}: ${v.message}`);
 }
 if (!existsSync(join(shots, '99-session-detail.png'))) failures.push('session detail not captured');
+if (!existsSync(join(shots, '00-window-minimized.png'))) failures.push('capture failed while the window was minimized (occlusion)');
 if (snapshot().some((s, i) => s !== before[i])) failures.push('e2e modified a real agent config under the user home directory');
+lap('report and agent-config checks done');
 if (v2.status !== 200) failures.push(`v2 ingest returned ${v2.status}`);
 if (control.status !== 403) failures.push(`control route over HTTP returned ${control.status}, expected 403`);
 if (!report.results.some((r) => r.page === 'audit' && r.text >= 20)) failures.push('audit page did not render');
@@ -75,6 +83,7 @@ for (const [verdict, decision] of wantGate) {
   const g = (report.gate ?? []).find((x) => x.verdict === verdict);
   if (!g || !g.modal || g.decision !== decision || g.decided_by !== 'user') failures.push(`gate modal ${verdict}: ${JSON.stringify(g)}`);
 }
+if (!report.bulk?.bar || !report.bulk.approved) failures.push('bulk approve of identical low-risk requests failed: ' + JSON.stringify(report.bulk));
 if (!report.killed) failures.push('"Deny and kill session" did not kill the session');
 if (!existsSync(join(shots, '98-gate-modal.png'))) failures.push('gate modal not captured');
 {
@@ -92,5 +101,8 @@ if (!existsSync(join(shots, '98-gate-modal.png'))) failures.push('gate modal not
   store.close();
 }
 console.log(`screenshots: ${shots}`);
+lap('store and audit-chain checks done');
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
+const slow = [...report.results].sort((x, y) => (y.ms ?? 0) - (x.ms ?? 0)).slice(0, 5).map((r) => `${r.page} ${r.ms} ms`).join(", ");
+console.log(`slowest pages to render: ${slow}`);
 console.log(`e2e ok: ${report.results.length} pages rendered without renderer errors`);

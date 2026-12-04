@@ -1,52 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ShimCore, parseStrict, lineReader, type ShimBackend, type Out } from '../src/supply/shim.ts';
+import { ShimCore, parseStrict, lineReader } from '../src/supply/shim.ts';
+import { TOOLS, req, res, server, pump, backend, handshake } from './wsb-shim-kit.ts';
 import { MAX_MESSAGE_BYTES, canonicalManifest, manifestHash } from '../src/supply/mcp.ts';
-
-const TOOLS = [{ name: 'read', description: 'Reads a file.', inputSchema: { type: 'object', properties: { path: { type: 'string' } } } }];
-const req = (id: number | string, method: string, params?: unknown) => JSON.stringify({ jsonrpc: '2.0', id, method, ...(params ? { params } : {}) });
-const res = (id: number | string, result: unknown) => JSON.stringify({ jsonrpc: '2.0', id, result });
-
-/** A scripted in-memory MCP server: answers initialize and the three list calls. */
-function server(tools = TOOLS) {
-  return (line: string): string[] => {
-    const m = JSON.parse(line);
-    if (m.method === 'initialize') return [res(m.id, { protocolVersion: '2025-03-26', serverInfo: { name: 's', version: '1.0.0' }, capabilities: { tools: {}, prompts: {} } })];
-    if (m.method === 'tools/list') return [res(m.id, { tools })];
-    if (m.method === 'prompts/list') return [res(m.id, { prompts: [] })];
-    if (m.method === 'tools/call') return [res(m.id, { content: [{ type: 'text', text: 'ok' }] })];
-    return [];
-  };
-}
-
-/** Drives the core with a scripted server until both sides are quiet. */
-async function pump(core: ShimCore, srv: (l: string) => string[], line: string): Promise<string[]> {
-  const toClient: string[] = [];
-  const queue: { side: 'c' | 's'; l: string }[] = [{ side: 'c', l: line }];
-  while (queue.length) {
-    const { side, l } = queue.shift()!;
-    const o: Out = side === 'c' ? await core.fromClient(l) : await core.fromServer(l);
-    toClient.push(...o.toClient);
-    for (const s of o.toServer) for (const back of srv(s)) queue.push({ side: 's', l: back });
-  }
-  return toClient;
-}
-
-function backend(over: Partial<ShimBackend> & { pinned?: string | null; action?: 'run' | 'warn' | 'block' } = {}) {
-  const log = { gate: 0, manifest: 0, results: [] as string[] };
-  const b: ShimBackend = {
-    hello: async () => ({ action: over.action ?? 'run', reason: 'r', status: 'allowed', pinned: over.pinned ?? null, blocked_manifest: false }),
-    manifest: over.manifest ?? (async () => { log.manifest++; return { allow: true, reason: 'ok', state: 'pinned' }; }),
-    gate: over.gate ?? (async () => { log.gate++; return { decision: 'allow', reason: 'ok' }; }),
-    result: (r) => { log.results.push(r.text); },
-  };
-  return { b, log };
-}
-
-async function handshake(core: ShimCore, srv: (l: string) => string[]) {
-  await pump(core, srv, req(1, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'c', version: '1' } }));
-  return pump(core, srv, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
-}
 
 test('shim: strict JSON-RPC validation, size cap, no batches', () => {
   assert.equal(parseStrict('{bad').ok, false);
@@ -106,19 +62,14 @@ test('item 9: blocked server answers every call with an error; gate denial block
   assert.match(JSON.parse(r2[0]!).error.message, /policy says no/);
 });
 
-test('item 9: shim adds under 3 ms p95 per tools/call (gate decision time excluded)', async () => {
+// The 3 ms p95 shim budget is measured in tests/perf/budgets.bench.ts (npm run bench:budgets), not in the parallel suite (INT-1).
+test('item 9: tools/call passes through the shim (allowed gate)', async () => {
   const { b } = backend();
   const core = new ShimCore(b); await core.start();
   const srv = server();
   await handshake(core, srv);
-  for (let i = 0; i < 200; i++) await pump(core, srv, req(`w${i}`, 'tools/call', { name: 'read', arguments: { path: '/a' } }));
-  const times: number[] = [];
-  for (let i = 0; i < 1000; i++) {
-    const t0 = performance.now();
-    await pump(core, srv, req(`m${i}`, 'tools/call', { name: 'read', arguments: { path: '/a/b/c', content: 'x'.repeat(2000) } }));
-    times.push(performance.now() - t0);
+  for (let i = 0; i < 50; i++) {
+    const r = await pump(core, srv, req(`m${i}`, 'tools/call', { name: 'read', arguments: { path: '/a/b/c' } }));
+    assert.equal(JSON.parse(r[0]!).result.content[0].text, 'ok');
   }
-  times.sort((a, b) => a - b);
-  const p95 = times[Math.floor(times.length * 0.95)]!;
-  assert.ok(p95 < 3, `p95 ${p95.toFixed(3)} ms`);
 });

@@ -8,8 +8,9 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const b64 = z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/);
 const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/);
 
-// ---------- signed envelope (bundles, commands, approval verdicts, notices) ----------
-export const SIGNED_PAYLOAD_TYPES = ['policy_bundle', 'command', 'approval_verdict'] as const;
+// ---------- signed envelope (bundles, commands, approval verdicts, notices, rule packs, evidence packs) ----------
+// rule_pack and evidence_pack were added by the approved additive contract change WSI-CR1 (docs/V2_DECISIONS.md WSI-18).
+export const SIGNED_PAYLOAD_TYPES = ['policy_bundle', 'command', 'approval_verdict', 'rule_pack', 'evidence_pack'] as const;
 export type SignedPayloadType = (typeof SIGNED_PAYLOAD_TYPES)[number];
 
 /**

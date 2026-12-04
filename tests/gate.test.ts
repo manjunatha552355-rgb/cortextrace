@@ -39,23 +39,15 @@ test('item 1: observe mode (personal default) never blocks, but records what ask
   });
 });
 
-test('item 1: read-only actions decide in under 15 ms p99', async () => {
+// The 15 ms p99 budget is measured in tests/perf/budgets.bench.ts (npm run bench:budgets), not in the parallel suite (INT-1).
+test('item 1: read-only actions are allowed in enforce mode, and so is `ls`', async () => {
   await withEngine(async (e) => {
     e.config.update({ gate: { mode: 'enforce' } });
-    const lat: number[] = [];
-    for (let i = 0; i < 2000; i++) {
-      const t = performance.now();
+    for (let i = 0; i < 200; i++) {
       const r = await e.gate.decide({ kind: 'file_read', target: `/work/repo/src/f${i % 50}.ts`, agent_type: 'claude-code', session_id: 'perf' });
-      lat.push(performance.now() - t);
       assert.equal(r.decision, 'allow');
     }
-    lat.sort((a, b) => a - b);
-    const p99 = lat[Math.floor(lat.length * 0.99)]!;
-    assert.ok(p99 < 15, `p99 ${p99.toFixed(2)} ms`);
-    // and an \`ls\` command
-    const t = performance.now();
     assert.equal((await e.gate.decide({ kind: 'command', target: 'ls -la', agent_type: 'claude-code', session_id: 'perf' })).decision, 'allow');
-    assert.ok(performance.now() - t < 15);
   });
 });
 
