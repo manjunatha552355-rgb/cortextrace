@@ -177,3 +177,34 @@ test('OSV: batch query, page tokens, full records, a missing record is recorded 
     assert.equal((await fx.db.tx(fx.tenants.a, (q) => readFeedStatus(q))).length, 2);
   } finally { await osv.close(); await epss.close(); await fx.close(); }
 });
+
+test('range bounds are exact on both ends: the boundary version is in or out as the source says (start including/excluding, end excluding/including, last_affected)', async () => {
+  const { matchVulns } = await import('../src/sensor/posture.ts');
+  const hit = (range: Record<string, unknown>, version: string) => matchVulns([{ name: 'p', version }], [{ cve_id: 'CVE-1', name: 'p', ranges: [{ introduced: '0', fixed: null, ...range } as never], cvss: 5, epss: 0, kev: false }]).length === 1;
+  // versionStartIncluding 1.0.0 .. versionEndExcluding 2.0.0
+  const a = { introduced: '1.0.0', fixed: '2.0.0' };
+  assert.deepEqual(['0.9.9', '1.0.0', '1.5.0', '1.9.9', '2.0.0'].map((v) => hit(a, v)), [false, true, true, true, false]);
+  // versionStartExcluding 1.0.0 .. versionEndExcluding 2.0.0: 1.0.0 itself is out
+  const b = { introduced: '1.0.0', introduced_exclusive: true, fixed: '2.0.0' };
+  assert.deepEqual(['1.0.0', '1.0.1', '1.9.9', '2.0.0'].map((v) => hit(b, v)), [false, true, true, false]);
+  // versionStartIncluding 1.0.0 .. versionEndIncluding 2.0.0: 2.0.0 itself is in, 2.0.1 out
+  const c = { introduced: '1.0.0', fixed: null, last_affected: '2.0.0' };
+  assert.deepEqual(['0.9.9', '1.0.0', '2.0.0', '2.0.1'].map((v) => hit(c, v)), [false, true, true, false]);
+  // versionStartExcluding 1.0.0 .. versionEndIncluding 2.0.0: both boundaries are the other way round
+  const d = { introduced: '1.0.0', introduced_exclusive: true, fixed: null, last_affected: '2.0.0' };
+  assert.deepEqual(['1.0.0', '1.0.1', '2.0.0', '2.0.1'].map((v) => hit(d, v)), [false, true, true, false]);
+  // open end after an exclusive start: everything above the start
+  assert.deepEqual(['1.0.0', '1.0.1', '9.0'].map((v) => hit({ introduced: '1.0.0', introduced_exclusive: true }, v)), [false, true, true]);
+  // an exact-version CPE is a closed range of one version
+  assert.deepEqual(['2.0', '2.1', '2.2'].map((v) => hit({ introduced: '2.1', last_affected: '2.1' }, v)), [false, true, false]);
+  // and the NVD converter produces exactly those shapes
+  const c2 = { vendor: 'a', product: 'p', inferred: false };
+  const conv = (m: Record<string, string>) => nvdToAdvisories([{ id: 'CVE-1', configurations: [{ nodes: [{ cpeMatch: [{ vulnerable: true, criteria: 'cpe:2.3:a:a:p:*:*:*:*:*:*:*:*', ...m }] }] }] }], c2, 'p')[0]!.ranges[0];
+  assert.deepEqual(conv({ versionStartExcluding: '1.0', versionEndExcluding: '2.0' }), { introduced: '1.0', introduced_exclusive: true, fixed: '2.0' });
+  assert.deepEqual(conv({ versionStartIncluding: '1.0', versionEndIncluding: '2.0' }), { introduced: '1.0', fixed: null, last_affected: '2.0' });
+  assert.deepEqual(conv({ versionStartExcluding: '1.0', versionEndIncluding: '2.0' }), { introduced: '1.0', introduced_exclusive: true, fixed: null, last_affected: '2.0' });
+  assert.deepEqual(conv({ versionStartExcluding: '1.0' }), { introduced: '1.0', introduced_exclusive: true, fixed: null });
+  // the server accepts the exclusive flag in an imported bundle
+  const { advisoryImport } = await import('../src/contracts/fleet-sensor.ts');
+  assert.ok(advisoryImport.safeParse({ advisories: [{ cve_id: 'CVE-1', name: 'p', ranges: [{ introduced: '1', introduced_exclusive: true, fixed: '2' }], cvss: 1, epss: 0, kev: false }], reason: 'x' }).success);
+});

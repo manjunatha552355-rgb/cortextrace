@@ -94,7 +94,7 @@ export function cpeCandidates(s: Pick<Software, 'name'> & { vendor?: string | nu
 
 interface NvdMatch { vulnerable?: boolean; criteria?: string; versionStartIncluding?: string; versionStartExcluding?: string; versionEndIncluding?: string; versionEndExcluding?: string }
 interface NvdCve { id: string; cisaExploitAdd?: string; metrics?: Record<string, { cvssData?: { baseScore?: number } }[]>; configurations?: { nodes?: { cpeMatch?: NvdMatch[] }[] }[] }
-/** NVD CVE records for one vendor and product as advisories named `name`. Exclusive range starts are treated as inclusive (ponytail: one patch version too wide at the start). */
+/** NVD CVE records for one vendor and product as advisories named `name`. */
 export function nvdToAdvisories(cves: NvdCve[], c: { vendor: string; product: string; inferred: boolean }, name: string): Advisory[] {
   const out: Advisory[] = [];
   for (const cve of cves) {
@@ -104,10 +104,11 @@ export function nvdToAdvisories(cves: NvdCve[], c: { vendor: string; product: st
       const p = m.criteria.split(':'); // cpe:2.3:a:vendor:product:version:...
       if (p[2] !== 'a' || p[3] !== c.vendor || p[4] !== c.product) continue;
       const lo = m.versionStartIncluding ?? m.versionStartExcluding ?? '0';
-      if (m.versionEndExcluding) ranges.push({ introduced: lo, fixed: m.versionEndExcluding });
-      else if (m.versionEndIncluding) ranges.push({ introduced: lo, fixed: null, last_affected: m.versionEndIncluding });
+      const ex = m.versionStartIncluding === undefined && m.versionStartExcluding !== undefined ? { introduced_exclusive: true } : {};
+      if (m.versionEndExcluding) ranges.push({ introduced: lo, ...ex, fixed: m.versionEndExcluding });
+      else if (m.versionEndIncluding) ranges.push({ introduced: lo, ...ex, fixed: null, last_affected: m.versionEndIncluding });
       else if (p[5] && p[5] !== '*' && p[5] !== '-') ranges.push({ introduced: p[5], fixed: null, last_affected: p[5] });
-      else ranges.push({ introduced: lo, fixed: null });
+      else ranges.push({ introduced: lo, ...ex, fixed: null });
     }
     if (!ranges.length) continue;
     const metric = (cve.metrics?.cvssMetricV31 ?? cve.metrics?.cvssMetricV30 ?? cve.metrics?.cvssMetricV40 ?? cve.metrics?.cvssMetricV2 ?? [])[0];

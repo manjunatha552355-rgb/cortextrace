@@ -10820,6 +10820,9 @@
                                 "type": "string",
                                 "maxLength": 64
                               },
+                              "introduced_exclusive": {
+                                "type": "boolean"
+                              },
                               "fixed": {
                                 "anyOf": [
                                   {

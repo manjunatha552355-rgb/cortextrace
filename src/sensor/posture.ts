@@ -40,7 +40,7 @@ export function evaluateChecks(os: Os, facts: Facts, cfg: CheckConfig): (CheckRe
 
 // ---------- 72. vulnerability matching ----------
 export interface Software { name: string; version: string | null; ecosystem?: string; kind?: 'app' | 'agent_extension' | 'mcp_package' | 'model_runtime' | 'package'; internet_facing?: boolean; privileged?: boolean }
-export interface Advisory { cve_id: string; name: string; ecosystem?: string; /** [introduced, fixed): fixed null = no fix yet */ ranges: { introduced: string; fixed: string | null; /** inclusive end of the affected range, when the source gives one instead of a fix */ last_affected?: string | null }[]; cvss: number; epss: number; kev: boolean;
+export interface Advisory { cve_id: string; name: string; ecosystem?: string; /** [introduced, fixed): fixed null = no fix yet */ ranges: { introduced: string; /** the start is exclusive (NVD versionStartExcluding): the introduced version itself is not affected */ introduced_exclusive?: boolean; fixed: string | null; /** inclusive end of the affected range, when the source gives one instead of a fix */ last_affected?: string | null }[]; cvss: number; epss: number; kev: boolean;
   /** the product mapping was guessed (vendor not known): matches are `possible`, never `confirmed` */ inferred?: boolean }
 export interface VulnFinding { cve_id: string; software: string; version: string | null; cvss: number; epss: number; kev: boolean; confidence: 'confirmed' | 'possible'; priority: number; badges: ('Exploited' | 'Critical')[]; fixed_version: string | null; remediation: string; status: 'open' }
 
@@ -65,8 +65,9 @@ export function matchVulns(inv: readonly Software[], adv: readonly Advisory[]): 
       const hits = a.ranges.map((r) => {
         if (!s.version || !nums(s.version)) return { match: true, confidence: 'possible' as const, fixed: r.fixed };
         const lo = cmpVersion(s.version, r.introduced);
+        const aboveStart = lo !== null && (r.introduced_exclusive ? lo > 0 : lo >= 0);
         const hi = r.last_affected != null ? cmpVersion(s.version, r.last_affected) : r.fixed === null ? -1 : cmpVersion(s.version, r.fixed);
-        const inRange = lo !== null && hi !== null && lo >= 0 && (r.last_affected != null ? hi <= 0 : hi < 0);
+        const inRange = aboveStart && hi !== null && (r.last_affected != null ? hi <= 0 : hi < 0);
         return { match: inRange, confidence: (a.inferred ? 'possible' : 'confirmed') as 'confirmed' | 'possible', fixed: r.fixed };
       }).find((h) => h.match);
       if (!hits) continue;

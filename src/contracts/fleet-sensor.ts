@@ -132,7 +132,7 @@ export const vulnQuery = z.strictObject({
 export const advisoryImport = z.strictObject({
   advisories: z.array(z.strictObject({
     cve_id: z.string().regex(/^[A-Za-z0-9-]{3,40}$/), name: z.string().min(1).max(200), ecosystem: z.string().max(32).optional(),
-    ranges: z.array(z.strictObject({ introduced: z.string().max(64), fixed: z.string().max(64).nullable(), last_affected: z.string().max(64).nullable().optional() })).min(1).max(20), cvss: z.number().min(0).max(10), epss: z.number().min(0).max(1), kev: z.boolean(), inferred: z.boolean().optional(),
+    ranges: z.array(z.strictObject({ introduced: z.string().max(64), introduced_exclusive: z.boolean().optional(), fixed: z.string().max(64).nullable(), last_affected: z.string().max(64).nullable().optional() })).min(1).max(20), cvss: z.number().min(0).max(10), epss: z.number().min(0).max(1), kev: z.boolean(), inferred: z.boolean().optional(),
   })).max(5000),
   kev_cves: z.array(z.string().regex(/^[A-Za-z0-9-]{3,40}$/)).max(5000).default([]), reason: sensorReason,
 });
