@@ -217,7 +217,7 @@ These need a person, a screen reader or a real display. Record the date, the bui
 
 | Check | Command / steps | Pass when |
 |---|---|---|
-| **Lawyer review of the notice (release blocker)** | give `docs/GOVERNANCE.md` and the notice text (Consent page, Notice versions) to counsel (DPDP Act 2023 and Rules, GDPR if relevant) | written confirmation of the legal basis per tier, the wording, the retention defaults (7 years consent records, 30 days backups) and the 72 hour wipe grace; reviewed text is loaded through the signed bundle. Nothing here is legal advice |
+| Deployer adapts the legal templates (decision LEGAL-1) | read `docs/legal/README.md`, fill the `[BRACKETED]` fields in the templates, set `consent.organisation`, `consent.grievance_contact`, `consent.storage_region` and the retention keys to match | the published notice and the Consent page agree; each deployment's own text is loaded through the signed bundle. The project ships templates only and gives no legal advice |
 | Hindi and Kannada review | native speaker reads the consent screen in `hi` and `kn` (`src/renderer/pages/governance-strings.ts`) | wording approved or corrected |
 | Eighth Schedule languages | supply a notice translation per language in the bundle | each appears in the selector and in the stored version |
 | First run on managed Windows, macOS, Linux | set `consent.device_mode` to `managed`, start the app, watch outbound traffic before clicking | full-window screen, only `consent_given` leaves the device before "I agree", keyboard and screen reader reach every control |
@@ -251,7 +251,7 @@ These need a person, a screen reader or a real display. Record the date, the bui
 | TPM / Secure Enclave device keys | enrol on a TPM machine and a Mac | key not exportable, enrolment succeeds |
 | Windows service, macOS system extension, Linux eBPF signal denial (item 31) | privileged sensor (item 75) installed; kill and unload attempts | each is prevented or raises `protection_disabled`; uninstall without a token fails |
 | Platform signing, notarisation, cosign, SLSA L3 (item 32) | release workflow with real signing services; `cosign verify`, `slsa-verifier verify-artifact`, `spctl -a`, `Get-AuthenticodeSignature`; `npm run sbom` | all verify and the SBOMs are attached |
-| Clock skew and cloned VM (item 17 edge cases) | device clock 10 minutes ahead; clone a VM and run both | skew reported; duplicate concurrent connections flagged (not built) |
+| Clock skew and cloned VM (item 17 edge cases) | device clock 10 minutes ahead; clone a VM and run both | skew reported; the cloned VM is detected as a duplicate certificate (both hosts alternate: quarantined, refused, alerted, audited; proven in `tests/wsc-health.test.ts`). Run it on real VMs to confirm the instance-id and source-address signals |
 
 ## WS-E Integrations (cannot run here: no tenants, accounts, MDM, VMs or cluster)
 

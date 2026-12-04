@@ -341,7 +341,7 @@ export const configSchema = z.object({
     /** where records are stored, shown in the notice */
     storage_region: z.string().max(100).default('This device'),
     languages: z.array(z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/)).min(1).max(30).default(['en']),
-    /** kept after the relationship ends; lawyer to confirm (V2_MANUAL_CHECKS, release blocker) */
+    /** kept after the relationship ends; the deployer sets this to what its law requires (docs/legal/) */
     record_retention_years: z.number().int().min(1).max(30).default(7),
     byod_wipe_grace_h: z.number().int().min(0).max(720).default(72),
     withdraw_rate_limit_min: z.number().int().min(0).max(1440).default(10),

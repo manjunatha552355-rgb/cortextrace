@@ -68,9 +68,28 @@ flowchart LR
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design, [docs/EVENT_SCHEMA.md](docs/EVENT_SCHEMA.md) for the event model and [docs/ADAPTERS.md](docs/ADAPTERS.md) to add an agent.
 
+## Costs
+
+**Everything in the box is free.** Cortextrace is Apache-2.0, non-commercial open source. Building, testing, running, the fleet server, the console, the SDKs, the rule marketplace tooling, releases and CI cost nothing: no licence fee, no account, no telemetry, no paid service is required for anything shipped here.
+
+Some things *can* be bought. None is needed. This table says what happens without each, and what the project uses instead.
+
+| Optional paid item | Without it | Free alternative used |
+|---|---|---|
+| EV or OV code-signing certificate for Windows installers | Windows SmartScreen shows "unknown publisher" the first time; choose More info, Run anyway | Releases carry keyless Sigstore (cosign) signatures, GitHub artifact attestations (SLSA provenance) and `SHA256SUMS`; verify them before running |
+| Microsoft Partner Center driver attestation signing | The optional Windows kernel driver (privileged sensor) only loads on a machine in **test-signing mode**; the app itself runs without it, with user-level monitoring | Test-signing mode in a lab; ETW and user-space collectors in normal use |
+| Apple Developer ID and notarisation | The macOS app is **unsigned**: open it with right-click, Open (see [tools/mac-friend](tools/mac-friend/README-FOR-FRIEND.md)). Endpoint Security and system extensions are unavailable, so macOS uses user-level collectors (`ps`, `lsof`, file watching) and shows advanced protection as unavailable | Ad-hoc local signing for testing, plus the Sigstore and attestation evidence above |
+| Paid identity provider or MDM tenants (Okta, Entra ID, Jamf, Intune, Kandji) | Those connectors stay unconfigured; local sign-in and the other features still work | **Keycloak** in a container for OIDC and SAML testing; the connector code is exercised against fixtures in CI |
+| Paid SIEM, ticketing or chat tenants | Export and alert connectors stay off; the local alert log, JSONL/CSV export and webhooks still work | Generic webhook, syslog and OCSF files; free tiers where you want to try them |
+| Paid CI minutes or build servers | None needed | **GitHub Actions** free runners (Linux, Windows and macOS are free for public repositories) |
+| Paid supply-chain scanners | None needed | **CycloneDX SBOM** (`npm run sbom`), `npm audit`, the licence check, OSV and URLhaus lookups |
+| Lawyer review of the privacy and consent texts | The templates in [docs/legal](docs/legal/README.md) are templates, not legal advice | The deployer adapts them to its own law and configuration (decision LEGAL-1) |
+
+Trying Cortextrace on a Mac with no developer account: [tools/mac-friend](tools/mac-friend/README-FOR-FRIEND.md) is a one-double-click kit that tests everything and builds the unsigned app.
+
 ## Documentation
 
-- [Installation](docs/INSTALL.md) · [Privacy](docs/PRIVACY.md) · [Threat model](docs/THREAT_MODEL.md)
+- [Installation](docs/INSTALL.md) · [Privacy](docs/PRIVACY.md) · [Legal templates](docs/legal/README.md) · [Threat model](docs/THREAT_MODEL.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Event schema](docs/EVENT_SCHEMA.md) · [Detection & risk](docs/DETECTION.md)
 - [Adapters, custom agents & API](docs/ADAPTERS.md) · [Design decisions](docs/DECISIONS.md)
 - [Releasing & code signing](docs/RELEASING.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)

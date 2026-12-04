@@ -6,6 +6,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write      # keyless Sigstore signing and artifact attestations (free)
+  attestations: write
 
 jobs:
   package:
@@ -75,10 +77,31 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
+      # Free supply-chain evidence: CycloneDX SBOM, GitHub artifact attestations (SLSA provenance) and keyless Sigstore
+      # signatures. None of these needs a paid certificate or an account beyond GitHub.
+      - name: SBOM (CycloneDX)
+        run: |
+          npm ci --ignore-scripts
+          npm sbom --sbom-format cyclonedx > artifacts/sbom.cdx.json
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: 'artifacts/*'
+      - uses: sigstore/cosign-installer@v3
+      - name: Keyless Sigstore signatures
+        run: |
+          for f in artifacts/*; do
+            case "$f" in *.sigstore.json) continue;; esac
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}

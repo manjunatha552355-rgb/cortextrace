@@ -1,6 +1,6 @@
 # Governance: consent, escalation, backups and retention (WS-D, items 76 to 79 and 81)
 
-Legal wording, the legal basis per tier and every default retention period are **placeholders pending lawyer review**; see `docs/V2_MANUAL_CHECKS.md` (WS-D). Nothing here is legal advice. Item 80 (audit categories) is reused from `src/storage/audit.ts` and `src/core/governance.ts`, not duplicated.
+Legal wording, the legal basis per tier and every default retention period are **templates**: the deployer adapts them to its jurisdiction (decision LEGAL-1; see [docs/legal/](legal/README.md)). Nothing here is legal advice. Item 80 (audit categories) is reused from `src/storage/audit.ts` and `src/core/governance.ts`, not duplicated.
 
 ## Device modes (`consent.device_mode`)
 | Mode | Behaviour |

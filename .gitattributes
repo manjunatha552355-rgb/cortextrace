@@ -1,1 +1,5 @@
 tests/golden/* text eol=lf
+
+# Mac kit scripts must keep LF line endings or they fail on macOS
+*.command text eol=lf
+tools/mac-friend/*.command text eol=lf

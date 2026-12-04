@@ -35,6 +35,8 @@ The build is reproducible from the lockfile. `scripts/build.mjs` bundles everyth
 
 Without secrets the workflow still produces **unsigned** installers. Label those clearly in release notes.
 
+The publish job always adds free evidence, no secrets needed: a CycloneDX SBOM (`sbom.cdx.json`), GitHub artifact attestations (verify with `gh attestation verify <file> --repo OWNER/REPO`) and keyless Sigstore signatures (`<file>.sigstore.json`; verify with `cosign verify-blob --bundle <file>.sigstore.json --certificate-identity-regexp "https://github.com/OWNER/REPO/" --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>`). A free local macOS test build is described in `tools/mac-friend/README-FOR-FRIEND.md`.
+
 ## Auto-update strategy
 
 Automatic updating is **not enabled** in 0.1.x, on purpose: an updater is a remote code-delivery channel and needs signing in place first. The plan:
