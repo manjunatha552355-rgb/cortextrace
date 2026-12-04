@@ -93,6 +93,17 @@ export function VirtualList<T>({ items, rowHeight = 34, height, columns, header,
   const ref = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState(0);
   const [viewH, setViewH] = useState(600);
+  const [active, setActive] = useState(0);
+  const key = (e: React.KeyboardEvent) => {
+    const n = e.key === 'ArrowDown' ? active + 1 : e.key === 'ArrowUp' ? active - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'PageDown' ? active + 10 : e.key === 'PageUp' ? active - 10 : null;
+    if (e.key === 'Enter' && items[active]) { e.preventDefault(); onSelect?.(items[active]!); return; }
+    if (n == null || !items.length) return;
+    e.preventDefault();
+    const i = Math.max(0, Math.min(items.length - 1, n));
+    setActive(i);
+    const el = ref.current;
+    if (el && (i * rowHeight < el.scrollTop || (i + 1) * rowHeight > el.scrollTop + el.clientHeight)) el.scrollTop = i * rowHeight - el.clientHeight / 2;
+  };
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -106,12 +117,13 @@ export function VirtualList<T>({ items, rowHeight = 34, height, columns, header,
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height, minHeight: 0 }}>
       <div className="vhead" style={style}>{header}</div>
-      <div className="vlist" ref={ref} style={{ flex: 1 }} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="listbox" aria-label="rows">
+      <div className="vlist" ref={ref} style={{ flex: 1 }} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="listbox" aria-label="rows" tabIndex={0} onKeyDown={key}
+        aria-activedescendant={items[active] ? `vrow-${getKey(items[active]!)}` : undefined}>
         <div style={{ height: items.length * rowHeight }} />
         {items.slice(start, end).map((it, i) => {
-          const key = getKey(it);
+          const rowKey = getKey(it);
           return (
-            <div key={key} className="vrow" role="option" aria-selected={selectedKey === key} tabIndex={-1}
+            <div key={rowKey} id={`vrow-${rowKey}`} className={`vrow ${start + i === active ? 'active' : ''}`} role="option" aria-selected={selectedKey === rowKey} tabIndex={-1}
               style={{ ...style, top: (start + i) * rowHeight, height: rowHeight }} onClick={() => onSelect?.(it)}>
               {row(it)}
             </div>

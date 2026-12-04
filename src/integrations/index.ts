@@ -40,6 +40,8 @@ export class Integrations {
   readonly inventory: InventoryService;
   private timers: NodeJS.Timeout[] = [];
   private inflight = new Set<Promise<unknown>>();
+  /** Aborted by stop(): kills commands a background scan is still running, so quitting never waits for them. */
+  private readonly abort = new AbortController();
 
   constructor(engine: Engine) {
     this.engine = engine;
@@ -71,7 +73,7 @@ export class Integrations {
     });
     this.mdm = new MdmService({ db, store: this.store, deps: () => this.deps, now: () => Date.now(), stopped: () => engine.stopped });
     this.inventory = new InventoryService({
-      db, deviceId: engine.deviceId, now: () => Date.now(), probe: () => hostProbe(undefined, engine.home), audit: (a) => engine.audit.append(a),
+      db, deviceId: engine.deviceId, now: () => Date.now(), probe: () => hostProbe(undefined, engine.home, this.abort.signal), audit: (a) => engine.audit.append(a), stopped: () => engine.stopped,
       extra: () => (engine.store.listInventory('mcp_server') as { name?: string; client?: string; config_file?: string }[]).filter((m) => m.name).map((m) => ({ kind: 'mcp_server' as const, name: String(m.name), path: m.config_file ?? null })),
     });
     this.labels = new LabelService({ db, cfg: () => engine.cfg(), now: () => Date.now(), audit: (a) => engine.audit.append(a), fetch: () => this.deps.fetch, credentials: () => this.deps.credentials });
@@ -175,6 +177,7 @@ export class Integrations {
   }
 
   async stop() {
+    this.abort.abort();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     await Promise.allSettled([...this.inflight]);

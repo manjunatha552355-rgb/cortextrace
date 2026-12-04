@@ -17,6 +17,8 @@ export const CHANNELS = [
   'broker.revoke', 'broker.usage', 'broker.choose_ttl', 'broker.scan', 'broker.rawkey_migrate',
   'redaction.test', 'redaction.log', 'redaction.settings', 'redaction.ca', 'redaction.ca_remove', 'exposure.list', 'destination.block', 'detection.mark_expected',
   'egress.status', 'egress.rules', 'egress.rule_add', 'egress.rule_remove', 'egress.proposal', 'egress.enforce', 'egress.blocked', 'egress.request_access',
+  // WS-F: guided onboarding self-test (item 60)
+  'selftest.run', 'export.save',
   // WS-B: MCP and supply chain, injection, classification, git, LLM, identity, threat intel (items 9 to 14, 16, 40, 42, 45)
   'mcp.list', 'mcp.get', 'mcp.set_status', 'mcp.manifest_decide', 'mcp.diff', 'mcp.discover', 'mcp.rewrite', 'mcp.restore',
   'packages.list', 'packages.check',

@@ -33,6 +33,8 @@
     "bench": "node tests/perf/ingest.bench.ts",
     "bench:budgets": "node tests/perf/budgets.bench.ts",
     "e2e": "node scripts/build.mjs && node scripts/e2e.mjs",
+    "build:console": "node scripts/build-console.mjs",
+    "e2e:console": "node scripts/build-console.mjs && node scripts/e2e-console.mjs",
     "icons": "electron scripts/icons.cjs",
     "pack:tool": "node src/marketplace/tool.ts",
     "licenses": "node scripts/licenses.mjs",
