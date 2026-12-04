@@ -100,7 +100,9 @@ const BASE_TENANT_TABLES = [
 ] as const;
 /** WS-C second pass (migration B): SCIM groups, custom roles, break-glass account. */
 const IDENTITY_TENANT_TABLES = ['scim_groups', 'scim_group_members', 'custom_roles', 'break_glass'] as const;
-export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES] as const;
+/** WS-H (decision WSH-24, migration D): endpoint sensor state, findings, rules, advisories, extension decisions and privileged mode. */
+const SENSOR_TENANT_TABLES = ['sensor_state', 'sensor_items', 'sensor_rules', 'sensor_advisories', 'sensor_extension_status', 'sensor_privileged_mode'] as const;
+export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES, ...SENSOR_TENANT_TABLES] as const;
 
 const rls = (t: string) => `
 ALTER TABLE ${t} ALTER COLUMN tenant_id SET DEFAULT current_setting('app.tenant_id', true);
@@ -235,6 +237,19 @@ ${IDENTITY_TENANT_TABLES.map(rls).join('\n')}
   `
 ALTER TABLE signing_keys ALTER COLUMN private_sealed DROP NOT NULL, ADD COLUMN provider text NOT NULL DEFAULT 'local', ADD COLUMN key_ref text;
 `,
+  // ==== WS-H (items 62 to 75, WSH-24), migration D: endpoint sensor tables. Integrator: renumber if other workstreams add migrations. ====
+  `
+-- per device: the latest inventory, health and sensor status the device reported (item 63, 75)
+CREATE TABLE sensor_state (tenant_id text NOT NULL, device_id text NOT NULL, inventory jsonb, health jsonb, sensor jsonb, reported_at bigint NOT NULL, PRIMARY KEY (tenant_id, device_id));
+-- findings per device and kind (check, dlp, incident, quarantine, vuln, extension, mail): one row per key, newest wins
+CREATE TABLE sensor_items (tenant_id text NOT NULL, device_id text NOT NULL, kind text NOT NULL, key text NOT NULL, ts bigint NOT NULL, data jsonb NOT NULL, PRIMARY KEY (tenant_id, device_id, kind, key));
+CREATE INDEX sensor_items_kind_ts ON sensor_items (tenant_id, kind, ts DESC);
+CREATE TABLE sensor_rules (tenant_id text NOT NULL, rule_id text NOT NULL, kind text NOT NULL, body jsonb NOT NULL, created_by text NOT NULL, created_at bigint NOT NULL, updated_at bigint NOT NULL, deleted_at bigint, PRIMARY KEY (tenant_id, rule_id));
+CREATE TABLE sensor_advisories (tenant_id text NOT NULL, cve_id text NOT NULL, name text NOT NULL, data jsonb NOT NULL, PRIMARY KEY (tenant_id, cve_id, name));
+CREATE TABLE sensor_extension_status (tenant_id text NOT NULL, extension_id text NOT NULL, status text NOT NULL, reason text NOT NULL, set_by text NOT NULL, set_at bigint NOT NULL, PRIMARY KEY (tenant_id, extension_id));
+CREATE TABLE sensor_privileged_mode (tenant_id text NOT NULL, group_id text NOT NULL, enabled boolean NOT NULL, capabilities jsonb NOT NULL, notice_version text NOT NULL, updated_by text NOT NULL, updated_at bigint NOT NULL, PRIMARY KEY (tenant_id, group_id));
+${SENSOR_TENANT_TABLES.map(rls).join('\n')}
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -252,4 +267,6 @@ DELETE FROM ct_migrations WHERE id = 4;`,
   `UPDATE signing_keys SET private_sealed = '' WHERE private_sealed IS NULL;
 ALTER TABLE signing_keys ALTER COLUMN private_sealed SET NOT NULL, DROP COLUMN IF EXISTS provider, DROP COLUMN IF EXISTS key_ref;
 DELETE FROM ct_migrations WHERE id = 5;`,
+  `DROP TABLE IF EXISTS ${SENSOR_TENANT_TABLES.join(', ')};
+DELETE FROM ct_migrations WHERE id = 6;`,
 ];

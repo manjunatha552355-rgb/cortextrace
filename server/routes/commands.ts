@@ -57,7 +57,7 @@ async function queueMessages(q: Q, tenancy: Tenancy, tenantId: string, row: Reco
   }
 }
 
-async function createCommand(ctx: Ctx, sel: Record<string, any>, b: Record<string, any>) {
+export async function createCommand(ctx: Ctx, sel: Record<string, any>, b: Record<string, any>) {
   const p = ctx.principal;
   if (p.kind !== 'user' && p.kind !== 'api_key') throw new ApiError(403, 'forbidden', 'not allowed');
   const cfg = await ctx.store.getSettings();

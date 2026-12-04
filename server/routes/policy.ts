@@ -16,6 +16,7 @@ import { touchDevice } from './devices.ts';
 import { cohortFor, scopeDevices, startRollout, bundleView, rollbackTo, type RolloutDoc } from '../rollout.ts';
 import type { GatePolicy } from '../../src/gate/policy.ts';
 import type { Q } from '../db.ts';
+import { sensorBundleParts } from './sensor.ts';
 import type { ClickHouseEvents } from '../storage/clickhouse-event-store.ts';
 
 const refuse = (e: unknown): never => {
@@ -197,12 +198,13 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
       const pols = await currentPolicies(ctx.q);
       const seq = Number((await ctx.q<{ n: number }>('SELECT COALESCE(MAX(sequence), 0) + 1 AS n FROM bundles WHERE scope_type = $1 AND scope_id = $2', [b.scope.type, b.scope.id]))[0]!.n);
       const cfg = await ctx.store.getSettings();
+      const sensorParts = await sensorBundleParts(ctx.q, b.scope, now);
       const bundleBody = {
         apiVersion: 'cortextrace.io/v2' as const, kind: 'PolicyBundle' as const, bundle_id: 'pending', tenant_id: ctx.principal.tenant_id, sequence: seq, scope: b.scope, priority: b.priority,
         created_at: now, created_by: ctx.principal.id, expires_at: null, min_engine_version: '2.0.0',
         policies: pols.map((p) => ({ policy_id: p.policy.metadata.id, version: p.version, sha256: yamlSha256(p.yaml), yaml: p.yaml })),
-        settings: { values: { gate: cfg.gate, approvals: cfg.approvals, kill: cfg.kill, policy: { require_signature: true } }, locked: ['gate.mode', 'approvals.self_approval', 'policy.require_signature'] },
-        notice: null, privileged_mode: null, sections: {},
+        settings: { values: { gate: cfg.gate, approvals: cfg.approvals, kill: cfg.kill, policy: { require_signature: true }, ...sensorParts.settings }, locked: ['gate.mode', 'approvals.self_approval', 'policy.require_signature', ...sensorParts.locked] },
+        notice: null, privileged_mode: sensorParts.privileged_mode, sections: sensorParts.sections,
       };
       // the bundle id is derived from the signed content so it is stable and content-addressed; sequence is part of the content
       const bundle = policyBundleSchema.parse({ ...bundleBody, bundle_id: `b_${envelopeSha256(bundleBody).slice(0, 20)}` });

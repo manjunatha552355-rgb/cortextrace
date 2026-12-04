@@ -61,6 +61,15 @@ export const serverConfigSchema = z.strictObject({
     /** WebAuthn relying party id (the console's host name) and origin */
     rp_id: z.string().min(1).default('localhost'), origin: z.string().min(1).default('https://localhost:8443'),
   }).prefault({}),
+  /** item 72: feeds the server pulls itself; off by default so nothing leaves an air-gapped install */
+  vulnerability_feeds: z.strictObject({
+    kev: z.strictObject({ enabled: z.boolean().default(false), url: z.url({ protocol: /^https$/ }).default('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json') }).prefault({}),
+    /** NVD 2.0 by CPE mapped from the device inventory; an API key (read from this environment variable) raises the rate limit from 5 to 50 requests per 30 s */
+    nvd: z.strictObject({ enabled: z.boolean().default(false), url: z.url({ protocol: /^https$/ }).default('https://services.nvd.nist.gov'), api_key_env: z.string().regex(/^[A-Z][A-Z0-9_]*$/).nullable().default(null) }).prefault({}),
+    /** OSV by ecosystem and package for the packages devices report (PyPI, npm) */
+    osv: z.strictObject({ enabled: z.boolean().default(false), url: z.url({ protocol: /^https$/ }).default('https://api.osv.dev') }).prefault({}),
+    epss: z.strictObject({ enabled: z.boolean().default(false), url: z.url({ protocol: /^https$/ }).default('https://api.first.org/data/v1/epss') }).prefault({}),
+  }).prefault({}),
   /** the web console (console/), served as static files under /console/ from the build output */
   console: z.strictObject({ enabled: z.boolean().default(true), dir: z.string().default('dist/console') }).prefault({}),
   session: z.strictObject({
