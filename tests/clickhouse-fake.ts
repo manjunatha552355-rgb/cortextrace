@@ -10,6 +10,8 @@ export interface FakeClickHouse {
   url: string; rows: Row[]; ddl: string[]; log: { sql: string; params: Record<string, string>; user: string | undefined; url: string }[];
   /** day partitions (YYYYMMDD) that hold rows */
   partitions(): string[];
+  /** closes the connection of the next `n` requests without answering (a pooled connection the server dropped while idle) */
+  dropNext(n: number): void;
   close(): Promise<void>;
 }
 
@@ -58,7 +60,7 @@ function predicate(cond: string, params: Record<string, any>): (r: Row) => boole
 }
 
 export async function fakeClickHouse(o: { user?: string; password?: string } = {}): Promise<FakeClickHouse> {
-  const state = { rows: [] as Row[], tables: new Set<string>(), ddl: [] as string[], log: [] as FakeClickHouse['log'] };
+  const state = { drop: 0, rows: [] as Row[], tables: new Set<string>(), ddl: [] as string[], log: [] as FakeClickHouse['log'] };
 
   function run(sql: string, params: Record<string, any>, body: string, quote64: boolean): string {
     const s = sql.trim();
@@ -142,6 +144,7 @@ export async function fakeClickHouse(o: { user?: string; password?: string } = {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', async () => {
+      if (state.drop > 0) { state.drop--; req.socket.destroy(); return; }
       const send = (code: number, text: string) => res.writeHead(code, { 'content-type': 'text/plain' }).end(text);
       try {
         const u = new URL(req.url!, 'http://x');
@@ -171,6 +174,7 @@ export async function fakeClickHouse(o: { user?: string; password?: string } = {
   const port = (server.address() as { port: number }).port;
   return {
     url: `http://127.0.0.1:${port}`, get rows() { return state.rows; }, get ddl() { return state.ddl; }, get log() { return state.log; },
+    dropNext: (n) => { state.drop = n; },
     partitions: () => [...new Set(state.rows.map((r) => new Date(r.ts).toISOString().slice(0, 10).replaceAll('-', '')))].sort(),
     close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }),
   };

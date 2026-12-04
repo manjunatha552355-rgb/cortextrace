@@ -87,7 +87,19 @@ export function clickhouseEventStore(o: ClickHouseOptions) {
       payload.append('query', sql);
       for (const [k, p] of Object.entries(params)) payload.append(`param_${k}`, paramText(p));
     } else { payload = sql; headers['content-type'] = 'text/plain; charset=utf-8'; }
-    const r = await doFetch(u, { method: 'POST', headers, body: payload, signal: AbortSignal.timeout(60_000) });
+    // A pooled keep-alive connection that the server closed while it sat idle resets on first use (ClickHouse closes idle
+    // connections after a few seconds, so a call that follows a long pause hits one): the request never reached the server.
+    // Retry once on a fresh connection; every statement here is safe to repeat (reads, the retention delete, inserts of ids checked first).
+    const RESET = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET']);
+    let r: Response | undefined;
+    for (let attempt = 0; !r; attempt++) {
+      try { r = await doFetch(u, { method: 'POST', headers, body: payload, signal: AbortSignal.timeout(60_000) }); }
+      catch (e) {
+        const code = (e as { cause?: { code?: string } }).cause?.code;
+        if (attempt === 0 && code && RESET.has(code)) continue;
+        throw new ClickHouseError(0, `ClickHouse unreachable: ${code ?? (e as Error).message}`);
+      }
+    }
     const text = await r.text();
     // the message is ClickHouse's own; the SQL and parameter values are never echoed from here
     if (!r.ok) throw new ClickHouseError(r.status, `ClickHouse ${r.status}: ${text.slice(0, 300)}`);

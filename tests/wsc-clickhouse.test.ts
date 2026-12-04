@@ -309,3 +309,19 @@ test('clickhouse adapter against a real ClickHouse (set CLICKHOUSE_URL; see docs
     await fetch(`${url.replace(/\/$/, '')}/?database=${opts.database}`, { method: 'POST', headers, body: `DROP TABLE IF EXISTS ${table}` });
   }
 });
+
+test('clickhouse adapter: a connection the server dropped while idle is retried once on a fresh one, a second failure is reported', async () => {
+  const ch = await fakeClickHouse();
+  try {
+    const s = clickhouseEventStore({ url: ch.url, tenantId: 't_a', ttlDays: 30 });
+    await s.ensureSchema();
+    await s.appendCounted([ev({ event_id: 'old', timestamp: T0 - 40 * DAY }), ev({ event_id: 'new', timestamp: T0 })]);
+    ch.dropNext(1);
+    await s.deleteExpired(T0 - 30 * DAY, { users: [], devices: [] }); // the first attempt is reset, the retry goes through
+    assert.deepEqual((await s.queryEvents({ limit: 10 })).items.map((e) => e.event_id), ['new']);
+    ch.dropNext(2);
+    await assert.rejects(s.countEvents({}), (e: Error) => /ClickHouse unreachable: (ECONNRESET|UND_ERR_SOCKET|EPIPE)/.test(e.message));
+    ch.dropNext(0);
+    assert.equal(await s.countEvents({}), 1, 'and it recovers');
+  } finally { await ch.close(); }
+});
