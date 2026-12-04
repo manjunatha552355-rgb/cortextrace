@@ -469,23 +469,34 @@ export class Engine extends EventEmitter {
     for (const x of r.findings) this.enqueue({ event_type: 'integrity_failed', source: 'engine', agent_type: 'cortextrace', adapter_id: 'cortextrace', session_id: null, severity: 'CRITICAL', payload: { component: x.component.slice(0, 64), expected_sha256: x.expected && /^[0-9a-f]{64}$/.test(x.expected) ? x.expected : null, actual_sha256: x.actual && /^[0-9a-f]{64}$/.test(x.actual) ? x.actual : null, detail: x.detail } } as never);
   }
 
-  async stop() {
+  async stop(onStep: (step: string) => void = () => {}) {
+    // Each step reports its duration, so a slow shutdown names its cause (the app bounds the whole stop at 15 s).
+    let t0 = Date.now();
+    const done = (name: string) => { const now = Date.now(); onStep(`engine ${name} ${now - t0} ms`); t0 = now; };
     this.stopped = true;
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
     this.gate.shutdown();
     await new Promise((r) => setImmediate(r));
+    done('gate');
     this.fleetLink?.stop();
     this.selfIntegrity?.stop();
+    done('fleet+integrity');
     // Leases end with the engine: dynamic credentials are revoked at the vault (bounded: a slow vault cannot hold shutdown).
     await Promise.race([this.hub.shutdown().catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]);
+    done('hub');
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.supervisor?.stop();
+    done('supervisor');
     await this.connectors.stop();
+    done('connectors');
     if (this.flushTimer) clearTimeout(this.flushTimer);
     await this.flush();
+    done('flush');
     try { this.audit.anchor(); } catch (e) { this.log.warn('audit', 'final anchor failed', { error: (e as Error).message }); }
+    done('anchor');
     this.store.close();
+    done('store');
   }
 
   // ---------- ingest ----------

@@ -116,14 +116,17 @@ export async function startRuntime(opts: EngineOptions): Promise<Runtime> {
     async stop(onStep: (step: string) => void = () => {}) {
       // A listener whose close() waits on a connection closeAllConnections() does not track (an upgraded CONNECT tunnel,
       // a held long-poll) must not keep the app from quitting: each gets at most 5 s, and overruns are logged.
-      const closeOne = (name: string, s: Server | null) => s && Promise.race([
-        new Promise<void>((r) => { s.closeAllConnections(); s.close(() => r()); }).then(() => onStep(`${name} closed`)),
-        new Promise<void>((r) => setTimeout(r, 5000).unref()).then(() => { onStep(`${name} close timed out`); engine.log.warn('runtime', `${name} listener did not close within 5 s`); }),
-      ]);
+      // The timer is cleared when the close wins, so a clean close is never also logged as timed out.
+      const closeOne = (name: string, s: Server | null) => s && new Promise<void>((done) => {
+        const timer = setTimeout(() => { onStep(`${name} close timed out`); engine.log.warn('runtime', `${name} listener did not close within 5 s`); done(); }, 5000);
+        timer.unref();
+        s.closeAllConnections();
+        s.close(() => { clearTimeout(timer); onStep(`${name} closed`); done(); });
+      });
       await Promise.all([closeOne('api', api), closeOne('socket', socket), closeOne('otlp', otlp), closeOne('proxy', proxy)]);
       removeControlToken();
       process.off('exit', removeControlToken);
-      await engine.stop();
+      await engine.stop(onStep);
       onStep('engine stopped');
     },
   };
