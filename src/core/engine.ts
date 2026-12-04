@@ -7,6 +7,8 @@ import { execFileSync } from 'node:child_process';
 import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, internalHostAllowed, SYSTEM_CHANGE, type Config, type ChangeContext, type ReportSchedule } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
+import { ComplianceService } from '../compliance/service.ts';
+import { MarketplaceService } from '../marketplace/service.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
 import { killTree } from '../gate/kill.ts';
 import { startFleetLink, fleetDir } from '../fleet/link.ts';
@@ -176,6 +178,8 @@ export class Engine extends EventEmitter {
   readonly adv: Advanced;
   readonly alerts: AlertManager;
   readonly policies: PolicyStore;
+  readonly compliance: ComplianceService;
+  readonly marketplace: MarketplaceService;
   readonly gate: Gate;
   readonly egress: EgressPolicy;
   /** WS-B: MCP inventory and shim, package checks, injection taint, classification, git, LLM, identity, threat intel */
@@ -275,6 +279,8 @@ export class Engine extends EventEmitter {
     this.policies.onIntegrityProblem = (m) => this.raiseSystemAlert('policy.integrity', 'Gate policy failed its integrity check', m);
     this.policies.reload();
     this.gate = this.makeGate(); // closures reach alerts/audit lazily
+    this.marketplace = new MarketplaceService(this);
+    this.compliance = new ComplianceService(this, opts.dataDir, () => this.marketplace.activeMappings());
     this.egress = new EgressPolicy(this.store);
     this.proxy = new EgressProxy({
       decide: (sess, host, port, url) => this.egressDecide(sess, host, port, url),
@@ -421,6 +427,7 @@ export class Engine extends EventEmitter {
     every(60_000, () => void this.shipAnchors());
     every(60_000, () => this.runReportSchedules());
     every(24 * 3600_000, () => void this.verifyAudit());
+    every(24 * 3600_000, () => { if (!this.stopped) void this.compliance.snapshotAll().catch((e: Error) => { if (!this.stopped) this.log.warn('compliance', 'daily snapshot failed', { error: e.message }); }); });
     every(this.cfg().monitoring.discovery_interval_ms, () => this.discoverInstalled());
     every(3600_000, () => this.retention());
     every(60_000, () => void this.gov.tick().catch((e) => this.log.error('governance', 'tick failed', { error: (e as Error).message })));
@@ -852,6 +859,8 @@ export class Engine extends EventEmitter {
           executable: agent.executable, first_seen: e.timestamp, last_seen: e.timestamp, trust: 'unknown', installed: false,
           running: e.event_type !== 'agent_stopped' && (e.source !== 'process' || this.isAgentRunning(agent.adapterId)),
         });
+        // agents that report through the SDK or the ingest API get an SDK badge in the Agents screen (item 35)
+        if (e.source === 'api') this.store.db.prepare("UPDATE agents SET meta = json_set(meta, '$.sdk', 1) WHERE agent_id = ?").run(agent.agent_id);
       }
       this.store.insertEvents(events);
       const sessionCounts = new Map<string, { e: AgentEvent; n: number; first: number; last: number }>();

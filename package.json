@@ -36,6 +36,7 @@
     "build:console": "node scripts/build-console.mjs",
     "e2e:console": "node scripts/build-console.mjs && node scripts/e2e-console.mjs",
     "icons": "electron scripts/icons.cjs",
+    "pack:tool": "node src/marketplace/tool.ts",
     "licenses": "node scripts/licenses.mjs",
     "server": "node server/main.ts",
     "sbom": "npm sbom --sbom-format cyclonedx > sbom.cdx.json && npm sbom --sbom-format spdx > sbom.spdx.json",

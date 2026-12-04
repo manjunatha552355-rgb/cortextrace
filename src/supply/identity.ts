@@ -219,4 +219,11 @@ export function verifyWorkload(store: Store, agentType: string, payload: unknown
   const pub = workloadPublicKey(store, agentType);
   return !!pub && verifySignedTable(payload, signatureB64, [pub]);
 }
+/** Signed SDK event batches (item 35): Ed25519 over the exact bytes of `<agent_type>
+<events_json>`. No canonical JSON, so Python and TypeScript sign identical bytes. */
+export function verifyWorkloadBytes(store: Store, agentType: string, bytes: Buffer, signatureB64: string): boolean {
+  const pub = workloadPublicKey(store, agentType);
+  if (!pub) return false;
+  try { return edVerify(null, bytes, createPublicKey({ key: Buffer.from(pub, 'base64'), format: 'der', type: 'spki' }), Buffer.from(signatureB64, 'base64')); } catch { return false; }
+}
 export { dirname, resolve };

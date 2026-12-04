@@ -26,6 +26,21 @@ Checks that cannot run in the development environment (no Docker daemon, no Terr
 
 `npm test` and `npm run e2e` already run on Windows, macOS and Linux in CI (`.github/workflows/ci.yml`).
 
+## WS-I (SDKs, compliance, marketplace)
+
+| Check | Command / steps | Pass when |
+|---|---|---|
+| Python SDK on Python 3.10+ (skipped here if absent) | `node --test tests/ws-i-sdk.test.ts` on a machine with Python 3.10+ | the Python test runs (not skipped) and passes |
+| Pin the project release key (OWNER ACTION: no real key exists in the repository and none may be faked) | On an offline machine run `npm run pack:tool -- keygen <dir>`. Keep the private PEM in your own secret store, never in the repository. Paste only the public `{ key_id, public_key }` into `RELEASE_PUBLISHER_KEY` in `src/marketplace/release-key.ts`. Sign the first index and pack with `pack:tool`. Record the key fingerprint in the release notes | `trustedKeys()` lists "CorteXtrace project" as pinned; an index or pack signed by any other key is refused unless an admin pinned that key; `tests/ws-i-marketplace.test.ts` still passes (it uses a test stand-in, never the real key) |
+| Marketplace over real https | Host a signed index and pack, set `marketplace.source_url`, Refresh index, Install to dry-run, Promote | install works; a tampered copy is refused |
+| Evidence pack opened by an auditor | Generate a full pack, run `cortextrace compliance verify <dir> --key <pub.json>` on another machine | `ok`; editing any file makes it exit 2 |
+| Large pack notification | Generate a 365-day full pack on a busy device | desktop notification "Evidence pack ready" |
+| Screen reader and keyboard pass of Compliance and Marketplace | VoiceOver or NVDA, Tab through cards, tables and dialogs | every control reachable; status read as text (Met, Partial, Gap) |
+| Framework text review | Have counsel or an auditor compare `src/compliance/frameworks.ts` with the current source texts | mappings confirmed or corrected |
+| SDK framework examples (item 35) | On a machine with network access install LangGraph, LlamaIndex, CrewAI, AutoGen, the OpenAI Agents SDK, the Vercel AI SDK and the MCP Python and TypeScript SDKs, wrap one tool each with the SDK `tool` wrapper and run it against a real engine with a deny policy | each example runs, an allowed call returns, a denied call raises `ActionDenied`; add the working examples to `sdk/*/examples` and CI |
+| SDK workload identity with Python (WSI-23) | `pip install cryptography`, run `tests/ws-i-sdk.test.ts` | the Python signing test runs (it returns early without the package) and passes |
+| PyPI and npm publishing (item 35) | Publish `cortextrace` and `@cortextrace/sdk` from `sdk/` with the owner's accounts and trusted publishing | packages install on a clean machine and the examples run |
+| Compliance and Marketplace screens with a screen reader after the M6 guard work | NVDA or VoiceOver: open both pages, delete a pack, remove and promote a marketplace item, pin a key | the confirmation dialog is announced, typed phrase and reason are required, status is read as text |
 ## WS-G: advanced detection
 
 ### Sandbox on Linux (item 39)

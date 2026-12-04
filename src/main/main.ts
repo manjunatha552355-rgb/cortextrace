@@ -16,6 +16,7 @@ import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
 import { actionHash, actionRequestSchema } from '../gate/action.ts';
 import { isTrustedRendererUrl } from './trust.ts';
+import { keyIdOf } from '../core/signed-docs.ts';
 import { CANARY_KINDS } from '../detection/canary.ts';
 import { PROFILES } from '../sandbox/sandbox.ts';
 import { shimCommand } from '../supply/mcp.ts';
@@ -132,6 +133,11 @@ async function boot() {
     }, 500);
   });
 
+  // a large evidence pack is built in the background: tell the person when it is ready (item 29)
+  rt.engine.on('compliance.pack', (m: { pack_id: string; status: string }) => {
+    if (m.status === 'ready') showNotification({ title: 'Evidence pack ready', body: 'Your compliance evidence pack finished generating.', silent: true }, () => { showWindow(); win?.webContents.send('navigate', { page: 'compliance' }); });
+  });
+
   const startHidden = process.argv.includes('--hidden');
   if (!startHidden) createWindow();
   for (const err of rt.errors) rt.engine.log.warn('startup', err);
@@ -213,7 +219,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await shot('00-window-minimized');
   w.restore();
   progress('minimized capture ok');
-  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors,canaries,sandbox,usage,behaviour,browser,updates').split(',');
+  const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors,canaries,sandbox,usage,behaviour,browser,updates,compliance,marketplace').split(',');
   await wait(2500);
   await shot('00-onboarding');
   progress('onboarding captured');
@@ -282,13 +288,20 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   // Bulk approval (items 3, 56): two identical LOW access requests, selected with the keyboard (x, j, x), approved from the bulk bar.
   const bulkReq = { kind: 'network' as const, target: 'https://e2e-bulk.example/x', agent_type: 'sdk-agent', session_id: 'e2e-gate' };
   const bulkIds = [engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id, engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id];
-  await wait(3500); // the inbox polls every 3 s
-  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))`);
-  await wait(250); // let React re-render between keys, as a person would
-  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }))`);
-  await wait(250); // let React re-render between keys, as a person would
-  await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true }))`);
-  await wait(250); // let React re-render between keys, as a person would
+  // Wait for conditions, never fixed sleeps: both request cards rendered (the inbox polls every 3 s), then each key
+  // only after the previous one took effect, then the bulk bar enabled. A step that never happens fails the run.
+  const until = async (js: string, max = 15_000) => { for (const t0 = Date.now(); Date.now() - t0 < max; await wait(100)) if (await w.webContents.executeJavaScript(js)) return true; return false; };
+  const checkedCount = `document.querySelectorAll('.inbox-check:checked').length`;
+  const focused = `(Array.prototype.indexOf.call(document.querySelectorAll('.inbox-card'), document.querySelector('.inbox-card[aria-current=true]')))`;
+  await until(`document.querySelectorAll('.inbox-check[aria-label*="e2e-bulk.example"]').length >= 2`);
+  for (const key of ['x', 'j', 'x']) {
+    const before = Number(await w.webContents.executeJavaScript(checkedCount));
+    const focusedBefore = Number(await w.webContents.executeJavaScript(focused));
+    await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`);
+    // x checks the focused card (count goes up); j moves the focus to the next card
+    await until(key === 'x' ? `${checkedCount} > ${before}` : `${focused} !== ${focusedBefore}`, 5000);
+  }
+  await until(`!!document.querySelector('[data-testid=inbox-bulk-approve]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`, 5000);
   const bulkBar = await w.webContents.executeJavaScript(`!!document.querySelector('[data-testid=inbox-bulk-bar]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`);
   if (bulkBar) await w.webContents.executeJavaScript(`document.querySelector('[data-testid=inbox-bulk-approve]').click()`);
   for (let i = 0; i < 30 && bulkBar && !bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved'); i++) await wait(100);
@@ -459,6 +472,20 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'policy.remove': z.object({ policy_id: s, reason }),
   'policy.dryrun': z.object({ policy_id: s, days: z.number().int().min(1).max(30).optional() }),
   'session.kill': z.object({ session_id: s, reason: z.string().min(1).max(2000), confirm: z.literal(true) }),
+  'compliance.frameworks': none,
+  'compliance.status': z.object({ framework: z.string().regex(/^[a-z0-9_]{2,32}$/), from: n.optional(), to: n.optional() }),
+  'compliance.generate': z.object({ framework: z.string().regex(/^[a-z0-9_]{2,32}$/), from: n, to: n, mode: z.enum(['summary', 'full']), identify_users: z.boolean().optional(), reason }),
+  'compliance.packs': z.object({ framework: s.optional() }),
+  'compliance.pack_export': z.object({ pack_id: z.string().regex(/^ep-[0-9a-f-]{36}$/) }),
+  'compliance.pack_remove': z.object({ pack_id: z.string().regex(/^ep-[0-9a-f-]{36}$/), reason }),
+  'marketplace.catalog': z.object({ search: z.string().max(200).optional(), type: z.enum(['gate_policy', 'detection_rule', 'compliance_mapping', 'mcp_reputation', 'egress_template']).optional() }),
+  'marketplace.refresh': none,
+  'marketplace.item': z.object({ item_id: z.string().regex(/^[a-z0-9._-]{1,120}$/) }),
+  'marketplace.install': z.object({ pack_id: z.string().regex(/^[a-z0-9-]{2,24}$/), reason }),
+  'marketplace.install_file': z.object({ reason }),
+  'marketplace.promote': z.object({ item_id: z.string().regex(/^[a-z0-9._-]{1,120}$/), reason }),
+  'marketplace.uninstall': z.object({ pack_id: z.string().regex(/^[a-z0-9-]{2,24}$/), reason }),
+  'marketplace.trust_key': z.object({ public_key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/), label: z.string().max(100), reason }),
   'egress.status': none,
   'egress.rules': z.object({ scope: s.optional() }),
   'egress.rule_add': z.object({ scope: z.string().min(1).max(64), host_pattern: z.string().max(253).nullable(), cidr: z.string().max(64).nullable(), port: z.number().int().min(1).max(65535).nullable(), action: z.enum(['allow', 'deny']), reason }),
@@ -677,6 +704,39 @@ function registerIpc() {
     'exposure.list': () => e().hub.exposures(),
     'destination.block': ({ host, reason: r }) => e().blockDestination(host, asUser(r)),
     'detection.mark_expected': ({ reason: r, ...q }) => e().hub.markExpected(q, asUser(r)),
+    // ---- compliance evidence packs (item 29) and rule marketplace (item 36) ----
+    'compliance.frameworks': () => ({ items: e().compliance.frameworks(), tasks: e().compliance.tasks(), signing_key: { key_id: e().compliance.signingKey().public.key_id, fingerprint: e().compliance.signingKey().fingerprint } }),
+    'compliance.status': async ({ framework, from, to }) => ({ ...(await e().compliance.status(framework, from, to)), trend: e().compliance.trend(framework, 30) }),
+    'compliance.generate': ({ framework, from, to, mode, identify_users, reason: r }) => e().compliance.generate(framework, { from, to, mode, identify_users }, asUser(r)),
+    'compliance.packs': ({ framework }) => e().compliance.packs(framework),
+    'compliance.pack_export': async ({ pack_id }) => {
+      const r = await dialog.showSaveDialog(win!, { defaultPath: `cortextrace-evidence-${pack_id}.json`, filters: [{ name: 'Evidence bundle', extensions: ['json'] }] });
+      if (r.canceled || !r.filePath) return null;
+      writeFileSync(r.filePath, JSON.stringify(e().compliance.bundle(pack_id)), { mode: 0o600 });
+      e().audit.append({ actor: asUser().actor, action: 'compliance.pack_exported', category: 'data_lifecycle', target: pack_id, subject: null, reason: null });
+      return r.filePath;
+    },
+    'compliance.pack_remove': ({ pack_id, reason: r }) => { e().compliance.removePack(pack_id, asUser(r)); return true; },
+    'marketplace.catalog': ({ search, type }) => ({ ...e().marketplace.catalog({ search, type }), installed: e().marketplace.items(), trusted_keys: e().marketplace.trustedKeys().map((k) => ({ key_id: k.key_id, label: k.label, pinned: k.pinned })), source_url: e().cfg().marketplace.source_url, auto_update: e().cfg().marketplace.auto_update }),
+    'marketplace.refresh': () => e().marketplace.refresh(),
+    'marketplace.item': ({ item_id }) => e().marketplace.item(item_id),
+    'marketplace.install': ({ pack_id, reason: r }) => e().marketplace.installFromIndex(pack_id, asUser(r)),
+    // the file is read here in the main process (a path never comes from the renderer); it is verified like any other pack
+    'marketplace.install_file': async ({ reason: r }) => {
+      const pick = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Signed rule pack', extensions: ['json'] }] });
+      const file = pick.filePaths[0];
+      if (pick.canceled || !file) return null;
+      if (statSync(file).size > 2 * 1024 * 1024) throw new Error('that file is larger than 2 MB');
+      return e().marketplace.install(readFileSync(file, 'utf8'), asUser(r));
+    },
+    'marketplace.promote': ({ item_id, reason: r }) => e().marketplace.promote(item_id, asUser(r)),
+    'marketplace.uninstall': ({ pack_id, reason: r }) => e().marketplace.uninstall(pack_id, asUser(r)),
+    // pinning a publisher key is a weakening change: config.update asks for the admin role and a reason
+    'marketplace.trust_key': ({ public_key, label, reason: r }) => {
+      const key_id = keyIdOf(public_key);
+      const cur = e().cfg().marketplace.trusted_keys.filter((k) => k.key_id !== key_id);
+      return e().config.update({ marketplace: { trusted_keys: [...cur, { key_id, public_key, label }] } }, asUser(r)).marketplace.trusted_keys;
+    },
     'egress.status': () => ({ mode: e().cfg().egress.mode, port: e().cfg().egress.port, listening: e().proxy.server.listening, sessions: e().proxy.activeSessions(), learn_days: e().cfg().egress.learn_days, learn_started_at: e().cfg().egress.learn_started_at }),
     'egress.rules': ({ scope }) => e().egress.rules(scope),
     'egress.rule_add': ({ reason: r, ...rule }) => e().addEgressRule({ ...rule, expires_at: null, source: 'manual' }, asUser(r)),
