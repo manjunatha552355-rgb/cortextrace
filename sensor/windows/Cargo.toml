@@ -1,0 +1,17 @@
+# NOT COMPILED ON THE AUTHORING MACHINE. Windows backend: ETW telemetry, WFP isolation, minifilter client.
+[package]
+name = "cortextrace-sensor-windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+cortextrace-sensor-core = { path = "../core" }
+ed25519-dalek.workspace = true
+serde_json.workspace = true
+# MIT OR Apache-2.0: ETW, WFP, services, named pipes, WinVerifyTrust
+windows = { version = "0.58", features = [
+  "Win32_Foundation", "Win32_System_Diagnostics_Etw", "Win32_NetworkManagement_WindowsFilteringPlatform",
+  "Win32_System_Pipes", "Win32_Security", "Win32_Security_WinTrust", "Win32_System_Services", "Win32_Storage_InstallableFileSystems",
+  "Win32_System_Threading",
+] }

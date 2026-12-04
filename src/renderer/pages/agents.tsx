@@ -3,6 +3,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
 import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t, queryGate } from '../ui.tsx';
 import { KillControls } from './gate.tsx';
+import { SessionExtras } from './advanced.tsx';
 import type { Detection } from '../../core/schema.ts';
 
 export function AgentsPage({ nav }: PageProps) {
@@ -37,7 +38,7 @@ export function AgentsPage({ nav }: PageProps) {
             <tbody>
               {rows.map((a) => (
                 <tr key={a.agent_id} className="clickable" onClick={() => setSelected(a)} aria-selected={selected?.agent_id === a.agent_id}>
-                  <td><AgentChip type={a.agent_type} /></td>
+                  <td><AgentChip type={a.agent_type} />{a.meta?.sdk && <span className="badge" style={{ marginLeft: 6 }} title={t('pg.agents.sdk_title', { version: a.version ? `, ${a.version}` : '' })}>{t('pg.agents.sdk_badge')}</span>}</td>
                   <td>{a.running ? <span className="chip"><span className="dot" />{t('pg.agents.running')}</span> : a.installed ? <span className="dim">{t('pg.agents.installed')}</span> : <span className="muted">{t('pg.agents.not_running')}</span>}</td>
                   <td className="dim">{a.runtime}</td>
                   <td className="mono dim">{a.version ?? '—'}</td>
@@ -230,6 +231,7 @@ export function SessionDetailPage({ route, nav }: PageProps) {
       <Card title={t('chain.title')} sub={t('chain.sub')} right={<button className="btn sm" aria-pressed={replay} onClick={() => setReplay(!replay)}>{replay ? t('chain.title') : t('replay.title')}</button>}>
         {!events ? <Skeleton rows={3} /> : replay ? <ReplayPlayer events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} /> : <AttackChainView events={events as any} onOpenEvent={(e) => nav('timeline', { event_id: e })} title={t('pg.agents.chain_of_session', { title: t('chain.title'), id })} />}
       </Card>
+      <SessionExtras session={s} />
     </div>
   );
 }

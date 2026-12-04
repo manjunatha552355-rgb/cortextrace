@@ -39,7 +39,12 @@ const D = {
   aiProviders: I('ai-providers', 'AI providers', 'network'), threatIntel: I('threat-intel', 'Threat intel', 'threats'), posture: I('posture', 'Posture', 'overview'),
   rules: I('rules', 'Rules and coverage', 'policies'), identity: I('identity', 'Identity', 'agents'), aiInventory: I('ai-inventory', 'AI inventory', 'tools'),
   notifications: I('notifications', 'Notifications', 'approvals'), siem: I('siem', 'SIEM export', 'network'), connectors: I('connectors', 'Connectors', 'mcp'),
-  consent: I('consent', 'Consent', 'approvals'), escalations: I('escalations', 'Escalations', 'threats'),
+  consent: I('consent', 'Consent', 'approvals'), escalations: I('escalations', 'Escalations', 'threats'), endpoint: I('endpoint', 'Endpoint protection', 'gate'),
+  // WS-I pages
+  compliance: I('compliance', 'Compliance', 'compliance'), marketplace: I('marketplace', 'Marketplace', 'marketplace'),
+  // pages that arrived with M7 (WS-G)
+  canaries: I('canaries', 'Canaries', 'threats'), sandbox: I('sandbox', 'Sandbox', 'gate'), usage: I('usage', 'Usage and cost', 'analytics'),
+  behaviour: I('behaviour', 'Normal behaviour', 'analytics'), browser: I('browser', 'Sensitive sites', 'network'), updates: I('updates', 'Updates', 'health'),
 };
 
 export const DESKTOP_NAV: Record<View, NavGroup[]> = {
@@ -49,23 +54,24 @@ export const DESKTOP_NAV: Record<View, NavGroup[]> = {
     { group: 'Activity', items: [D.commands, D.files, D.tools, D.network, D.mcp] },
     { group: 'Control', items: [D.approvals, D.decisions, D.secrets, D.gatePolicies, D.egress] },
     { group: 'Supply chain', items: [D.mcpTools, D.packages, D.classification, D.aiProviders, D.threatIntel] },
-    { group: 'Security', items: [D.posture, D.rules, D.identity, D.aiInventory] },
+    { group: 'Security', items: [D.posture, D.rules, D.identity, D.aiInventory, D.endpoint] },
     { group: 'Integrations', items: [D.notifications, D.siem, D.connectors] },
-    { group: 'Manage', items: [D.policies, D.analytics, D.reports, D.health, D.consent, D.escalations, D.audit, D.settings, D.help] },
+    { group: 'Safety nets', items: [D.canaries, D.sandbox, D.usage, D.behaviour, D.browser] },
+    { group: 'Manage', items: [D.policies, D.analytics, D.reports, D.compliance, D.marketplace, D.health, D.updates, D.consent, D.escalations, D.audit, D.settings, D.help] },
   ],
   analyst: [
     { group: 'Investigate', items: [D.home, D.live, D.threats, D.timeline, D.sessions, D.graph] },
     { group: 'Respond', items: [D.approvals, D.decisions] },
     { group: 'Rules', items: [D.gatePolicies, D.policies, D.rules, D.audit, D.reports] },
-    { group: 'Security', items: [D.posture, D.mcpTools, D.threatIntel, D.aiInventory, D.escalations] },
+    { group: 'Security', items: [D.posture, D.mcpTools, D.threatIntel, D.aiInventory, D.compliance, D.escalations, D.usage, D.behaviour, D.endpoint] },
     { group: 'System', items: [D.health, D.settings] },
   ],
   developer: [
-    { group: 'My device', items: [D.home, D.sessions, D.approvals, D.decisions] },
+    { group: 'My device', items: [D.home, D.sessions, D.approvals, D.decisions, D.endpoint] },
     { group: 'Access', items: [D.egress, D.health, D.settings] },
   ],
   executive: [{ group: 'Overview', items: [D.home, D.reports, D.analytics, D.settings] }],
-  employee: [{ group: 'You', items: [D.home, D.threats, D.help, D.settings] }],
+  employee: [{ group: 'You', items: [D.home, D.threats, D.help, D.endpoint, D.settings] }],
 };
 
 // console pages (console/src)
@@ -89,8 +95,8 @@ export const navIds = (nav: NavGroup[]) => nav.flatMap((g) => g.items.map((i) =>
 export const viewAllows = (nav: Record<View, NavGroup[]>, view: View, page: string) => navIds(nav[view]).includes(page);
 /** The minimum role named on a permission-denied page for a page outside the current view. */
 export function requiredRoleFor(page: string): Role {
-  if (['reports', 'compliance'].includes(page)) return 'executive';
+  if (page === 'reports') return 'executive';
   if (['policies', 'gate-policies'].includes(page)) return 'policy_admin';
-  if (['settings', 'onboarding', 'secrets', 'consent', 'devices', 'audit', 'packages', 'classification', 'ai-providers', 'identity', 'notifications', 'siem', 'connectors', 'escalations'].includes(page)) return 'admin';
+  if (['settings', 'onboarding', 'secrets', 'consent', 'devices', 'audit', 'packages', 'classification', 'ai-providers', 'identity', 'notifications', 'siem', 'connectors', 'escalations', 'marketplace', 'compliance', 'canaries', 'sandbox', 'browser', 'updates'].includes(page)) return 'admin';
   return 'analyst';
 }

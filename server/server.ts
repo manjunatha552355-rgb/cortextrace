@@ -16,6 +16,8 @@ import { policyHandlers, registerBundleLongPoll } from './routes/policy.ts';
 import { samlHandlers } from './routes/saml.ts';
 import { roleHandlers } from './custom-roles.ts';
 import { commandHandlers } from './routes/commands.ts';
+import { sensorHandlers } from './routes/sensor.ts';
+import { syncKev, syncAdvisoryFeeds } from './feeds.ts';
 import { ingest } from './routes/ingest.ts';
 import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
 import { tickAll } from './rollout.ts';
@@ -85,6 +87,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     ...roleHandlers(),
     ...samlHandlers(),
     ...commandHandlers(),
+    ...sensorHandlers(),
     ...ingest,
     ...auditHandlers({ tenancy }),
     ...approvalHandlers({ tenancy }),
@@ -113,6 +116,14 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         }
         await q(`UPDATE devices SET protection = 'protected', protection_reason = NULL WHERE protection = 'degraded' AND protection_reason LIKE 'silent%' AND last_seen >= $1`, [now - 15 * 60_000]);
         await reseal(o.db, t, now); // break-glass account back to sealed once its session is over
+        // item 72: daily CISA KEV sync when the admin turned it on (off by default; air-gapped installs import a bundle instead)
+        const vf = o.config.vulnerability_feeds;
+        if (vf.nvd.enabled || vf.osv.enabled || vf.epss.enabled) {
+          const key = vf.nvd.api_key_env ? env(vf.nvd.api_key_env) ?? null : null;
+          await syncAdvisoryFeeds(q, { fetch: o.fetch ?? fetch, now, ...(vf.osv.enabled ? { osv: { url: vf.osv.url } } : {}), ...(vf.nvd.enabled ? { nvd: { url: vf.nvd.url, api_key: key } } : {}), ...(vf.epss.enabled ? { epss: { url: vf.epss.url } } : {}) })
+            .catch((e) => app.log('warn', 'advisory feed sync failed', { tenant_id: t, error: String(e.message).slice(0, 200) }));
+        }
+        if (o.config.vulnerability_feeds.kev.enabled) await syncKev(q, { fetch: o.fetch ?? fetch, url: o.config.vulnerability_feeds.kev.url, now }).catch((e) => app.log('warn', 'KEV sync failed', { tenant_id: t, error: String(e.message).slice(0, 200) }));
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
         // with ClickHouse the table's TTL expires events (no export step); the Postgres events table is not used

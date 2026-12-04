@@ -90,9 +90,13 @@ Register `https://fleet.example.com:8443/v2/auth/saml/acs` as the assertion cons
 - `GET /v2/devices/self/bundles?wait=30&have=<version>` holds the request until the device's bundle set differs from `have` (the `version` of the previous answer) or the wait ends; without `wait` it answers at once. Decision WSC-18.
 - `/v2/roles` creates, lists, changes and deletes custom roles. A role lists route operations; `effect: deny` removes them from everything else a person has. Roles cannot contain identity operations, and a change that would leave no administrator able to use every admin operation is refused. Decision WSC-19.
 
+## Web console
+
+The server serves the browser console under `/console/` (`console: {enabled, dir}` in config; build it with `npm run build:console`). It signs in through the OIDC and SAML routes above and calls the same `/v2` API with the session token. See `docs/CONSOLE.md`.
+
 ## Limits of this build
 
-gRPC streaming is not served (the HTTPS channel with long-poll replaces it, WSC-5, WSC-18). AWS credentials for KMS come from environment variables only. Real ClickHouse, KMS, HSM, SAML IdPs and Helm installs are manual checks; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-22) and `docs/V2_MANUAL_CHECKS.md`.
+gRPC streaming is not served (the HTTPS channel with long-poll replaces it, WSC-5, WSC-18). AWS credentials for KMS come from environment variables only. Real ClickHouse, KMS, HSM, SAML IdPs and Helm installs are manual checks; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-27) and `docs/V2_MANUAL_CHECKS.md`.
 
 ## Benchmarks
 

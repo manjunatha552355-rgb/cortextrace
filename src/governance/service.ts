@@ -84,7 +84,7 @@ export class Governance {
     this.consent = new ConsentService({
       store: d.store, cfg: d.cfg, keys: this.keys, audit: appendAudit, emit: d.emit, outbox: this.outbox, escalations: this.escalations,
       deviceId: d.deviceId, userId: this.userId, appVersion: d.appVersion, legalHold: () => this.backups.held(), onStateChange: d.onStateChange,
-      selectiveWipe: () => d.alert('consent.byod_wipe_due', 'Work profile data removal is due', 'The grace period after consent was withdrawn on this personal device has ended. Company data in the work profile is removed by your organisation (selective wipe).', 'MEDIUM'),
+      selectiveWipe: () => { this.consent.wipeWorkProfile(); d.alert('consent.byod_wipe_due', 'Work profile data removal is due', 'The grace period after consent was withdrawn on this personal device has ended. Company data in the work profile is removed by your organisation (selective wipe).', 'MEDIUM'); },
     });
   }
 

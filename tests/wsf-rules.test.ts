@@ -16,6 +16,10 @@ const DESTRUCTIVE: Record<string, boolean> = {
   // pages from M1 to M5: removals and revocations of secrets, connectors, destinations and rules
   'broker.vault_remove': true, 'redaction.ca_remove': true, 'connector.remove': true, 'siem.remove': true, 'identity.revoke': true,
   'labels.remove': false, 'classification.remove': false, 'llm.remove': false,
+  // WS-I: evidence deletion, marketplace pack removal and promotion, pinning a publisher key
+  'compliance.pack_remove': true, 'marketplace.uninstall': true, 'marketplace.promote': true, 'marketplace.trust_key': true,
+  // WS-G pages (M7): canary removal, budget removal, session resume, restore and sandbox merge
+  'canaries.retire': true, 'budget.remove': true, 'session.resume': false, 'rollback.run': true, 'sandbox.merge': true,
 };
 
 test('destructive IPC calls sit behind the confirmation dialog with a reason (and a typed phrase for the critical ones)', () => {
@@ -34,7 +38,7 @@ test('destructive IPC calls sit behind the confirmation dialog with a reason (an
       }
     }
   }
-  assert.ok(seen >= 17, `expected the known call sites, found ${seen}`);
+  assert.ok(seen >= 21, `expected the known call sites, found ${seen}`);
 });
 
 test('integration removal asks for confirmation, reason and typed phrase', () => {

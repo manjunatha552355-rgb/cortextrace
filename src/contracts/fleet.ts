@@ -21,6 +21,7 @@ import { ACTION_KINDS } from '../gate/action.ts';
 import { GATE_DECISIONS } from '../gate/policy.ts';
 import { BUNDLE_SCOPE_TYPES, PRIVILEGED_CAPABILITIES, SIGNED_PAYLOAD_TYPES, signedEnvelopeSchema } from './policy.ts';
 import { MAX_PAGE } from './storage.ts';
+import * as S from './fleet-sensor.ts';
 
 // ---------- primitives ----------
 const id = z.string().min(1).max(128).regex(/^[A-Za-z0-9._:-]+$/);
@@ -143,7 +144,11 @@ export type CommandType = (typeof COMMAND_TYPES)[number];
 export const TWO_PERSON_COMMANDS: readonly CommandType[] = ['wipe_selective', 'wipe_full_mdm'];
 /** Types that need step-up authentication and a typed confirmation of the target name. */
 export const CRITICAL_COMMANDS: readonly CommandType[] = ['wipe_selective', 'wipe_full_mdm', 'isolate'];
-export const commandParams = z.strictObject({ lock_message: z.string().max(200).optional(), pid: z.number().int().positive().optional(), allow_hosts: z.array(z.string().max(253)).max(50).optional() });
+export const commandParams = z.strictObject({
+  lock_message: z.string().max(200).optional(), pid: z.number().int().positive().optional(), allow_hosts: z.array(z.string().max(253)).max(50).optional(),
+  /** restore_files (WSH-24): a quarantined file (with the path and hash the server holds), or the files cached between from and to */
+  quarantine_id: z.string().max(128).optional(), path: z.string().max(4096).optional(), sha256: sha256.optional(), from: ms.optional(), to: ms.optional(),
+});
 export const commandCreate = z.strictObject({
   type: z.enum(COMMAND_TYPES), selector: selectorSchema, reason, params: commandParams.default({}),
   /** user id of the required second approver; null lets any eligible approver confirm */
@@ -409,6 +414,38 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/devices/{id}/actions', op: 'createDeviceAction', tag: 'commands', summary: 'Device action (lock, wipe, isolate, release) for one device; same rules as /v2/commands', items: [69, 70], auth: ['user'], roles: R.respond, body: deviceActionCreate, response: commandSchema, status: 202, step_up: true, ...write },
   { method: 'get', path: '/v2/devices/self/commands', op: 'getDeviceCommands', tag: 'device-channel', summary: 'HTTPS fallback of CommandService.Watch: pending signed commands and approval verdicts', items: [4, 69], auth: ['device'], roles: [], response: deviceCommands },
   { method: 'post', path: '/v2/devices/self/commands/{id}/result', op: 'reportCommandResult', tag: 'device-channel', summary: 'Acknowledge a command with its result', items: [4, 69], auth: ['device'], roles: [], body: commandResult, response: null, ...write },
+  // endpoint sensor (items 62 to 75, WSH-24)
+  { method: 'post', path: '/v2/devices/self/sensor-state', op: 'reportSensorState', tag: 'device-channel', summary: 'Report inventory, sensor status, quarantine, ransomware incidents, mail verdicts and browser extensions', items: [62, 63, 71, 73, 75], auth: ['device'], roles: [], body: S.sensorStateReport, response: null, ...write },
+  { method: 'get', path: '/v2/devices/{id}/sensor', op: 'getDeviceSensor', tag: 'devices', summary: 'Inventory, health factors and sensor status of one device', items: [63, 75], auth: human, roles: R.read, response: S.deviceSensorView },
+  { method: 'get', path: '/v2/devices/{id}/checks', op: 'listDeviceChecks', tag: 'devices', summary: 'Compliance checks of one device with evidence and fix guidance', items: [64], auth: human, roles: R.read, response: z.strictObject({ items: z.array(S.checkRow) }) },
+  { method: 'get', path: '/v2/checks/summary', op: 'getChecksSummary', tag: 'devices', summary: 'Fleet compliance: percentage passing per check', items: [64], auth: human, roles: R.read, response: S.checksSummary },
+  { method: 'get', path: '/v2/devices/{id}/processes', op: 'getDeviceProcesses', tag: 'devices', summary: 'Process tree built from the device\'s endpoint events', items: [62], auth: human, roles: R.read, query: S.processesQuery, response: S.processesView },
+  { method: 'post', path: '/v2/devices/{id}/processes/{pid}/kill', op: 'killDeviceProcess', tag: 'commands', summary: 'Kill one process tree on a device (a signed process_kill command)', items: [62], auth: ['user'], roles: R.respond, body: S.processKillRequest, response: commandSchema, status: 202, ...write },
+  { method: 'post', path: '/v2/hunt', op: 'hunt', tag: 'query', summary: 'Retro-hunt endpoint events for a hash, domain, IP or command pattern across visible devices', items: [62], auth: human, roles: R.read, body: S.huntRequest, response: S.huntResult, ...write },
+  { method: 'get', path: '/v2/quarantine', op: 'listQuarantine', tag: 'sensor', summary: 'Quarantined files across the fleet', items: [62], auth: human, roles: R.read, query: pageQuery, response: page(S.quarantineView) },
+  { method: 'post', path: '/v2/quarantine/{id}/restore', op: 'restoreQuarantine', tag: 'sensor', summary: 'Restore a quarantined file (a signed restore_files command; reason required)', items: [62], auth: ['user'], roles: R.respond, body: S.processKillRequest, response: commandSchema, status: 202, ...write },
+  { method: 'get', path: '/v2/ransomware/incidents', op: 'listRansomwareIncidents', tag: 'sensor', summary: 'Ransomware incidents', items: [71], auth: human, roles: R.read, query: pageQuery, response: page(S.incidentView) },
+  { method: 'post', path: '/v2/devices/{id}/restore', op: 'restoreDeviceFiles', tag: 'sensor', summary: 'Restore files the sensor cached during a ransomware incident or time range (a signed restore_files command)', items: [71], auth: ['user'], roles: R.respond, body: S.restoreFilesRequest, response: commandSchema, status: 202, ...write },
+  ...(['app', 'device_control', 'dlp'] as const).flatMap((k) => {
+    const [path, noun, Noun, item] = k === 'app' ? ['/v2/app-rules', 'AppRule', 'Application', 65] as const : k === 'device_control' ? ['/v2/device-control-rules', 'DeviceControlRule', 'Device control', 66] as const : ['/v2/dlp-rules', 'DlpRule', 'DLP', 68] as const;
+    return [
+      { method: 'get', path, op: `list${noun}s`, tag: 'sensor', summary: `${Noun} rules`, items: [item], auth: human, roles: R.read, query: pageQuery, response: page(S.ruleView[k]) },
+      { method: 'post', path, op: `create${noun}`, tag: 'sensor', summary: `Create a ${Noun.toLowerCase()} rule (reason required; delivered in the signed bundle)`, items: [item], auth: human, roles: R.policy, body: S.ruleWrite[k], response: S.ruleView[k], status: 201, ...write },
+      { method: 'put', path: `${path}/{id}`, op: `update${noun}`, tag: 'sensor', summary: `Change a ${Noun.toLowerCase()} rule`, items: [item], auth: human, roles: R.policy, body: S.ruleWrite[k], response: S.ruleView[k], ...write },
+      { method: 'delete', path: `${path}/{id}`, op: `delete${noun}`, tag: 'sensor', summary: `Delete a ${Noun.toLowerCase()} rule (reason required)`, items: [item], auth: human, roles: R.policy, query: S.deleteRuleRequest, response: null, ...write },
+    ] satisfies FleetRoute[];
+  }),
+  { method: 'get', path: '/v2/app-rules/audit', op: 'getAppAudit', tag: 'sensor', summary: 'What application control would have blocked in the last 7 days, and whether allow-only is available', items: [65], auth: human, roles: R.read, response: S.appAuditSummary },
+  { method: 'get', path: '/v2/dlp/events', op: 'listDlpEvents', tag: 'sensor', summary: 'DLP events by channel and action', items: [68], auth: human, roles: R.read, query: S.dlpEventsQuery, response: page(S.dlpEventView) },
+  { method: 'get', path: '/v2/vulnerabilities', op: 'listVulnerabilities', tag: 'sensor', summary: 'Vulnerable software on devices, exploited first', items: [72], auth: human, roles: R.read, query: S.vulnQuery, response: page(S.vulnView) },
+  { method: 'post', path: '/v2/vulnerabilities/advisories', op: 'importAdvisories', tag: 'sensor', summary: 'Import an advisory bundle (offline or air-gapped) and the CISA KEV list; every device is matched again', items: [72], auth: ['user'], roles: R.admin, body: S.advisoryImport, response: S.advisoryImportResult, ...write },
+  { method: 'get', path: '/v2/vulnerabilities/feeds', op: 'getFeedStatus', tag: 'sensor', summary: 'Advisory feed sources: which are on, when each last ran, and what failed', items: [72], auth: human, roles: R.read, response: S.feedStatusView },
+  { method: 'get', path: '/v2/browser-extensions', op: 'listBrowserExtensions', tag: 'sensor', summary: 'Browser extensions across the fleet with risk, devices and fleet decision', items: [73], auth: human, roles: R.read, query: pageQuery, response: page(S.extensionView) },
+  { method: 'post', path: '/v2/browser-extensions/{id}/status', op: 'setExtensionStatus', tag: 'sensor', summary: 'Block, allow or return one extension to audit (reason required; delivered in the signed bundle)', items: [73], auth: human, roles: R.policy, body: S.extensionStatusRequest, response: S.extensionView, ...write },
+  { method: 'get', path: '/v2/mail/verdicts', op: 'listMailVerdicts', tag: 'sensor', summary: 'Mail verdicts with their signals', items: [67], auth: human, roles: R.read, query: S.mailQuery, response: page(S.mailVerdictView) },
+  { method: 'get', path: '/v2/mail/summary', op: 'getMailSummary', tag: 'sensor', summary: 'Verdict counts, top targeted users and sender domains', items: [67], auth: human, roles: R.read, response: S.mailSummary },
+  { method: 'get', path: '/v2/groups/privileged-mode', op: 'listPrivilegedMode', tag: 'sensor', summary: 'Privileged mode per device group', items: [75], auth: human, roles: R.read, response: S.privilegedModeList },
+  { method: 'put', path: '/v2/groups/{id}/privileged-mode', op: 'setPrivilegedMode', tag: 'sensor', summary: 'Enable or disable privileged mode for a device group (owner or admin, step-up, reason; signed into the next bundle)', items: [75], auth: ['user'], roles: R.admin, body: S.privilegedModeSet, response: S.privilegedModeView, step_up: true, ...write },
   // ingest
   { method: 'post', path: '/v2/ingest/events', op: 'ingestEvents', tag: 'ingest', summary: 'HTTPS fallback of EventStream.Push: one event batch', items: [17, 22, 35], auth: ['device', 'api_key'], roles: ['owner', 'admin'], body: ingestBatch, response: ingestResult, ...write, description: 'Content-Encoding gzip or zstd; 1 MB on the wire, 8 MB decoded, 5000 events (413 beyond). Idempotency-Key = batch_id; event_id de-duplicates across batches (at-least-once). tenant_id and device_id are overwritten from the certificate. API keys need the ingest scope (CI workloads use a token from /v2/ci/token-exchange).' },
   { method: 'post', path: '/v2/ci/token-exchange', op: 'ciTokenExchange', tag: 'ingest', summary: 'Exchange a CI or Kubernetes OIDC token for a short-lived ingest credential', items: [22], auth: ['none'], roles: [], body: ciTokenExchange, response: ciTokenResponse, idempotency: 'optional', description: 'The provider id_token is the credential (signature, issuer, audience and repo/namespace mapping verified).' },

@@ -1,0 +1,413 @@
+{
+  "generated_by": "scripts/gen-sensor-parity.ts",
+  "now_ms": 1800000000000,
+  "device_id": "dev-1",
+  "tenant_id": "acme",
+  "fleet_public_key_b64": "LF413XvD7i4z8jKmDVjQvbrbxLGHcY91Qye2wGeLabQ=",
+  "device_public_key_b64": "LtlJAnk2SB03Fxu9Vmbm5h79VnESpPb9ZI0WDdH9g7U=",
+  "bundle": {
+    "payload_type": "policy_bundle",
+    "payload_b64": "eyJhcGlWZXJzaW9uIjoiY29ydGV4dHJhY2UuaW8vdjIiLCJidW5kbGVfaWQiOiJiLTEiLCJjcmVhdGVkX2F0IjoxNzk5OTk5OTk5MDAwLCJjcmVhdGVkX2J5IjoiYWRtaW5AYWNtZSIsImV4cGlyZXNfYXQiOm51bGwsImtpbmQiOiJQb2xpY3lCdW5kbGUiLCJtaW5fZW5naW5lX3ZlcnNpb24iOiIwLjEuMCIsIm5vdGljZSI6eyJzaGEyNTYiOiJlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlIiwidGV4dHMiOnsiZW4iOiJXZSBtb25pdG9yIHByb2Nlc3NlcywgZmlsZXMgYW5kIG5ldHdvcmsgb24gdGhpcyBjb21wYW55IGxhcHRvcC4ifSwidmVyc2lvbiI6Im4tMiJ9LCJwb2xpY2llcyI6W10sInByaW9yaXR5IjoxLCJwcml2aWxlZ2VkX21vZGUiOnsiY2FwYWJpbGl0aWVzIjpbImVkciIsImRldmljZV9jb250cm9sIiwiaXNvbGF0aW9uIiwicmFuc29td2FyZV9wcm90ZWN0aW9uIiwiZGxwX2NvbnRlbnRfaW5zcGVjdGlvbiJdLCJlbmFibGVkIjp0cnVlLCJub3RpY2VfdmVyc2lvbiI6Im4tMiJ9LCJzY29wZSI6eyJpZCI6ImxhcHRvcHMiLCJ0eXBlIjoiZ3JvdXAifSwic2VjdGlvbnMiOnsiYXBwX3J1bGVzIjp7Iml0ZW1zIjpbeyJhY3Rpb24iOiJibG9jayIsImV4cGlyZXNfYXQiOm51bGwsIm1hdGNoX3R5cGUiOiJoYXNoIiwibW9kZSI6ImJsb2NrIiwicnVsZV9pZCI6ImFwcC0xIiwidmFsdWUiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIn1dLCJzY2hlbWFfdmVyc2lvbiI6MX0sImRldmljZV9jb250cm9sX3J1bGVzIjp7Iml0ZW1zIjpbeyJkZXZpY2VfY2xhc3MiOiJtYXNzX3N0b3JhZ2UiLCJleHBpcmVzX2F0IjpudWxsLCJtb2RlIjoicmVhZF9vbmx5IiwicnVsZV9pZCI6InVzYi0xIn1dLCJzY2hlbWFfdmVyc2lvbiI6MX0sInJ1bGVfcGFja3MiOnsiaXRlbXMiOlt7InJlc3BvbnNlIjpbImtpbGxfdHJlZSIsInN1c3BlbmRfd3JpdGVzIl0sInJ1bGVfaWQiOiJlcC50MTQ4NiJ9XSwic2NoZW1hX3ZlcnNpb24iOjF9fSwic2VxdWVuY2UiOjEsInNldHRpbmdzIjp7ImxvY2tlZCI6W10sInZhbHVlcyI6e319LCJ0ZW5hbnRfaWQiOiJhY21lIn0=",
+    "sha256": "6e1875be11bc2c03309d3e45bd8934c4300d2e04725f08c130dc3bf5373fcbd9",
+    "key_id": "fleet-1",
+    "signature_b64": "KiLF67qsY6fWSeTKckohK6A+df04RkiBXglB5Fk/kkf71e/pESda/DMOEzc+N7joOa2NPbir3GkF6b1UbNx/CQ=="
+  },
+  "requested": [
+    "CAPABILITY_EDR",
+    "CAPABILITY_ISOLATION",
+    "CAPABILITY_DEVICE_CONTROL",
+    "CAPABILITY_RANSOMWARE_PROTECTION"
+  ],
+  "activation": [
+    {
+      "name": "valid",
+      "consent_b64": "eyJjb25zZW50X2lkIjoiYy0xIiwidXNlcl9pZCI6ImRldiIsIm5vdGljZV92ZXJzaW9uIjoibi0yIiwibm90aWNlX3NoYTI1NiI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJsYW5ndWFnZSI6ImVuIiwiY2hvaWNlcyI6eyJiYXNlbGluZSI6dHJ1ZSwiZGxwX2NvbnRlbnRfaW5zcGVjdGlvbiI6ZmFsc2V9LCJzdGF0dXMiOiJnaXZlbiIsIm1ldGhvZCI6ImNsaWNrIiwiZ2l2ZW5fYXQiOjEsIndpdGhkcmF3bl9hdCI6bnVsbCwiYXBwX3ZlcnNpb24iOiIyLjAuMCIsInNoYXJlZF9jb21tZW50IjpudWxsLCJkZXZpY2Vfc2lnbmF0dXJlIjoiSWFyQzlqL2RlSlpHb0U4WXd4Ris0WXdIY3BTN3lEWGxDVitRbmcveldpRTlzeWdmYTRTcTJNU2RidnBaQWRDK0VNeUxnK3NPZDQxdGN6amhYbXJtQ1E9PSJ9",
+      "os_user": "dev",
+      "expected": "ok"
+    },
+    {
+      "name": "wrong user",
+      "consent_b64": "eyJjb25zZW50X2lkIjoiYy0xIiwidXNlcl9pZCI6ImRldiIsIm5vdGljZV92ZXJzaW9uIjoibi0yIiwibm90aWNlX3NoYTI1NiI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJsYW5ndWFnZSI6ImVuIiwiY2hvaWNlcyI6eyJiYXNlbGluZSI6dHJ1ZSwiZGxwX2NvbnRlbnRfaW5zcGVjdGlvbiI6ZmFsc2V9LCJzdGF0dXMiOiJnaXZlbiIsIm1ldGhvZCI6ImNsaWNrIiwiZ2l2ZW5fYXQiOjEsIndpdGhkcmF3bl9hdCI6bnVsbCwiYXBwX3ZlcnNpb24iOiIyLjAuMCIsInNoYXJlZF9jb21tZW50IjpudWxsLCJkZXZpY2Vfc2lnbmF0dXJlIjoiSWFyQzlqL2RlSlpHb0U4WXd4Ris0WXdIY3BTN3lEWGxDVitRbmcveldpRTlzeWdmYTRTcTJNU2RidnBaQWRDK0VNeUxnK3NPZDQxdGN6amhYbXJtQ1E9PSJ9",
+      "os_user": "someone-else",
+      "expected": "awaiting consent: consent record is for another user"
+    },
+    {
+      "name": "unsigned consent",
+      "consent_b64": "eyJjb25zZW50X2lkIjoiYy0xIiwidXNlcl9pZCI6ImRldiIsIm5vdGljZV92ZXJzaW9uIjoibi0yIiwibm90aWNlX3NoYTI1NiI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJsYW5ndWFnZSI6ImVuIiwiY2hvaWNlcyI6eyJiYXNlbGluZSI6dHJ1ZSwiZGxwX2NvbnRlbnRfaW5zcGVjdGlvbiI6ZmFsc2V9LCJzdGF0dXMiOiJnaXZlbiIsIm1ldGhvZCI6ImNsaWNrIiwiZ2l2ZW5fYXQiOjEsIndpdGhkcmF3bl9hdCI6bnVsbCwiYXBwX3ZlcnNpb24iOiIyLjAuMCIsInNoYXJlZF9jb21tZW50IjpudWxsLCJkZXZpY2Vfc2lnbmF0dXJlIjoiQUFBQSJ9",
+      "os_user": "dev",
+      "expected": "awaiting consent: consent record not signed by this device"
+    },
+    {
+      "name": "withdrawn consent",
+      "consent_b64": "eyJjb25zZW50X2lkIjoiYy0xIiwidXNlcl9pZCI6ImRldiIsIm5vdGljZV92ZXJzaW9uIjoibi0yIiwibm90aWNlX3NoYTI1NiI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJsYW5ndWFnZSI6ImVuIiwiY2hvaWNlcyI6eyJiYXNlbGluZSI6dHJ1ZSwiZGxwX2NvbnRlbnRfaW5zcGVjdGlvbiI6ZmFsc2V9LCJzdGF0dXMiOiJ3aXRoZHJhd24iLCJtZXRob2QiOiJjbGljayIsImdpdmVuX2F0IjoxLCJ3aXRoZHJhd25fYXQiOm51bGwsImFwcF92ZXJzaW9uIjoiMi4wLjAiLCJzaGFyZWRfY29tbWVudCI6bnVsbCwiZGV2aWNlX3NpZ25hdHVyZSI6IndnbnZRMGU2WUVhM0RPYittcjRsNnZZbklxVzhySVNMNklOR09oQ051dkhDbWtyQW01Mm96SnVOQTJScEIya1R3Z1VtUXp6TTZXaXlYaDRBbUtxQUF3PT0ifQ==",
+      "os_user": "dev",
+      "expected": "awaiting consent: consent withdrawn"
+    },
+    {
+      "name": "old notice",
+      "consent_b64": "eyJjb25zZW50X2lkIjoiYy0xIiwidXNlcl9pZCI6ImRldiIsIm5vdGljZV92ZXJzaW9uIjoibi0xIiwibm90aWNlX3NoYTI1NiI6ImVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWUiLCJsYW5ndWFnZSI6ImVuIiwiY2hvaWNlcyI6eyJiYXNlbGluZSI6dHJ1ZSwiZGxwX2NvbnRlbnRfaW5zcGVjdGlvbiI6ZmFsc2V9LCJzdGF0dXMiOiJnaXZlbiIsIm1ldGhvZCI6ImNsaWNrIiwiZ2l2ZW5fYXQiOjEsIndpdGhkcmF3bl9hdCI6bnVsbCwiYXBwX3ZlcnNpb24iOiIyLjAuMCIsInNoYXJlZF9jb21tZW50IjpudWxsLCJkZXZpY2Vfc2lnbmF0dXJlIjoiQURsZCtuZHJOTWNhYlB1SGdzb3lHdXhwaG4xQzJuT254VktXZVcwSVZDcVFnMWdVMUo0OUdGY2luVURyZUVldi83Rlg2UmMwendnV1JTRjVVKy95QlE9PSJ9",
+      "os_user": "dev",
+      "expected": "awaiting consent: the notice acknowledged is not the current one"
+    }
+  ],
+  "commands": [
+    {
+      "name": "isolate signed",
+      "twice": false,
+      "command": {
+        "command_id": "x1",
+        "kind": "COMMAND_KIND_ISOLATE_NETWORK",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLWIxZTUwNWQ4IiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6IjRmNDM5NDYwNmEwM2VjYWExMDg3OWJkMWMxZTk2N2ExIiwicGFyYW1zIjp7ImFsbG93X2hvc3RzIjpbImZsZWV0LmFjbWUuZXhhbXBsZSJdfSwicmVhc29uIjoiY29tcHJvbWlzZWQiLCJzZXNzaW9uX2lkcyI6W10sInRlbmFudF9pZCI6ImFjbWUiLCJ0eXBlIjoiaXNvbGF0ZSJ9",
+          "sha256": "0b31cc39c8bdb24b204bf88a799633b0d3fcbaa5312dd5d745602745e36a5701",
+          "key_id": "fleet-1",
+          "signature_b64": "kLLF7HaWMzA2G0cBZ4IQCfH457mmfi/Vm5wnFNhEAG3ou0/fC2zEacbTi1EfHAm0pyxp/N1r1Mn2ivzPHgU4CQ=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "isolate": {
+          "allow_hosts": []
+        }
+      },
+      "expected": "Applied",
+      "detail": ""
+    },
+    {
+      "name": "isolate replayed",
+      "twice": true,
+      "command": {
+        "command_id": "x2",
+        "kind": "COMMAND_KIND_ISOLATE_NETWORK",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoicmVwbGF5LTEiLCJkZXZpY2VfaWRzIjpbImRldi0xIl0sImRldmljZV90YWdzIjpbXSwiZXhwaXJlc19hdCI6MTgwMDAwMzYwMDAwMCwiaXNzdWVkX2F0IjoxLCJpc3N1ZWRfYnkiOiJhbGljZSIsIm5vbmNlIjoiNmIwNjNiODU4YzJjMTBlYjMxYTA3OTNiNjg5ODMwNDciLCJwYXJhbXMiOnsiYWxsb3dfaG9zdHMiOlsiZmxlZXQuYWNtZS5leGFtcGxlIl19LCJyZWFzb24iOiJjb21wcm9taXNlZCIsInNlc3Npb25faWRzIjpbXSwidGVuYW50X2lkIjoiYWNtZSIsInR5cGUiOiJpc29sYXRlIn0=",
+          "sha256": "154b57bcf7609c8d9772e594aeadf0b0673e4af221b3e68eeaa6ee2122319e1a",
+          "key_id": "fleet-1",
+          "signature_b64": "JXDwq4YEJy05eTfy2Hd2fgIRrTtkYtm2UAwjcTSswVQ5YmI+OmKm8PsHSPj0E/cLnZXX+69hfVa0k7IpVW94Ag=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "isolate": {
+          "allow_hosts": []
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "command replayed"
+    },
+    {
+      "name": "isolate other tenant",
+      "twice": false,
+      "command": {
+        "command_id": "x3",
+        "kind": "COMMAND_KIND_ISOLATE_NETWORK",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLWUxNDY4NDkyIiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6IjU4Yjc2M2ZhZWY5M2ExMzM0OWNiMjg5YjI3ZTYxY2U5IiwicGFyYW1zIjp7ImFsbG93X2hvc3RzIjpbImZsZWV0LmFjbWUuZXhhbXBsZSJdfSwicmVhc29uIjoiY29tcHJvbWlzZWQiLCJzZXNzaW9uX2lkcyI6W10sInRlbmFudF9pZCI6ImV2aWwiLCJ0eXBlIjoiaXNvbGF0ZSJ9",
+          "sha256": "a5d655baef8ed1a193c22fcdbbef09b042cb823783b12a8d32f564780daf39e2",
+          "key_id": "fleet-1",
+          "signature_b64": "Tv9oC6qJFmnY7CVv4tym3BScMQFQJhj8goZEXB3sQtDWGdi+doRp3hdKzg2kXhL9me7Rip2B6NU7C1Va7WRYAQ=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "isolate": {
+          "allow_hosts": []
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "command for another tenant"
+    },
+    {
+      "name": "isolate other device",
+      "twice": false,
+      "command": {
+        "command_id": "x4",
+        "kind": "COMMAND_KIND_ISOLATE_NETWORK",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLWE4NTVkZWU1IiwiZGV2aWNlX2lkcyI6WyJvdGhlciJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6ImQzZGZiOWFjN2JkODhmNWM4NTIwMjc1ZDA4NTY2MmFkIiwicGFyYW1zIjp7ImFsbG93X2hvc3RzIjpbImZsZWV0LmFjbWUuZXhhbXBsZSJdfSwicmVhc29uIjoiY29tcHJvbWlzZWQiLCJzZXNzaW9uX2lkcyI6W10sInRlbmFudF9pZCI6ImFjbWUiLCJ0eXBlIjoiaXNvbGF0ZSJ9",
+          "sha256": "3e68ba8e70af5fc48d72c1306f67f199c721d830fd3c5dc801618f0a6051b086",
+          "key_id": "fleet-1",
+          "signature_b64": "DNVrpqsAubMBxJ4Ip2EuTldZYL5XlMbrQRUooz9O0Wm1XEnX+9Xam6ABblN6uA/h64qdLtL3jbXAzpdVz82SCQ=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "isolate": {
+          "allow_hosts": []
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "command not addressed to this device"
+    },
+    {
+      "name": "isolate expired",
+      "twice": false,
+      "command": {
+        "command_id": "x5",
+        "kind": "COMMAND_KIND_ISOLATE_NETWORK",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLTdiYWQzZDM3IiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE3OTk5OTk5OTk5OTksImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6IjVhOGU1N2NhOGQ5NjZjNDJkNzc1Mjc2NDQ4MjQwYzExIiwicGFyYW1zIjp7ImFsbG93X2hvc3RzIjpbImZsZWV0LmFjbWUuZXhhbXBsZSJdfSwicmVhc29uIjoiY29tcHJvbWlzZWQiLCJzZXNzaW9uX2lkcyI6W10sInRlbmFudF9pZCI6ImFjbWUiLCJ0eXBlIjoiaXNvbGF0ZSJ9",
+          "sha256": "9ce87f8409aab50a1b8c0d6873a2ce17e423bec2d6f1a3c35a9aadf93fd7faeb",
+          "key_id": "fleet-1",
+          "signature_b64": "wJ7d/5Wsh/wy1tnJ524Ri4EsunVZD2xcG5f2ig1hb6OnCW251YN8qQL48leIBeG52aRDUwvj4Jc9LnlzhRycCw=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "isolate": {
+          "allow_hosts": []
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "command expired"
+    },
+    {
+      "name": "isolate unknown key",
+      "twice": false,
+      "command": {
+        "command_id": "x6",
+        "kind": "COMMAND_KIND_ISOLATE_NETWORK",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLWZkOTVlNDZiIiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6ImQ3M2RmZTNkOTM4ZmNmNTYwZTlkYjg5N2I3ZDlkMmRmIiwicGFyYW1zIjp7ImFsbG93X2hvc3RzIjpbImZsZWV0LmFjbWUuZXhhbXBsZSJdfSwicmVhc29uIjoiY29tcHJvbWlzZWQiLCJzZXNzaW9uX2lkcyI6W10sInRlbmFudF9pZCI6ImFjbWUiLCJ0eXBlIjoiaXNvbGF0ZSJ9",
+          "sha256": "013152ba6a0d55f0501eb7e2c0d7e31ed207117e535338a1de13c589b73f3d23",
+          "key_id": "fleet-1",
+          "signature_b64": "0VrM1ihkQatpS3YnSCLBuQ1hXNfwSuyBpICWXxBffdl4ORk4H0TvZTNdOIwYGGd3G31aceFIK4Qi3OaT8MDmAA=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "isolate": {
+          "allow_hosts": []
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "bad signature"
+    },
+    {
+      "name": "kill with wrong type",
+      "twice": false,
+      "command": {
+        "command_id": "x7",
+        "kind": "COMMAND_KIND_KILL_PROCESS",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLWQxNjYzMjNkIiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6IjkzMjgxOWZkZmM2ZDNkODdmZjBiZWZlZmNmMTRlZDM1IiwicGFyYW1zIjp7ImFsbG93X2hvc3RzIjpbImZsZWV0LmFjbWUuZXhhbXBsZSJdfSwicmVhc29uIjoiY29tcHJvbWlzZWQiLCJzZXNzaW9uX2lkcyI6W10sInRlbmFudF9pZCI6ImFjbWUiLCJ0eXBlIjoiaXNvbGF0ZSJ9",
+          "sha256": "787bcb51fd87d9064c067eb3a67e26066eb39cd43826fab8470f5fb00ebbbf06",
+          "key_id": "fleet-1",
+          "signature_b64": "k0iIFyYUlkCNKe95X9s71hDkJtcm9hPzWcWBD3eYiAkMHr5wSErE9QY7TVVq9fSzPw9lB3QnAAESi3T0bYvSBg=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "process": {
+          "pid": 5,
+          "sha256": null,
+          "tree": true
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "a isolate command does not authorise COMMAND_KIND_KILL_PROCESS"
+    },
+    {
+      "name": "kill pid mismatch",
+      "twice": false,
+      "command": {
+        "command_id": "x8",
+        "kind": "COMMAND_KIND_KILL_PROCESS",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLTVmNDQ4MzMzIiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6IjVlZjcyZTBiYWIxMWM1ZmMwNGRkZmVmYWE0MjdjMGJkIiwicGFyYW1zIjp7InBpZCI6Nn0sInJlYXNvbiI6ImNvbXByb21pc2VkIiwic2Vzc2lvbl9pZHMiOltdLCJ0ZW5hbnRfaWQiOiJhY21lIiwidHlwZSI6InByb2Nlc3Nfa2lsbCJ9",
+          "sha256": "b557bfe7b69e096ed1b1a79858eb1f5f422663be26465e67f121b58c0c9a6d29",
+          "key_id": "fleet-1",
+          "signature_b64": "aVnFUwciNEKJJR/wg4h2ve40h/jkSNU2UqdScQ7MGFIyi46S8rLiskae2tcWmwYNPHegXizB0bcC9i9OcsUhAg=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "process": {
+          "pid": 5,
+          "sha256": null,
+          "tree": true
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "pid differs from the signed command"
+    },
+    {
+      "name": "kill signed",
+      "twice": false,
+      "command": {
+        "command_id": "x9",
+        "kind": "COMMAND_KIND_KILL_PROCESS",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLTBkMDU2NTMxIiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6IjA2MDRlYjFiNWQyYzNhOTJmNDlhYTIzNDJhNDYxYzU3IiwicGFyYW1zIjp7InBpZCI6NX0sInJlYXNvbiI6ImNvbXByb21pc2VkIiwic2Vzc2lvbl9pZHMiOltdLCJ0ZW5hbnRfaWQiOiJhY21lIiwidHlwZSI6InByb2Nlc3Nfa2lsbCJ9",
+          "sha256": "7f1e964278b8598e800a82bd7fb58a2fdb9a61715f3b810e3c4612c50b1046f0",
+          "key_id": "fleet-1",
+          "signature_b64": "ZfuvU/TY6Pw4epCJjAPcD0aULh2nzaACW8GnXET8YAtQ/0Iq+r6Ie3QWGNoW0SPcD5yDNBJip5WxQGZbtmTjBA=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "process": {
+          "pid": 5,
+          "sha256": null,
+          "tree": true
+        }
+      },
+      "expected": "Applied",
+      "detail": ""
+    },
+    {
+      "name": "restore signed",
+      "twice": false,
+      "command": {
+        "command_id": "x15",
+        "kind": "COMMAND_KIND_RESTORE_FILE",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLWNmOGFlMmQwIiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6ImNhNjU1MjhhZDRlMjkxMWJjYmIzZGRlOTEwODIzMzA1IiwicGFyYW1zIjp7InF1YXJhbnRpbmVfaWQiOiJxMSJ9LCJyZWFzb24iOiJjb21wcm9taXNlZCIsInNlc3Npb25faWRzIjpbXSwidGVuYW50X2lkIjoiYWNtZSIsInR5cGUiOiJyZXN0b3JlX2ZpbGVzIn0=",
+          "sha256": "789260688c597477c9818eaf945507b92542bf99eb259f9c7be83533488419e3",
+          "key_id": "fleet-1",
+          "signature_b64": "22ApBRioye37fSxAPKtPIcpsB+aztWB7qRkeNXiUJAaOvZ3szYzFr9AN9kalSCH4D2CXbW8QLsGGHNSdhPLHAg=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "file": {
+          "path": "/home/u/a.doc",
+          "sha256": null,
+          "quarantine_id": "q1"
+        }
+      },
+      "expected": "Applied",
+      "detail": ""
+    },
+    {
+      "name": "restore with wrong type",
+      "twice": false,
+      "command": {
+        "command_id": "x16",
+        "kind": "COMMAND_KIND_RESTORE_FILE",
+        "fleet_command": {
+          "payload_type": "command",
+          "payload_b64": "eyJhZ2VudF90eXBlcyI6W10sImFwcHJvdmVkX2J5IjpudWxsLCJjb21tYW5kX2lkIjoiY21kLTFkMGUwMWJmIiwiZGV2aWNlX2lkcyI6WyJkZXYtMSJdLCJkZXZpY2VfdGFncyI6W10sImV4cGlyZXNfYXQiOjE4MDAwMDM2MDAwMDAsImlzc3VlZF9hdCI6MSwiaXNzdWVkX2J5IjoiYWxpY2UiLCJub25jZSI6IjdiYTY3Y2FlZThkMjU1YzM5ZWIwMjdiMDhjZjlhYWQ1IiwicGFyYW1zIjp7InBpZCI6NX0sInJlYXNvbiI6ImNvbXByb21pc2VkIiwic2Vzc2lvbl9pZHMiOltdLCJ0ZW5hbnRfaWQiOiJhY21lIiwidHlwZSI6InByb2Nlc3Nfa2lsbCJ9",
+          "sha256": "fbbbe8ab0a4ebe9cb64861d1cb592f2c2090621e1962a29bdb842bd57d2e7053",
+          "key_id": "fleet-1",
+          "signature_b64": "0pQ/axXNIsd4Z8F6ITE6OA2MEBKIByKkmkMJLwm8wjsVvMolHovUnMPFS0TvUfPa7gT1SFV3u0y6vx1wRT48CA=="
+        },
+        "bundle_sha256": "",
+        "rule_id": "",
+        "file": {
+          "path": "/home/u/a.doc",
+          "sha256": null,
+          "quarantine_id": "q1"
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "a process_kill command does not authorise COMMAND_KIND_RESTORE_FILE"
+    },
+    {
+      "name": "restore by bundle rule",
+      "twice": false,
+      "command": {
+        "command_id": "x17",
+        "kind": "COMMAND_KIND_RESTORE_FILE",
+        "fleet_command": null,
+        "bundle_sha256": "6e1875be11bc2c03309d3e45bd8934c4300d2e04725f08c130dc3bf5373fcbd9",
+        "rule_id": "app-1",
+        "file": {
+          "path": "/home/u/a.doc",
+          "sha256": null,
+          "quarantine_id": "q1"
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "COMMAND_KIND_RESTORE_FILE needs a fleet-signed command"
+    },
+    {
+      "name": "isolate by bundle rule",
+      "twice": false,
+      "command": {
+        "command_id": "x10",
+        "kind": "COMMAND_KIND_ISOLATE_NETWORK",
+        "fleet_command": null,
+        "bundle_sha256": "6e1875be11bc2c03309d3e45bd8934c4300d2e04725f08c130dc3bf5373fcbd9",
+        "rule_id": "app-1",
+        "isolate": {
+          "allow_hosts": []
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "COMMAND_KIND_ISOLATE_NETWORK needs a fleet-signed command"
+    },
+    {
+      "name": "block app by bundle rule",
+      "twice": false,
+      "command": {
+        "command_id": "x11",
+        "kind": "COMMAND_KIND_BLOCK_APP",
+        "fleet_command": null,
+        "bundle_sha256": "6e1875be11bc2c03309d3e45bd8934c4300d2e04725f08c130dc3bf5373fcbd9",
+        "rule_id": "app-1",
+        "app": {
+          "match_type": "hash",
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "block"
+        }
+      },
+      "expected": "Applied",
+      "detail": ""
+    },
+    {
+      "name": "block app wrong hash",
+      "twice": false,
+      "command": {
+        "command_id": "x12",
+        "kind": "COMMAND_KIND_BLOCK_APP",
+        "fleet_command": null,
+        "bundle_sha256": "6e1875be11bc2c03309d3e45bd8934c4300d2e04725f08c130dc3bf5373fcbd9",
+        "rule_id": "app-1",
+        "app": {
+          "match_type": "hash",
+          "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "action": "block"
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "rule does not call for this action"
+    },
+    {
+      "name": "block app other bundle",
+      "twice": false,
+      "command": {
+        "command_id": "x13",
+        "kind": "COMMAND_KIND_BLOCK_APP",
+        "fleet_command": null,
+        "bundle_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+        "rule_id": "app-1",
+        "app": {
+          "match_type": "hash",
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "block"
+        }
+      },
+      "expected": "RejectedUnauthorised",
+      "detail": "bundle is not the applied bundle"
+    },
+    {
+      "name": "kill by rule pack",
+      "twice": false,
+      "command": {
+        "command_id": "x14",
+        "kind": "COMMAND_KIND_KILL_PROCESS",
+        "fleet_command": null,
+        "bundle_sha256": "6e1875be11bc2c03309d3e45bd8934c4300d2e04725f08c130dc3bf5373fcbd9",
+        "rule_id": "ep.t1486",
+        "process": {
+          "pid": 9,
+          "sha256": null,
+          "tree": true
+        }
+      },
+      "expected": "Applied",
+      "detail": ""
+    }
+  ]
+}

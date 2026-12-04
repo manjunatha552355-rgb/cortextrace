@@ -19,7 +19,11 @@ import { TimelinePage, ExplorerPage, ProcessesPage, EXPLORERS } from './pages/ex
 import { GraphPage } from './pages/graph.tsx';
 import { AnalyticsPage, HealthPage } from './pages/analytics.tsx';
 import { SettingsPage, Onboarding } from './pages/settings.tsx';
+import { CompliancePage } from './pages/compliance.tsx';
+import { MarketplacePage } from './pages/marketplace.tsx';
+import { CanariesPage, UsagePage, SandboxPage, UpdatesPage, BrowserPage, BehaviourPage } from './pages/advanced.tsx';
 import { SecretsPage, RedactionToast } from './pages/secrets.tsx';
+import { EndpointPage } from './pages/endpoint.tsx';
 import { ConsentScreen, ConsentBanner, ConsentAdminPage, EscalationsPage } from './pages/governance.tsx';
 import { RulesPage, PosturePage, IdentityPage, NotificationsPage, SiemPage, AiInventoryPage, ConnectorsPage } from './pages/integrations.tsx';
 
@@ -159,11 +163,18 @@ export function App() {
     case 'settings': page = <SettingsPage {...props} />; break;
     case 'consent': page = <ConsentAdminPage {...props} />; break;
     case 'escalations': page = <EscalationsPage {...props} />; break;
+    case 'endpoint': page = <EndpointPage {...props} />; break;
     case 'audit': page = <AuditPage {...props} />; break;
     case 'approvals': page = <ApprovalsPage {...props} />; break;
     case 'decisions': page = <DecisionsPage {...props} />; break;
     case 'gate-policies': page = <GatePoliciesPage {...props} />; break;
     case 'network-control': page = <NetworkControlPage {...props} />; break;
+    case 'canaries': page = <CanariesPage {...props} />; break;
+    case 'usage': page = <UsagePage {...props} />; break;
+    case 'sandbox': page = <SandboxPage {...props} />; break;
+    case 'updates': page = <UpdatesPage {...props} />; break;
+    case 'browser': page = <BrowserPage {...props} />; break;
+    case 'behaviour': page = <BehaviourPage {...props} />; break;
     case 'secrets': page = <SecretsPage {...props} />; break;
     case 'mcp-tools': page = <McpToolsPage {...props} />; break;
     case 'packages': page = <PackagesPage {...props} />; break;
@@ -177,9 +188,11 @@ export function App() {
     case 'notifications': page = <NotificationsPage {...props} />; break;
     case 'siem': page = <SiemPage {...props} />; break;
     case 'connectors': page = <ConnectorsPage {...props} />; break;
+    case 'compliance': page = <CompliancePage {...props} />; break;
+    case 'marketplace': page = <MarketplacePage {...props} />; break;
     default: page = explorer ? <ExplorerPage {...props} kind={route.page} /> : <HomePage {...props} />;
   }
-  const showRange = allowed && !['home', 'incident', 'reports', 'help', 'settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'mcp-tools', 'packages', 'classification', 'ai-providers', 'threat-intel', 'secrets', 'consent', 'escalations', 'posture', 'rules', 'identity', 'ai-inventory', 'notifications', 'siem', 'connectors'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
+  const showRange = allowed && !['home', 'incident', 'canaries', 'compliance', 'marketplace', 'sandbox', 'updates', 'browser', 'behaviour', 'reports', 'help', 'settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'mcp-tools', 'packages', 'classification', 'ai-providers', 'threat-intel', 'secrets', 'consent', 'escalations', 'posture', 'rules', 'identity', 'ai-inventory', 'notifications', 'siem', 'connectors'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
   const palette: PaletteItem[] = [
     ...pages.map((i) => ({ id: `go-${i.id}`, label: i.label, group: 'Go to', run: () => nav(i.id) })),
     { id: 'act-pause', label: paused ? 'Resume monitoring' : 'Pause monitoring', group: 'Action', run: () => { void mutate('config.update', { patch: { monitoring: { paused: !paused } } }).then(() => refetchCfg()); } },
@@ -226,6 +239,7 @@ export function App() {
         <header className="topbar">
           <h1>{route.page === 'sessions' && route.params.id ? <><a className="crumb" href="#/sessions">Sessions /</a> Session</> : route.page === 'incident' ? <><a className="crumb" href="#/threats">Incidents /</a> Incident</> : pageTitle}</h1>
           <div className="spacer" />
+          {cfg?.config?.mode?.air_gapped && <span className="badge" data-testid="air-gapped-badge"><Icon name="health" size={12} /> Air-gapped</span>}
           <button className="btn sm" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K Meta+K">Search and actions <kbd>Ctrl K</kbd></button>
           {showRange && <Segmented label="Time range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={changeRange} />}
         </header>

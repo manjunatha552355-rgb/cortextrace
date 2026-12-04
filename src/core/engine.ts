@@ -4,9 +4,11 @@ import { homedir, userInfo, platform, release, arch, cpus, totalmem, tmpdir } fr
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, SYSTEM_CHANGE, type Config, type ChangeContext, type ReportSchedule } from './config.ts';
+import { ConfigStore, managedConfigPath, checkChange, configProblems, gateModeFor, internalHostAllowed, SYSTEM_CHANGE, type Config, type ChangeContext, type ReportSchedule } from './config.ts';
 import { stringify as yamlStringify } from 'yaml';
 import { Gate, type GateResult } from '../gate/gate.ts';
+import { ComplianceService } from '../compliance/service.ts';
+import { MarketplaceService } from '../marketplace/service.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
 import { killTree } from '../gate/kill.ts';
 import { startFleetLink, fleetDir } from '../fleet/link.ts';
@@ -19,6 +21,7 @@ import type { Approval } from '../gate/approvals.ts';
 import { EgressPolicy, EGRESS_TEMPLATES } from '../egress/egress.ts';
 import { EgressProxy, type ProxySession } from '../egress/proxy.ts';
 import { SecretsHub, type DetectionInput } from '../broker/hub.ts';
+import { BrokerError } from '../broker/broker.ts';
 import type { Sealer } from '../egress/ca.ts';
 import type { VaultConnector } from '../contracts/connectors.ts';
 import { configAuditEntry } from './governance.ts';
@@ -37,6 +40,7 @@ import { AdapterRegistry, scanMcpConfigs, genericEvent } from '../adapters/regis
 import type { HookContext, HookDecision } from '../adapters/types.ts';
 import { normalizeOtlpLogs, normalizeOtlpMetrics, normalizeOtlpTraces } from '../adapters/otlp.ts';
 import { Detector, summaryOf, effectivePolicies } from '../detection/detector.ts';
+import { Advanced } from './advanced.ts';
 import { computeRisk } from '../detection/risk.ts';
 import { attackIds } from '../detection/mitre.ts';
 import { AlertManager } from '../detection/alerts.ts';
@@ -49,11 +53,16 @@ import { Supervisor, type AgentHint, type Collector } from '../collectors/superv
 import { createOsProbe, type OsProbe } from '../collectors/os.ts';
 import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
+import { SensorManager } from '../sensor/manager.ts';
+import { loadSensorTrust } from '../sensor/trust.ts';
+import { buildSensorReport } from '../sensor/report.ts';
+import { HookIntegrity } from './hook-integrity.ts';
 import { SupplyService } from '../supply/service.ts';
 import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 import { Governance, type GovernanceOptions } from '../governance/service.ts';
 import { isRisky } from '../gate/action.ts';
 import { Integrations } from '../integrations/index.ts';
+import { dnsLookupName } from '../detection/correlation.ts';
 
 export const VERSION = '2.0.0-beta.1';
 const QUEUE_LIMIT = 50_000;
@@ -171,8 +180,12 @@ export class Engine extends EventEmitter {
   readonly metrics = new Metrics();
   readonly registry: AdapterRegistry;
   readonly detector: Detector;
+  /** WS-G: anomaly, canaries, usage, browser automation, rollback snapshots, sandbox */
+  readonly adv: Advanced;
   readonly alerts: AlertManager;
   readonly policies: PolicyStore;
+  readonly compliance: ComplianceService;
+  readonly marketplace: MarketplaceService;
   readonly gate: Gate;
   readonly egress: EgressPolicy;
   /** WS-B: MCP inventory and shim, package checks, injection taint, classification, git, LLM, identity, threat intel */
@@ -203,6 +216,10 @@ export class Engine extends EventEmitter {
   tracker: ProcessTracker | null = null;
   fs: FilesystemCollector | null = null;
   supervisor: Supervisor | null = null;
+  /** privileged endpoint sensor channel (items 62 to 75): inert unless sensor.enabled and started with trust material */
+  readonly sensor: SensorManager;
+  /** item 38: the canary matcher sets this to be told about every DNS lookup the sensor reports */
+  canaryDns: ((host: string, pid: number | null, at: number) => void) | null = null;
 
   private queue: Pending[] = [];
   private flushTimer: NodeJS.Timeout | null = null;
@@ -247,7 +264,7 @@ export class Engine extends EventEmitter {
       emit: (e) => this.enqueue({ ...e, adapter_id: 'cortextrace' }),
       alert: (id, title, reason, sev) => this.raiseSystemAlert(id, title, reason, sev),
       log: (m, d) => this.log.warn('governance', m, d), stopped: () => this.stopped,
-      onStateChange: () => { if (this.stopped) return; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after consent change failed', { error: (e as Error).message }); } this.emit('consent', this.gov.consent.state()); },
+      onStateChange: () => { if (this.stopped) return; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after consent change failed', { error: (e as Error).message }); } this.emit('consent', this.gov.consent.state()); this.refreshSensor(); },
     });
     this.tokens = this.issueTokens();
     this.registry = new AdapterRegistry(this.cfg().custom_agents);
@@ -259,10 +276,13 @@ export class Engine extends EventEmitter {
       if (next !== gateShape) { gateShape = next; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after gate change failed', { error: (e as Error).message }); } }
     });
     this.detector = new Detector(this.store, () => this.cfg());
+    this.adv = new Advanced(this);
     this.policies = new PolicyStore(this.store);
     this.policies.onIntegrityProblem = (m) => this.raiseSystemAlert('policy.integrity', 'Gate policy failed its integrity check', m);
     this.policies.reload();
     this.gate = this.makeGate(); // closures reach alerts/audit lazily
+    this.marketplace = new MarketplaceService(this);
+    this.compliance = new ComplianceService(this, opts.dataDir, () => this.marketplace.activeMappings());
     this.egress = new EgressPolicy(this.store);
     this.proxy = new EgressProxy({
       decide: (sess, host, port, url) => this.egressDecide(sess, host, port, url),
@@ -283,6 +303,19 @@ export class Engine extends EventEmitter {
       sealer: opts.sealer ?? null, sealWarning: opts.sealWarning ?? null, writeSecret: (f, c) => writeSecretFile(f, c),
       isStopped: () => this.stopped, isKilled: (id) => this.gate.isKilled(id), connectorFactory: opts.connectorFactory,
       onRedaction: (r) => this.emit('redaction', r),
+    });
+    this.sensor = new SensorManager({
+      deviceId: this.deviceId, cfg: () => this.cfg(), enqueue: (e) => this.enqueue(e), audit: (a) => this.audit.append(a),
+      alert: (id, title, reason, sev) => this.raiseSystemAlert(id, title, reason, sev, null, 'device'), stopped: () => this.stopped, db: this.store.db,
+      dnsObserver: (h, pid, at) => this.canaryDns?.(h, pid, at),
+      fileObserver: (p, pid) => this.hookIntegrity.onFileActivity(p, pid),
+      consentAllows: () => this.gov.gateRestriction() === null,
+      handlers: { wipeSelective: async () => { const r = this.gov.consent.wipeWorkProfile(); if (r.held) throw new Error('a legal hold pauses the wipe'); return { removed: r.deleted }; } },
+    });
+    this.hookIntegrity = new HookIntegrity({
+      adapters: () => this.registry.all(), home: () => this.home, audit: (a) => this.audit.append(a), stopped: () => this.stopped,
+      emit: (e) => this.enqueue({ ...e, adapter_id: 'cortextrace' }), alert: (id, title, reason) => this.raiseSystemAlert(id, title, reason, 'CRITICAL'),
+      escalate: (detail) => { if (this.cfg().consent.device_mode !== 'personal') this.gov.escalations.raise({ trigger: 'protection_disabled', user_id: this.gov.userId, device_id: this.deviceId, caused_by: 'unknown', detail }); },
     });
     this.alerts = new AlertManager(this.store, () => this.cfg(), this.log, join(opts.dataDir, 'alerts.jsonl'), (a, d) => {
       this.opts.notify?.(a, d);
@@ -323,6 +356,7 @@ export class Engine extends EventEmitter {
       checks: (req, ev) => this.supply.gateChecks(req, ev),
       classify: (req) => this.supply.classify(req),
       decided: (req, r) => this.supply.decided(req, r),
+      extra: (req, ev) => this.adv.gateExtra(req, ev),
     });
   }
 
@@ -400,6 +434,9 @@ export class Engine extends EventEmitter {
     };
     this.discoverInstalled();
     this.refreshHooks();
+    // item 31: hooks removed or altered by anything but CorteXtrace are a CRITICAL protection_disabled (also checked on the sensor's file events)
+    this.hookIntegrity.rebaseline();
+    every(15_000, () => this.hookIntegrity.check());
     void this.hub.broker.sweep().catch((e) => this.log.warn('broker', 'startup lease sweep failed', { error: (e as Error).message }));
     try { this.hub.scanRawKeys(); } catch (e) { this.log.warn('broker', 'raw-key scan failed', { error: (e as Error).message }); }
     every(this.cfg().broker.health_interval_s * 1000, () => void this.hub.broker.healthCheck().catch(() => {}));
@@ -408,6 +445,7 @@ export class Engine extends EventEmitter {
     every(60_000, () => void this.shipAnchors());
     every(60_000, () => this.runReportSchedules());
     every(24 * 3600_000, () => void this.verifyAudit());
+    every(24 * 3600_000, () => { if (!this.stopped) void this.compliance.snapshotAll().catch((e: Error) => { if (!this.stopped) this.log.warn('compliance', 'daily snapshot failed', { error: e.message }); }); });
     every(this.cfg().monitoring.discovery_interval_ms, () => this.discoverInstalled());
     every(3600_000, () => this.retention());
     every(60_000, () => void this.gov.tick().catch((e) => this.log.error('governance', 'tick failed', { error: (e as Error).message })));
@@ -419,8 +457,39 @@ export class Engine extends EventEmitter {
     this.fleetLink = startFleetLink(this, { dir: fleetDir(this.opts.dataDir), version: VERSION });
     this.startIntegrity();
     this.connectors.start();
+    this.refreshSensor();
     this.log.info('engine', 'started', { version: VERSION, data_dir: this.opts.dataDir, fleet: !!this.fleetLink });
   }
+
+  /**
+   * Items 62, 69, 70, 75, 76 (WSH-20, WSH-22): the one place the privileged sensor channel is started or stopped. It runs at engine start and again
+   * whenever consent or the applied privileged bundle changes. The channel opens only when sensor.enabled, the device is in managed mode, the
+   * consent gate allows (notice acknowledged, not restricted), fleet keys, a pinned sensor install key and a given consent record exist; the
+   * activation itself is verified again by the sensor manager and the sensor. Otherwise it is stopped (fail closed).
+   */
+  refreshSensor() {
+    if (this.stopped || !this.sensor) return;
+    try {
+      const { device_id: _d, audit_seq: _a, tier: _t, ...rec } = this.gov.consent.latest() ?? ({} as never); // the record exactly as signed (the wire schema is strict)
+      const r = this.cfg().sensor.enabled && this.gov.gateRestriction() === null
+        ? loadSensorTrust({ dataDir: this.opts.dataDir, fleetDir: fleetDir(this.opts.dataDir), deviceMode: this.cfg().consent.device_mode, osUser: this.gov.userId, engineVersion: VERSION,
+          consentKeyPem: this.gov.keys.publicKeyPem(), consentRecord: 'consent_id' in rec ? JSON.stringify(rec) : null })
+        : null;
+      if (!r || !r.ok) { this.sensor.stop(); return; }
+      if (r.trust.consent === null) this.sensor.stop();
+      else if (this.sensor.running) this.sensor.update({ bundle: r.trust.bundle, consent: r.trust.consent });
+      else this.sensor.start(r.trust);
+    } catch (e) { this.log.warn('sensor', 'sensor refresh failed; the channel stays closed', { error: (e as Error).message }); this.sensor.stop(); }
+  }
+
+  /** Items 63, 71, 73, 75: what this device tells the fleet. Only a managed device whose user has acknowledged the notice reports (item 63: inventory only after consent). */
+  sensorReport() {
+    if (this.stopped || this.cfg().consent.device_mode !== 'managed' || this.gov.gateRestriction() !== null) return null;
+    return buildSensorReport({ db: this.store.db, deviceId: this.deviceId, status: this.sensor.status(), withInventory: true });
+  }
+
+  /** item 31: notices hook entries removed or altered outside CorteXtrace */
+  readonly hookIntegrity: HookIntegrity;
 
   /** true from the start of stop(): work deferred from engine events must check it before touching the store */
   stopped = false;
@@ -469,23 +538,36 @@ export class Engine extends EventEmitter {
     for (const x of r.findings) this.enqueue({ event_type: 'integrity_failed', source: 'engine', agent_type: 'cortextrace', adapter_id: 'cortextrace', session_id: null, severity: 'CRITICAL', payload: { component: x.component.slice(0, 64), expected_sha256: x.expected && /^[0-9a-f]{64}$/.test(x.expected) ? x.expected : null, actual_sha256: x.actual && /^[0-9a-f]{64}$/.test(x.actual) ? x.actual : null, detail: x.detail } } as never);
   }
 
-  async stop() {
+  async stop(onStep: (step: string) => void = () => {}) {
+    // Each step reports its duration, so a slow shutdown names its cause (the app bounds the whole stop at 15 s).
+    let t0 = Date.now();
+    const done = (name: string) => { const now = Date.now(); onStep(`engine ${name} ${now - t0} ms`); t0 = now; };
     this.stopped = true;
     // Held gate actions resolve first, and their records are written before anything is flushed or closed.
+    this.sensor.stop();
     this.gate.shutdown();
+    this.adv.stopAll();
     await new Promise((r) => setImmediate(r));
+    done('gate');
     this.fleetLink?.stop();
     this.selfIntegrity?.stop();
+    done('fleet+integrity');
     // Leases end with the engine: dynamic credentials are revoked at the vault (bounded: a slow vault cannot hold shutdown).
     await Promise.race([this.hub.shutdown().catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]);
+    done('hub');
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     this.supervisor?.stop();
+    done('supervisor');
     await this.connectors.stop();
+    done('connectors');
     if (this.flushTimer) clearTimeout(this.flushTimer);
     await this.flush();
+    done('flush');
     try { this.audit.anchor(); } catch (e) { this.log.warn('audit', 'final anchor failed', { error: (e as Error).message }); }
+    done('anchor');
     this.store.close();
+    done('store');
   }
 
   // ---------- ingest ----------
@@ -648,6 +730,7 @@ export class Engine extends EventEmitter {
   private buildEvent(p: Pending): { event: AgentEvent; agent: ReturnType<Engine['resolveAgent']> } | null {
     const agent = this.resolveAgent(p);
     const labels = new Set<string>(p.security_labels ?? []);
+    this.adv.labelCanaryKeys(p.payload, labels); // fingerprints of canary keys, computed before redaction
     const extra = compileUserPatterns(this.cfg().privacy.custom_patterns);
     const payload = redactValue(p.payload ?? {}, labels, extra) as Record<string, unknown>;
     const { agent_hint: _h, adapter_id: _a, ...rest } = p;
@@ -788,6 +871,7 @@ export class Engine extends EventEmitter {
       const extra = this.supply.onEvent(e);
       const out = this.detector.analyze(e);
       if (extra.length) out.detections.push(...extra);
+      try { out.detections.push(...this.adv.analyze(e, out.detections)); } catch (err) { this.log.error('detection', 'advanced detection failed', { error: (err as Error).message }); }
       this.exposure(e, out.detections);
       if (out.detections.length) {
         const top = out.detections.reduce((a, b) => (severityRank(b.severity) > severityRank(a.severity) ? b : a));
@@ -825,6 +909,8 @@ export class Engine extends EventEmitter {
           executable: agent.executable, first_seen: e.timestamp, last_seen: e.timestamp, trust: 'unknown', installed: false,
           running: e.event_type !== 'agent_stopped' && (e.source !== 'process' || this.isAgentRunning(agent.adapterId)),
         });
+        // agents that report through the SDK or the ingest API get an SDK badge in the Agents screen (item 35)
+        if (e.source === 'api') this.store.db.prepare("UPDATE agents SET meta = json_set(meta, '$.sdk', 1) WHERE agent_id = ?").run(agent.agent_id);
       }
       this.store.insertEvents(events);
       const sessionCounts = new Map<string, { e: AgentEvent; n: number; first: number; last: number }>();
@@ -926,6 +1012,7 @@ export class Engine extends EventEmitter {
   /** Applies the retention settings. A person asking for it (desktop button) is recorded with their reason, even when nothing was old enough to delete. */
   retention(ctx: ChangeContext = SYSTEM_CHANGE) {
     const r = this.cfg().retention;
+    try { this.adv.snaps.gc(); } catch (e) { this.log.warn('rollback', 'snapshot cleanup failed', { error: (e as Error).message }); }
     if (this.gov.backups.held()) {
       // Legal hold (item 81): deletion pauses for the held subjects; on an endpoint that is this device's data.
       this.log.info('storage', 'retention paused by a legal hold');
@@ -1191,6 +1278,8 @@ export class Engine extends EventEmitter {
     }
     const r = install ? a.install(integrationId, this.home, this.hookContext()) : a.uninstall(integrationId, this.home);
     this.log.info('integrations', `${install ? 'install' : 'uninstall'} ${adapterId}/${integrationId}`, { file: r.file, backup: r.backup, ok: r.ok });
+    // our own audited change is the new expected state, so it is never flagged as tampering
+    this.hookIntegrity.rebaseline();
     this.audit.append({
       actor: ctx.actor, action: install ? 'integration.installed' : 'integration.removed', category: install ? 'system' : 'protection',
       target: `${adapterId}/${integrationId}`, subject: adapterId, after: { file: r.file, backup: r.backup, ok: r.ok }, reason: ctx.reason ?? null,
@@ -1223,6 +1312,8 @@ export class Engine extends EventEmitter {
         });
       }
     }
+    // a refresh rewrites our own entries (audited above): that is the new expected state
+    this.hookIntegrity?.rebaseline();
   }
 
   // ---------- governance (items 28, 34, 80) ----------
@@ -1335,18 +1426,23 @@ export class Engine extends EventEmitter {
   }
 
   /** CRITICAL alert raised by the engine itself, not tied to an agent event. */
+  userName() { return userName(); }
+  writeSecret(file: string, content: string) { writeSecretFile(file, content); }
+
   /** Alert raised by engine components (integrations): stored as a detection and processed like any other. */
   systemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType);
   }
 
-  private raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
+  raiseSystemAlert(ruleId: string, title: string, reason: string, severity: Severity = 'CRITICAL', sessionId: string | null = null, agentType = 'cortextrace') {
     const d: Detection = {
       detection_id: randomUUID(), timestamp: Date.now(), rule_id: ruleId, rule_name: title, agent_id: `${agentType}@${HOST_ID}`,
       agent_type: agentType, session_id: sessionId, event_id: '', classification: 'suspicious_indicator', dimension: 'policy',
       severity, confidence: 1, reason, evidence: [reason],
       recommended_action: /^(escalation|consent|backup)\./.test(ruleId)
         ? 'Open Settings › Privacy (consent and escalations) or Settings › Backups for the details and the next step.'
+        : ruleId.startsWith('sensor.') || ruleId.startsWith('ep.') || ruleId.startsWith('endpoint.')
+        ? 'Open the device in the console, review the process tree and what the sensor reported, and isolate the device if you cannot explain it.'
         : ruleId.startsWith('audit.') || ruleId.startsWith('policy.')
         ? 'Run "cortextrace audit verify", compare with your backups and the remote anchors, and treat this device as possibly tampered with.'
         : 'Review the held actions for this session; deny and kill the session if they were not expected.',
@@ -1396,6 +1492,8 @@ export class Engine extends EventEmitter {
       const host = /\btwine\b/.test(cmd) ? 'upload.pypi.org' : /\bcargo\b/.test(cmd) ? 'crates.io' : /\bgem\b/.test(cmd) ? 'rubygems.org' : /\b(?:npm|pnpm|yarn)\b/.test(cmd) ? 'registry.npmjs.org' : 'package-registry';
       this.hub.egress({ ...base, host, via: 'package_publish' }, false);
     } else if (/\bgit\s+push\b/.test(cmd)) this.hub.egress({ ...base, host: 'git-remote', via: 'git_push' }, false);
+    const dnsName = cmd ? dnsLookupName(cmd) : null;
+    if (dnsName) this.hub.egress({ ...base, host: dnsName, port: 53, via: 'dns' }, false);
     if (e.event_type === 'network_connection_metadata' && p.via !== 'egress_proxy' && !p.loopback && (p.host || p.remote_ip)) {
       this.hub.egress({ ...base, host: String(p.host ?? p.remote_ip), port: Number(p.remote_port) || 443, via: 'network' }, false);
     }
@@ -1407,7 +1505,16 @@ export class Engine extends EventEmitter {
    */
   async brokerRequest(b: { session_token: string; caller_pid: number; ref_id: string; purpose: string; ttl_s?: number | null; delivery?: 'env' | 'mcp' | 'sdk' }, peerPort: number | undefined, signal?: AbortSignal) {
     if (!this.cfg().features.broker) throw new HttpError(403, 'the secrets broker is turned off (features.broker=false)', 'broker_off');
-    const sess = await this.hub.verifyCaller(this.proxy.sessionFor(b.session_token), b.caller_pid, peerPort);
+    const claimed = this.proxy.sessionFor(b.session_token);
+    const sess = await this.hub.verifyCaller(claimed, b.caller_pid, peerPort).catch((err) => {
+      // a refused attestation is a forged or misdirected request: record it durably (the HTTP 403 alone is only a transient list)
+      if (claimed && err instanceof BrokerError && err.status === 403) {
+        this.enqueue({ event_type: 'secret_requested', source: 'engine', adapter_id: claimed.agent_type, agent_type: claimed.agent_type, session_id: claimed.session_id, decision: 'deny', severity: 'HIGH',
+          payload: { request_id: randomUUID(), ref_id: b.ref_id.slice(0, 64), purpose: `refused: ${err.code}`, ttl_s: 1, decision_id: null } });
+        if (err.code === 'pid_not_in_session' || err.code === 'pid_spoofed') this.raiseSystemAlert('broker.caller_spoofed', 'Secret request from an unattested caller', `A request for ${b.ref_id.slice(0, 64)} claimed pid ${b.caller_pid} for session ${claimed.session_id.slice(0, 40)} but was refused (${err.code}). An agent may be probing the broker with a forged identity.`, 'HIGH');
+      }
+      throw err;
+    });
     const user = (() => { try { return userInfo().username; } catch { return null; } })();
     return this.hub.broker.request({ session_id: sess.session_id, agent_type: sess.agent_type, user, ref_id: b.ref_id, purpose: b.purpose, ttl_s: b.ttl_s, delivery: b.delivery ?? 'env', signal });
   }
@@ -1442,6 +1549,7 @@ export class Engine extends EventEmitter {
     const { survivors } = await killTree(pids, cfg.kill.grace_s * 1000);
     if (survivors.length) this.log.warn('kill', 'processes survived the kill', { sessionId, survivors });
     this.enqueue({ event_type: 'agent_stopped', source: 'engine', agent_type: s.agent_type, adapter_id: s.agent_type, session_id: sessionId, severity: 'MEDIUM', payload: { killed: true, by: ctx.actor.id, reason: ctx.reason, pids, survivors } });
+    this.adv.afterKill(sessionId);
     return { session_id: sessionId, pids, survivors, soft: pids.length === 0 };
   }
 
@@ -1571,6 +1679,8 @@ export class Engine extends EventEmitter {
     const cfg = this.cfg();
     if (!cfg.features.egress) return { allowed: true, reason: 'egress control disabled' };
     if (this.gate.isKilled(sess.session_id)) return { allowed: false, reason: 'this session was killed' };
+    // item 46: in air-gapped mode nothing leaves for the internet, even if an egress rule would allow it
+    if (cfg.mode.air_gapped && !internalHostAllowed(host, cfg.mode.internal_hosts)) return { allowed: false, reason: 'air-gapped mode: only loopback and mode.internal_hosts are reachable' };
     const v = this.egress.check(sess.agent_type, host, port, cfg.egress.mode, cfg.egress.block_doh);
     if (v.doh && !this.dohFlagged.has(`${sess.agent_type}|${host}`)) {
       this.dohFlagged.add(`${sess.agent_type}|${host}`);
