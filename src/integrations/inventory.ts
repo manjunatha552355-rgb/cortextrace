@@ -52,13 +52,13 @@ export interface Probe {
   readDir(p: string): string[]; readText(p: string, max?: number): string | null; exists(p: string): boolean; dirSize(p: string): number;
   exec(cmd: string, args: string[]): Promise<string>;
 }
-export const hostProbe = (os: Probe['os'] = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux', home = homedir()): Probe => ({
+export const hostProbe = (os: Probe['os'] = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux', home = homedir(), signal?: AbortSignal): Probe => ({
   os, home, env: process.env,
   readDir: (p) => { try { return readdirSync(p); } catch { return []; } },
   readText: (p, max = 262144) => { try { return readFileSync(p, 'utf8').slice(0, max); } catch { return null; } },
   exists: (p) => existsSync(p),
   dirSize: (p) => { let n = 0; const walk = (d: string, depth: number) => { if (depth > 6) return; for (const f of readdirSync(d, { withFileTypes: true })) { const q = join(d, f.name); try { if (f.isDirectory()) walk(q, depth + 1); else n += statSync(q).size; } catch { /* skip */ } } }; try { walk(p, 0); } catch { /* skip */ } return n; },
-  exec: (cmd, args) => new Promise((res) => { execFile(cmd, args, { timeout: 15_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true }, (e, out) => res(e ? '' : String(out))); }),
+  exec: (cmd, args) => new Promise((res) => { execFile(cmd, args, { timeout: 15_000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, signal }, (e, out) => res(e ? '' : String(out))); }),
 });
 const j = (...p: string[]) => p.join('/');
 const jsonOf = (t: string | null) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
@@ -159,7 +159,7 @@ export async function scan(p: Probe, extra: Found[] = []): Promise<{ found: Foun
   return { found, errors };
 }
 
-export interface InventoryHost { db: () => DatabaseSync; deviceId: string; now: () => number; probe: () => Probe; extra: () => Found[]; audit: (a: AuditInput) => unknown }
+export interface InventoryHost { db: () => DatabaseSync; deviceId: string; now: () => number; probe: () => Probe; extra: () => Found[]; audit: (a: AuditInput) => unknown; stopped?: () => boolean }
 export class InventoryService {
   private h: InventoryHost;
   constructor(h: InventoryHost) { this.h = h; }
@@ -167,6 +167,8 @@ export class InventoryService {
   /** Scans this device and upserts AI-relevant items; items that disappeared keep their last_seen. */
   async scanDevice(): Promise<{ items: number; errors: string[] }> {
     const { found, errors } = await scan(this.h.probe(), this.h.extra());
+    // a scan cut short by shutdown (its commands were killed) records nothing: the store is about to close
+    if (this.h.stopped?.()) return { items: 0, errors: [...errors, 'stopped'] };
     const now = this.h.now(); const db = this.h.db(); let n = 0;
     const up = db.prepare(`INSERT INTO wse_inventory_items (device_id,kind,name,vendor,version,category,ai,approval,path,first_seen,last_seen) VALUES (?,?,?,?,?,?,?,'unreviewed',?,?,?)
       ON CONFLICT(device_id,kind,name) DO UPDATE SET version=excluded.version, vendor=COALESCE(excluded.vendor, wse_inventory_items.vendor), category=excluded.category, ai=excluded.ai, path=COALESCE(excluded.path, wse_inventory_items.path), last_seen=excluded.last_seen`);
