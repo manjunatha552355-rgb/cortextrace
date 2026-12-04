@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "CorteXtrace browser guard",
+  "version": "2.0.0",
+  "description": "Reports automated navigation and form submissions to the local CorteXtrace engine. Reads form field types only, never page content.",
+  "permissions": ["nativeMessaging", "webNavigation"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_start" }]
+}
