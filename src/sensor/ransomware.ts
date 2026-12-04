@@ -62,6 +62,15 @@ export class RansomwareGuard {
   }
 }
 
+/** The quarantine_id of a range restore (RESTORE_FILE with path '*'); parsed identically by sensor/core/src/restore.rs. */
+export const cacheRangeId = (from: number, to: number) => `cache:${from}-${to}`;
+export function parseCacheRange(id: string): [number, number] | null {
+  const m = /^cache:(\d+)-(\d+)$/.exec(id);
+  if (!m) return null;
+  const [from, to] = [Number(m[1]), Number(m[2])];
+  return Number.isSafeInteger(from) && Number.isSafeInteger(to) && from <= to ? [from, to] : null;
+}
+
 export interface CacheEntry { id: string; original: string; cached: string; bytes: number; at: number; sha256: string; restored_at: number | null }
 
 /**

@@ -1,6 +1,6 @@
 //! Authority checks of the sensor (C-30; items 75 and 76). Mirror of `src/sensor/authority.ts`: the TypeScript simulator
 //! and this file must agree, and `docs/V2_MANUAL_CHECKS.md` WS-H step "authority parity" replays the same fixtures
-//! through both. NOT COMPILED OR RUN on the authoring machine.
+//! through both. Run by sensor/core/tests/authority_parity.rs.
 //!
 //! The sensor never trusts the user-level engine. Authority is one of:
 //!  * a fleet-signed policy bundle (activation, rule-backed commands), or
@@ -108,13 +108,16 @@ pub fn verify_activation(
     // the device key signs the canonical JSON (sorted keys) of everything but device_signature
     let mut unsigned = consent.clone();
     unsigned.as_object_mut().map(|o| o.remove("device_signature"));
-    let sig = Signature::from_slice(&B64.decode(sig_b64).map_err(|_| "awaiting consent: signature is not base64")?).map_err(|_| "awaiting consent: bad signature length")?;
-    device_key.verify(canonical(&unsigned).as_bytes(), &sig).map_err(|_| "awaiting consent: consent record not signed by this device")?;
+    // like the TypeScript rule, any undecodable or wrong-length signature is simply "not signed by this device"
+    const NOT_SIGNED: &str = "awaiting consent: consent record not signed by this device";
+    let sig = B64.decode(sig_b64).ok().and_then(|b| Signature::from_slice(&b).ok()).ok_or(NOT_SIGNED)?;
+    device_key.verify(canonical(&unsigned).as_bytes(), &sig).map_err(|_| NOT_SIGNED)?;
     if consent.get("user_id").and_then(Value::as_str) != Some(os_user) {
         return Err("awaiting consent: consent record is for another user".into());
     }
-    if consent.get("status").and_then(Value::as_str) != Some("given") {
-        return Err("awaiting consent: consent is not given".into());
+    let status = consent.get("status").and_then(Value::as_str).unwrap_or_default();
+    if status != "given" {
+        return Err(format!("awaiting consent: consent {status}"));
     }
     if consent.get("notice_version").and_then(Value::as_str) != Some(notice_version) || consent.get("notice_sha256") != notice.get("sha256") {
         return Err("awaiting consent: the notice acknowledged is not the current one".into());

@@ -1,4 +1,4 @@
-# NOT COMPILED ON THE AUTHORING MACHINE. See sensor/README.md.
+# Built and tested with cargo 1.100 (see docs/V2_DECISIONS.md WSH-31).
 [package]
 name = "cortextrace-sensor-core"
 version.workspace = true
@@ -19,3 +19,4 @@ getrandom = "0.2"
 
 [build-dependencies]
 prost-build.workspace = true
+protox = "0.7"

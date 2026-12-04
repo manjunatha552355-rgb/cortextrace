@@ -1,4 +1,4 @@
-//! Linux sensor service backend. NOT COMPILED OR RUN on the authoring machine.
+//! Linux sensor service backend. Written against the core crate; only buildable on Linux (cargo check --target x86_64-unknown-linux-gnu needs a Linux linker/aya).
 //!
 //! Loads bpf/ctsensor.bpf.o with aya, reads the ring buffer into SensorEvents, writes the policy maps ONLY after the
 //! core accepted a grant. Fallbacks: no BPF LSM -> telemetry only + fanotify for file events (reported DEGRADED, approval
@@ -9,7 +9,8 @@
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use cortextrace_sensor_core::backend::{Backend, EnforceError, StartOutcome};
+    use cortextrace_sensor_core::backend::{Backend, EnforceCtx, EnforceError, Outcome, StartOutcome};
+    use cortextrace_sensor_core::restore::Restorer;
     use cortextrace_sensor_core::proto;
     use cortextrace_sensor_core::selfprotect::detect_other_edr;
     use serde_json::Value;
@@ -20,6 +21,8 @@ mod imp {
         has_btf: bool,
         has_bpf_lsm: bool,
         compat: Option<&'static str>,
+        /// quarantine and ransomware-cache vaults under /var/lib/cortextrace (root 0700)
+        pub restorer: Option<Restorer>,
     }
 
     impl LinuxBackend {
@@ -27,7 +30,7 @@ mod imp {
             let has_btf = std::path::Path::new("/sys/kernel/btf/vmlinux").exists();
             let lsm = std::fs::read_to_string("/sys/kernel/security/lsm").unwrap_or_default();
             let procs: Vec<String> = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| std::fs::read_to_string(e.path().join("comm")).ok()).map(|s| s.trim().to_string()).collect();
-            Self { has_btf, has_bpf_lsm: lsm.split(',').any(|m| m == "bpf"), compat: detect_other_edr(procs.iter().map(String::as_str)) }
+            Self { has_btf, has_bpf_lsm: lsm.split(',').any(|m| m == "bpf"), compat: detect_other_edr(procs.iter().map(String::as_str)), restorer: None }
         }
 
         /// nftables isolation: a dedicated table with a priority-before-filter hook; allow the resolved fleet IPs, loopback and
@@ -49,7 +52,7 @@ mod imp {
             use proto::Capability::*;
             let mut missing = vec![];
             if !self.has_btf {
-                missing.push(proto::MissingApproval { approval: proto::Approval::BtfKernel as i32, detail: "kernel has no BTF (/sys/kernel/btf/vmlinux): eBPF CO-RE programs cannot load; fanotify fallback only".into() });
+                missing.push(proto::MissingApproval { approval: "btf_kernel".into(), detail: "kernel has no BTF (/sys/kernel/btf/vmlinux): eBPF CO-RE programs cannot load; fanotify fallback only".into() });
             }
             proto::CapabilityReport {
                 available: vec![Edr as i32, DeviceControl as i32, DlpContentInspection as i32, Isolation as i32, RansomwareProtection as i32],
@@ -66,25 +69,27 @@ mod imp {
             StartOutcome { active: vec![], missing }
         }
 
-        fn enforce(&mut self, c: &proto::EnforcementCommand) -> Result<(), EnforceError> {
+        fn enforce(&mut self, c: &proto::EnforcementCommand, ctx: &EnforceCtx) -> Result<Outcome, EnforceError> {
             use proto::CommandKind::*;
+            use proto::enforcement_command::Params;
             match proto::CommandKind::try_from(c.kind) {
                 Ok(IsolateNetwork) => {
-                    let hosts = c.isolate.as_ref().map(|i| i.allow_hosts.clone()).unwrap_or_default();
+                    let hosts = match &c.params { Some(Params::Isolate(i)) => i.allow_hosts.clone(), _ => vec![] };
                     // resolve with getaddrinfo BEFORE dropping traffic, then pin as IPs
-                    Self::nft_isolate(&hosts).map_err(EnforceError::Failed)
+                    Self::nft_isolate(&hosts).map(|_| Outcome::default()).map_err(EnforceError::Failed)
                 }
                 Ok(ReleaseIsolation) => {
                     let _ = std::fs::remove_file("/etc/cortextrace/isolation.nft");
-                    Command::new("nft").args(["delete", "table", "inet", "cortextrace_iso"]).status().map(|_| ()).map_err(|e| EnforceError::Failed(e.to_string()))
+                    Command::new("nft").args(["delete", "table", "inet", "cortextrace_iso"]).status().map(|_| Outcome::default()).map_err(|e| EnforceError::Failed(e.to_string()))
                 }
                 Ok(KillProcess) => {
-                    let Some(p) = &c.process else { return Err(EnforceError::Failed("missing process".into())) };
+                    let Some(Params::Process(p)) = &c.params else { return Err(EnforceError::Failed("missing process".into())) };
                     // verify /proc/<pid>/exe hash against p.sha256 when given (a recycled pid must never be killed), then
                     // kill(-pgid) / walk children when p.tree; SIGKILL after 2 s
                     let _ = p;
-                    Ok(())
+                    Ok(Outcome::default())
                 }
+                Ok(RestoreFile) => self.restorer.as_ref().ok_or_else(|| EnforceError::Unsupported("no quarantine or cache vault configured".into()))?.run(c, ctx),
                 _ => Err(EnforceError::Unsupported("handled by the BPF maps".into())),
             }
         }

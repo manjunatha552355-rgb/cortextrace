@@ -1,4 +1,4 @@
-# NOT COMPILED ON THE AUTHORING MACHINE (no Rust toolchain). Reviewable source; see sensor/README.md.
+# Built and tested with cargo 1.100 (see docs/V2_DECISIONS.md WSH-31).
 [workspace]
 resolver = "2"
 members = ["core", "windows", "linux"]
