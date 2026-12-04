@@ -84,7 +84,7 @@ export const sensorEventPayloadSchema = z.discriminatedUnion('subtype', [
 export type SensorEventPayload = z.infer<typeof sensorEventPayloadSchema>;
 
 // ---------- payload per event type ----------
-export const DEVICE_ACTIONS = ['kill', 'lock', 'wipe_selective', 'wipe_full_mdm', 'isolate', 'release', 'process_kill'] as const;
+export const DEVICE_ACTIONS = ['kill', 'lock', 'wipe_selective', 'wipe_full_mdm', 'isolate', 'release', 'process_kill', 'restore_files'] as const;
 
 export const PAYLOAD_SCHEMAS = {
   agent_started: loose({ executable: z.string().max(4096).nullish(), version: z.string().max(64).nullish() }),

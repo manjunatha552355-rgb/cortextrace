@@ -11,13 +11,11 @@ type Row = Record<string, unknown>;
 
 export interface ProcNode { pid: number; ppid: number | null; exe: string; cmdline: string; at: number; signer: string | null; sha256: string | null; children: ProcNode[]; network: number; files: number; dns: number }
 
-/** Live process tree from stored process_start events (child list per pid; network, file and DNS counts per process). */
-export function processTree(db: DatabaseSync, from: number, to = Date.now()): ProcNode[] {
-  const rows = db.prepare(`SELECT ts, payload FROM events WHERE event_type = 'sensor_event' AND ts BETWEEN ? AND ? AND json_extract(payload,'$.subtype') IN ('process_start','network_connect','file_activity','dns_query') ORDER BY ts, id`).all(from, to) as Row[];
+/** Process tree from endpoint events oldest first (process_start builds nodes; network, file and DNS events count against their pid). Shared by the device and the fleet server. */
+export function buildProcessTree(rows: readonly { ts: number; payload: Record<string, any> }[]): ProcNode[] {
   const nodes = new Map<number, ProcNode>();
-  for (const r of rows) {
-    const p = JSON.parse(String(r.payload)) as Record<string, any>;
-    if (p.subtype === 'process_start') nodes.set(p.pid, { pid: p.pid, ppid: p.ppid ?? null, exe: p.exe, cmdline: p.cmdline, at: Number(r.ts), signer: p.signer ?? null, sha256: p.sha256 ?? null, children: [], network: 0, files: 0, dns: 0 });
+  for (const { ts, payload: p } of rows) {
+    if (p.subtype === 'process_start') nodes.set(p.pid, { pid: p.pid, ppid: p.ppid ?? null, exe: p.exe, cmdline: p.cmdline, at: ts, signer: p.signer ?? null, sha256: p.sha256 ?? null, children: [], network: 0, files: 0, dns: 0 });
     else if (typeof p.pid === 'number' && nodes.has(p.pid)) { const n = nodes.get(p.pid)!; if (p.subtype === 'network_connect') n.network++; else if (p.subtype === 'file_activity') n.files++; else n.dns++; }
   }
   const roots: ProcNode[] = [];
@@ -25,8 +23,21 @@ export function processTree(db: DatabaseSync, from: number, to = Date.now()): Pr
   return roots;
 }
 
+/** Live process tree from stored process_start events (child list per pid; network, file and DNS counts per process). */
+export function processTree(db: DatabaseSync, from: number, to = Date.now()): ProcNode[] {
+  const rows = db.prepare(`SELECT ts, payload FROM events WHERE event_type = 'sensor_event' AND ts BETWEEN ? AND ? AND json_extract(payload,'$.subtype') IN ('process_start','network_connect','file_activity','dns_query') ORDER BY ts, id`).all(from, to) as Row[];
+  return buildProcessTree(rows.map((r) => ({ ts: Number(r.ts), payload: JSON.parse(String(r.payload)) as Record<string, any> })));
+}
+
 export type Indicator = { kind: 'sha256'; value: string } | { kind: 'domain'; value: string } | { kind: 'ip'; value: string } | { kind: 'command'; value: string };
 export interface HuntHit { event_id: string; ts: number; subtype: string; pid: number | null; summary: string }
+/** Payload fields searched for each indicator kind (the fleet hunt uses the same ones). */
+export const HUNT_FIELDS: Record<Indicator['kind'], string[]> = { sha256: ['sha256', 'content_sha256', 'file_sha256'], domain: ['name', 'host'], ip: ['remote_ip'], command: ['cmdline'] };
+/** True when the payload holds the indicator: hashes, IPs and domains match exactly (a domain also matches its subdomains), a command pattern is a case-insensitive substring. */
+export function matchesIndicator(ind: Indicator, payload: Record<string, any>): boolean {
+  const v = ind.value.trim().toLowerCase();
+  return HUNT_FIELDS[ind.kind].some((f) => { const x = typeof payload[f] === 'string' ? (payload[f] as string).toLowerCase() : null; return x !== null && (ind.kind === 'command' ? x.includes(v) : ind.kind === 'domain' ? x === v || x.endsWith(`.${v}`) : x === v); });
+}
 const esc = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 /** Searches endpoint events for an indicator. Bounded (limit 500) and read-only. */
@@ -34,7 +45,7 @@ export function hunt(db: DatabaseSync, ind: Indicator, range: { from: number; to
   const v = ind.value.trim();
   if (!v || v.length > 512) throw new Error('indicator must be 1 to 512 characters');
   if (ind.kind === 'sha256' && !/^[0-9a-f]{64}$/i.test(v)) throw new Error('a sha256 indicator must be 64 hex characters');
-  const fields: Record<Indicator['kind'], string[]> = { sha256: ['sha256', 'content_sha256', 'file_sha256'], domain: ['name', 'host'], ip: ['remote_ip'], command: ['cmdline'] };
+  const fields = HUNT_FIELDS;
   const likes = fields[ind.kind].map((f) => `json_extract(payload,'$.${f}') LIKE ? ESCAPE '\\'`).join(' OR ');
   const arg = ind.kind === 'command' ? `%${esc(v)}%` : ind.kind === 'domain' ? `%${esc(v)}` : esc(v);
   const rows = db.prepare(`SELECT event_id, ts, payload FROM events WHERE event_type IN ('sensor_event','removable_media') AND ts BETWEEN ? AND ? AND (${likes}) ORDER BY ts DESC LIMIT ?`)

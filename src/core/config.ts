@@ -377,6 +377,8 @@ export const configSchema = z.object({
     actions: z.object({ wipe_requires_two_person: z.boolean().default(true) }).prefault({}),
     mail: z.object({ remediation: z.enum(['tag_only', 'quarantine', 'remove']).default('tag_only') }).prefault({}),
     extension_mode: z.enum(['audit', 'block']).default('audit'),
+    /** extension ids the fleet console blocks or allows (item 73); delivered in the signed bundle and turned into browser policy by the sensor */
+    extensions: z.object({ blocked: z.array(z.string().max(128)).max(500).default([]), allowed: z.array(z.string().max(128)).max(500).default([]) }).prefault({}),
     work_profile: z.object({ folders: z.array(z.string().max(1024)).max(64).default([]), repos: z.array(z.string().max(500)).max(256).default([]), browser_profile: z.string().max(200).nullable().default(null) }).prefault({}),
   }).prefault({}),
   reports: z.object({
@@ -467,6 +469,7 @@ export function weakenings(a: Config, b: Config): string[] {
   const APPS = { audit: 0, block: 1, allow_only: 2 } as const;
   if (APPS[b.sensor.apps.mode] < APPS[a.sensor.apps.mode]) w.push('relax application control');
   if (a.sensor.extension_mode === 'block' && b.sensor.extension_mode === 'audit') w.push('stop blocking browser extensions');
+  if (a.sensor.extensions.blocked.some((x) => !b.sensor.extensions.blocked.includes(x))) w.push('unblock a browser extension');
   if (addsTo(a.sensor.isolation.allow_hosts, b.sensor.isolation.allow_hosts)) w.push('widen the hosts an isolated device can reach');
   if (a.sensor.ransomware.auto_isolate && !b.sensor.ransomware.auto_isolate) w.push('stop auto-isolating on ransomware');
   if (b.sensor.ransomware.cache_gb < a.sensor.ransomware.cache_gb || b.sensor.ransomware.cache_hours < a.sensor.ransomware.cache_hours) w.push('shrink the ransomware rollback cache');

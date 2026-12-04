@@ -207,7 +207,7 @@ pub fn authorize_command(c: &Command, s: &mut SensorAuthorityState, now_ms: i64)
             return RejectedUnauthorised("command expired".into());
         }
         let ty = cmd.get("type").and_then(Value::as_str).unwrap_or_default();
-        let ok = matches!((ty, c.kind), ("isolate", "COMMAND_KIND_ISOLATE_NETWORK") | ("release", "COMMAND_KIND_RELEASE_ISOLATION") | ("process_kill", "COMMAND_KIND_KILL_PROCESS"));
+        let ok = matches!((ty, c.kind), ("isolate", "COMMAND_KIND_ISOLATE_NETWORK") | ("release", "COMMAND_KIND_RELEASE_ISOLATION") | ("process_kill", "COMMAND_KIND_KILL_PROCESS") | ("restore_files", "COMMAND_KIND_RESTORE_FILE"));
         if !ok {
             return RejectedUnauthorised(format!("a {ty} command does not authorise {}", c.kind));
         }

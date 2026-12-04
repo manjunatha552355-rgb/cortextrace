@@ -16,6 +16,8 @@ import { policyHandlers, registerBundleLongPoll } from './routes/policy.ts';
 import { samlHandlers } from './routes/saml.ts';
 import { roleHandlers } from './custom-roles.ts';
 import { commandHandlers } from './routes/commands.ts';
+import { sensorHandlers } from './routes/sensor.ts';
+import { syncKev } from './feeds.ts';
 import { ingest } from './routes/ingest.ts';
 import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
 import { tickAll } from './rollout.ts';
@@ -85,6 +87,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     ...roleHandlers(),
     ...samlHandlers(),
     ...commandHandlers(),
+    ...sensorHandlers(),
     ...ingest,
     ...auditHandlers({ tenancy }),
     ...approvalHandlers({ tenancy }),
@@ -113,6 +116,8 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         }
         await q(`UPDATE devices SET protection = 'protected', protection_reason = NULL WHERE protection = 'degraded' AND protection_reason LIKE 'silent%' AND last_seen >= $1`, [now - 15 * 60_000]);
         await reseal(o.db, t, now); // break-glass account back to sealed once its session is over
+        // item 72: daily CISA KEV sync when the admin turned it on (off by default; air-gapped installs import a bundle instead)
+        if (o.config.vulnerability_feeds.kev.enabled) await syncKev(q, { fetch: o.fetch ?? fetch, url: o.config.vulnerability_feeds.kev.url, now }).catch((e) => app.log('warn', 'KEV sync failed', { tenant_id: t, error: String(e.message).slice(0, 200) }));
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
         // with ClickHouse the table's TTL expires events (no export step); the Postgres events table is not used

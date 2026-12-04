@@ -2,6 +2,7 @@
 import { ApiError, notFound, deviceVisibility, type Ctx, type Handler } from '../app.ts';
 import { decodeCursor, encodeCursor, filterSql, pgEventStore } from '../storage/pg-event-store.ts';
 import { touchDevice } from './devices.ts';
+import { projectSensorEvents } from './sensor.ts';
 import { MAX_ID_PARAM, type ChFilter, type ClickHouseEvents } from '../storage/clickhouse-event-store.ts';
 
 /** The tenant's ClickHouse event store when `storage.events: clickhouse`, else null (Postgres). */
@@ -109,6 +110,8 @@ export const ingest: Record<string, Handler> = {
       if (gap) await ctx.audit({ action: 'ingest.sequence_gap', category: 'system', target: p.device_id, subject: p.device_id, after: { last, got: b.device_seq } });
       await touchDevice(ctx.q, p.device_id, now);
     }
+    // item 62 to 75: sensor events also become findings (DLP, checks, incidents, extensions, application control); the device id comes from the certificate
+    if (p.kind === 'device') await projectSensorEvents(ctx.q, p.device_id, ok, oldest);
     ctx.app.metrics.ingested += inserted;
     return { accepted: inserted, duplicates: ok.length - inserted, rejected, acknowledged_seq: ack };
   },

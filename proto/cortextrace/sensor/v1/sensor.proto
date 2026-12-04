@@ -335,6 +335,8 @@ message ProcessTarget {
   bool tree = 3;
 }
 
+// RESTORE_FILE: quarantine_id plus path restores one quarantined file; path "*" with quarantine_id "cache:<from_ms>-<to_ms>"
+// restores every ransomware-cache original the sensor stored in that period (WSH-24).
 message FileTarget {
   string path = 1;
   optional string sha256 = 2;

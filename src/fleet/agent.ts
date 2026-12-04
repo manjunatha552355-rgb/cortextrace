@@ -1,7 +1,7 @@
 // Endpoint fleet agent (items 4, 17, 18): verifies and applies signed bundles, executes signed commands, ships events.
 // Everything the server tells the device to do is checked here, independently of the transport: signature against the
 // keys pinned at enrolment, payload type, expiry, device scope, replay and (bundles) sequence.
-import type { KeyObject } from 'node:crypto';
+import { createHash, type KeyObject } from 'node:crypto';
 import { policyBundleSchema, type PolicyBundle, type SignedEnvelope } from '../contracts/policy.ts';
 import { fleetCommandSchema, TWO_PERSON_COMMANDS, type FleetCommand } from '../contracts/fleet.ts';
 import { parsePolicies, yamlSha256 } from '../gate/policy.ts';
@@ -64,6 +64,8 @@ export interface AgentDeps {
   runCommand(c: FleetCommand, env: SignedEnvelope): Promise<{ status: 'applied' | 'failed' | 'rejected'; detail: string }>;
   /** events with timestamp >= ts, oldest first (the server de-duplicates by event_id) */
   readEvents(fromTs: number, limit: number): AgentEvent[];
+  /** items 63, 71, 73, 75: the device's inventory and sensor state for the console; null when this device may not report (not managed, or consent does not allow it) */
+  sensorState?(): unknown | null;
   now?: () => number;
   /** offline buffer caps (defaults 1 GB / 7 days) and the drop report hook (audit entry + metric) */
   buffer?: { max_bytes?: number; max_age_ms?: number; onDrop?: (r: DropReport) => void };
@@ -91,7 +93,7 @@ export class FleetAgent {
 
   /** One pass: renew, bundles, commands (and approval verdicts), events. Each part is independent: one failing does not stop the others. */
   async tick() {
-    const steps: [string, () => Promise<void>][] = [['renew', async () => { await this.c.renewIfDue(this.now()); }], ['bundles', () => this.bundles()], ['commands', () => this.commands()], ['events', () => this.events()]];
+    const steps: [string, () => Promise<void>][] = [['renew', async () => { await this.c.renewIfDue(this.now()); }], ['bundles', () => this.bundles()], ['commands', () => this.commands()], ['events', () => this.events()], ['sensor', () => this.sensorState()]];
     let failed = 0;
     this.reached = false;
     for (const [name, fn] of steps) { try { await fn(); } catch (e) { failed++; this.lastError = `${name}: ${(e as Error).message}`; } }
@@ -143,6 +145,18 @@ export class FleetAgent {
       try { res = await this.d.runCommand(cmd, env as SignedEnvelope); } catch (e) { res = { status: 'failed', detail: (e as Error).message.slice(0, 500) }; }
       await this.net('POST', `/v2/devices/self/commands/${encodeURIComponent(cmd.command_id)}/result`, { ...res, at: this.now() });
     }
+  }
+
+  private sensorSent: { hash: string; at: number } | null = null;
+  /** Sends the sensor state when it changed, and at least hourly so the console can tell a quiet device from a silent one. */
+  async sensorState() {
+    const report = this.d.sensorState?.();
+    if (!report) return;
+    const hash = createHash('sha256').update(JSON.stringify(report)).digest('hex');
+    if (this.sensorSent && this.sensorSent.hash === hash && this.now() - this.sensorSent.at < 3_600_000) return;
+    const r = await this.net('POST', '/v2/devices/self/sensor-state', report);
+    if (r.status !== 204 && r.status !== 200) throw new Error(`sensor-state ${r.status}`);
+    this.sensorSent = { hash, at: this.now() };
   }
 
   /** Reads new events into the disk buffer, then flushes the buffer oldest first. A batch leaves the buffer only after the server acknowledged it. */

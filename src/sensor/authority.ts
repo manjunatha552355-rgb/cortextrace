@@ -98,7 +98,7 @@ export const KIND_CAPABILITY: Record<Kind, CapabilityName> = {
 };
 
 /** Fleet command type -> the sensor kind it authorises. Fleet types without a sensor kind (lock, wipe, kill) never authorise a sensor command. */
-const FLEET_TYPE_KIND: Partial<Record<FleetCommand['type'], Kind>> = { isolate: 'COMMAND_KIND_ISOLATE_NETWORK', release: 'COMMAND_KIND_RELEASE_ISOLATION', process_kill: 'COMMAND_KIND_KILL_PROCESS' };
+const FLEET_TYPE_KIND: Partial<Record<FleetCommand['type'], Kind>> = { isolate: 'COMMAND_KIND_ISOLATE_NETWORK', release: 'COMMAND_KIND_RELEASE_ISOLATION', process_kill: 'COMMAND_KIND_KILL_PROCESS', restore_files: 'COMMAND_KIND_RESTORE_FILE' };
 
 /** Bundle sections whose items authorise a kind, and the item action that must match. */
 const RULE_SECTION: Partial<Record<Kind, { section: 'app_rules' | 'device_control_rules' | 'rule_packs'; matches: (item: Record<string, unknown>, c: Command) => boolean }>> = {

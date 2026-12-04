@@ -213,3 +213,30 @@ test('DNS lookups reach the canary hook (item 38); ransomware signals ask the co
     } finally { await r.done(); }
   });
 });
+
+test('restore_files (WSH-24): a quarantined file is restored by id and signed path; a range restores the sensor-held cache; both fleet-signed only, audited, fail closed without the sensor', async () => {
+  await withEngine(async (e) => {
+    const r = await rig(e);
+    try {
+      r.m.start(r.trust);
+      await until(() => r.m.state === 'active');
+      const one = await r.m.handleFleetCommand(r.cmd({ type: 'restore_files', params: { quarantine_id: 'q1', path: '/home/a/doc.docx', sha256: 'a'.repeat(64) } }));
+      assert.equal(one.status, 'applied', one.detail);
+      assert.deepEqual(r.sim.state.restored, ['/home/a/doc.docx']);
+      const range = await r.m.handleFleetCommand(r.cmd({ type: 'restore_files', params: { from: 1000, to: 5000 } }));
+      assert.equal(range.status, 'applied', range.detail);
+      assert.deepEqual(r.sim.state.restored, ['/home/a/doc.docx', '*'], 'the range travels as path * with a cache: id');
+      // no target at all is a failure, never a guess
+      assert.equal((await r.m.handleFleetCommand(r.cmd({ type: 'restore_files', params: {} }))).status, 'failed');
+      assert.ok(auditActions(e).includes('device.restore_files.applied'));
+    } finally { await r.done(); }
+    const down = await rig(e, { simulate: false });
+    try {
+      down.m.start(down.trust);
+      await new Promise((res) => setTimeout(res, 150));
+      const res = await down.m.handleFleetCommand(down.cmd({ type: 'restore_files', params: { from: 1, to: 2 } }));
+      assert.equal(res.status, 'rejected');
+      assert.match(res.detail, /no verified sensor/);
+    } finally { await down.done(); }
+  });
+});

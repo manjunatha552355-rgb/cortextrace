@@ -52,6 +52,7 @@ export function startFleetLink(engine: Engine, opts: { dir: string; version: str
           reason: `offline buffer over its ${r.reason === 'age' ? '7 day' : '1 GB'} cap`, after: { ...r, severity: 'HIGH' } });
       },
     },
+    sensorState: () => engine.sensorReport(),
     readEvents: (fromTs, limit) => engine.store.queryEvents({ from: fromTs, order: 'asc', limit } as never),
   });
   const t = setInterval(() => { if (!engine.stopped) void agent.tick().catch(() => {}); }, opts.poll_ms ?? POLL_MS);

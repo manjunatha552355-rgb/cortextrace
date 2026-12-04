@@ -278,6 +278,13 @@ export class SensorManager extends EventEmitter {
         case 'kill':
           if (cmd.params.pid === undefined) return { command_id: id, status: 'failed', detail: 'a process kill needs a pid' };
           return await viaSensor({ kind: 'COMMAND_KIND_KILL_PROCESS', process: { pid: cmd.params.pid, sha256: null, tree: true } });
+        case 'restore_files': {
+          // the sensor holds the quarantine and the ransomware cache (WSH-23): a quarantined file is restored by id with the path and hash the server signed; a range restores the cached originals of that period ('*' with a cache: id)
+          const q = cmd.params;
+          if (q.quarantine_id && q.path) return await viaSensor({ kind: 'COMMAND_KIND_RESTORE_FILE', file: { path: q.path, sha256: q.sha256 ?? null, quarantine_id: q.quarantine_id } });
+          if (q.from !== undefined && q.to !== undefined) return await viaSensor({ kind: 'COMMAND_KIND_RESTORE_FILE', file: { path: '*', sha256: null, quarantine_id: `cache:${q.from}-${q.to}` } });
+          return { command_id: id, status: 'failed', detail: 'a restore needs a quarantine id and path, or a time range' };
+        }
         case 'lock':
           if (!this.d.handlers?.lock) return { command_id: id, status: 'unsupported', detail: 'no screen lock handler on this device' };
           await this.d.handlers.lock(cmd.params.lock_message ?? null);

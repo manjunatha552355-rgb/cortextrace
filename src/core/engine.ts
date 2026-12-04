@@ -51,6 +51,7 @@ import { ProcessTracker, NetworkCollector } from '../collectors/process.ts';
 import { FilesystemCollector, type WatchTarget } from '../collectors/filesystem.ts';
 import { SensorManager } from '../sensor/manager.ts';
 import { loadSensorTrust } from '../sensor/trust.ts';
+import { buildSensorReport } from '../sensor/report.ts';
 import { SupplyService } from '../supply/service.ts';
 import { shimCommand, type ShimCommand } from '../supply/mcp.ts';
 import { Governance, type GovernanceOptions } from '../governance/service.ts';
@@ -455,6 +456,12 @@ export class Engine extends EventEmitter {
       else if (this.sensor.running) this.sensor.update({ bundle: r.trust.bundle, consent: r.trust.consent });
       else this.sensor.start(r.trust);
     } catch (e) { this.log.warn('sensor', 'sensor refresh failed; the channel stays closed', { error: (e as Error).message }); this.sensor.stop(); }
+  }
+
+  /** Items 63, 71, 73, 75: what this device tells the fleet. Only a managed device whose user has acknowledged the notice reports (item 63: inventory only after consent). */
+  sensorReport() {
+    if (this.stopped || this.cfg().consent.device_mode !== 'managed' || this.gov.gateRestriction() !== null) return null;
+    return buildSensorReport({ db: this.store.db, deviceId: this.deviceId, status: this.sensor.status(), withInventory: true });
   }
 
   /** true from the start of stop(): work deferred from engine events must check it before touching the store */
