@@ -223,8 +223,11 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   // measured (ms) and reported, never captured half-drawn. PAGE_READY_MAX_MS only bounds a page that never finishes.
   const PAGE_READY_MAX_MS = 20_000;
   const probeJs = '(() => { const m = document.querySelector("main.content"); return { fresh: !!m && !m.__e2eSeen, busy: !!m?.querySelector("[aria-busy=true]"), text: m?.innerText.length ?? 0, title: document.querySelector(".topbar h1")?.innerText ?? "", sidebar: !!document.querySelector("nav.sidebar") }; })()';
-  // the page already on screen after the reload: navigating to it again does not remount <main>
-  let prevPage = String(await w.webContents.executeJavaScript('location.hash')).replace(/^#\/?/, '').split('?')[0] || 'overview';
+  // Start from the first listed page, whatever the app's default route is, so the loop below never waits for a remount
+  // that cannot happen (navigating to the page already on screen keeps the same <main>).
+  await w.webContents.executeJavaScript(`location.hash = '#/${pages[0]}'`);
+  for (const t0 = Date.now(); Date.now() - t0 < PAGE_READY_MAX_MS; await wait(100)) { const pr = await w.webContents.executeJavaScript(probeJs); if (!pr.busy && pr.text >= 20) break; }
+  let prevPage = pages[0]!.split('?')[0]!;
   for (const [i, p] of pages.entries()) {
     const samePage = p.split('?')[0] === prevPage; // a tab switch keeps the same <main>
     prevPage = p.split('?')[0]!;
