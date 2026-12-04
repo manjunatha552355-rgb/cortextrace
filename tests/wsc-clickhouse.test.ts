@@ -104,25 +104,32 @@ test('clickhouse adapter against the fake: the EventStore conformance suite', as
   } finally { await ch.close(); }
 });
 
-test('clickhouse adapter: DDL has daily partitions and the TTL from retention, the TTL follows a config change, rows expire', async () => {
+test('clickhouse adapter: DDL has daily partitions and no TTL; retention is server-driven and skips held users and devices', async () => {
   const ch = await fakeClickHouse();
   try {
-    const mk = (days: number) => clickhouseEventStore({ url: ch.url, tenantId: 't_a', ttlDays: days });
-    await mk(90).ensureSchema();
+    const mk = (tenant: string) => clickhouseEventStore({ url: ch.url, tenantId: tenant, ttlDays: 30 });
+    await mk('t_a').ensureSchema();
     assert.match(ch.ddl[0]!, /PARTITION BY toYYYYMMDD\(toDateTime\(intDiv\(ts, 1000\)\)\)/);
     assert.match(ch.ddl[0]!, /ORDER BY \(tenant_id, ts, event_id\)/);
-    assert.match(ch.ddl[0]!, /TTL toDateTime\(intDiv\(ts, 1000\)\) \+ INTERVAL 90 DAY DELETE/);
-    assert.equal(ch.ttlDays, 90);
-    await mk(30).ensureSchema(); // restart with a shorter retention
-    assert.equal(ch.ttlDays, 30);
-    assert.match(ch.ddl.at(-1)!, /MODIFY TTL .* INTERVAL 30 DAY DELETE/);
-    const s = mk(30);
-    await s.appendCounted([ev({ event_id: 'old', timestamp: T0 - 40 * DAY }), ev({ event_id: 'new', timestamp: T0 - 2 * DAY }), ev({ event_id: 'new2', timestamp: T0 })]);
-    assert.deepEqual(ch.partitions(), ['20251201', '20260108', '20260110'], 'one partition per day');
-    assert.equal(ch.expire(T0), 1);
-    assert.equal(await s.countEvents({}), 2);
+    assert.ok(!ch.ddl.some((d) => /^\s*TTL |\nTTL |MODIFY TTL/m.test(d)), 'a TTL would delete behind a legal hold');
+    assert.equal(ch.ddl.at(-1), 'ALTER TABLE events REMOVE TTL', 'a table made by an earlier version loses its TTL');
+    const a = mk('t_a'), b = mk('t_b');
+    await a.appendCounted([
+      ev({ event_id: 'old', timestamp: T0 - 40 * DAY }), ev({ event_id: 'old-held-user', timestamp: T0 - 40 * DAY, user_id: 'u_held' } as never),
+      ev({ event_id: 'old-held-dev', timestamp: T0 - 40 * DAY, device_id: 'd_held' } as never), ev({ event_id: 'new', timestamp: T0 - 2 * DAY }),
+    ]);
+    await b.appendCounted([ev({ event_id: 'b-old', timestamp: T0 - 40 * DAY })]);
+    assert.deepEqual(ch.partitions(), ['20251201', '20260108'], 'one partition per day');
+    await a.deleteExpired(T0 - 30 * DAY, { users: ['u_held'], devices: ['d_held'] });
+    const left = (await a.queryEvents({ limit: 100 })).items.map((e) => e.event_id).sort();
+    assert.deepEqual(left, ['new', 'old-held-dev', 'old-held-user'], 'only the unheld expired event is gone');
+    assert.equal(await b.countEvents({}), 1, "another tenant's events are not touched");
+    await a.deleteExpired(T0 - 30 * DAY, { users: [], devices: [] });
+    assert.deepEqual((await a.queryEvents({ limit: 100 })).items.map((e) => e.event_id), ['new'], 'after release everything past retention goes');
     assert.throws(() => clickhouseEventStore({ url: ch.url, tenantId: 't', ttlDays: 0 }), /ttlDays/);
     assert.throws(() => clickhouseEventStore({ url: ch.url, tenantId: 't', ttlDays: 5, table: 'events; DROP TABLE x' }), /identifiers/);
+    // values only travel as typed parameters here too
+    for (const l of ch.log.filter((x) => /DELETE/.test(x.sql))) assert.ok(!l.sql.includes('u_held') && !l.sql.includes('d_held'), l.sql);
   } finally { await ch.close(); }
 });
 
@@ -173,7 +180,7 @@ test('fleet server with storage.events: clickhouse: ingest, list, get, query, po
   const ch = await fakeClickHouse();
   const fx = await fixture({ storage: { events: 'clickhouse', clickhouse_url: ch.url }, limits: { query_max_rows: 1000 } });
   try {
-    assert.match(ch.ddl[0]!, /INTERVAL 90 DAY/, 'schema created at start with the retention TTL');
+    assert.match(ch.ddl[0]!, /PARTITION BY/, 'schema created at start (no table TTL: retention is server-driven)');
     const a = fx.tenants.a;
     const admin = await fx.user(a, ['owner'], 'u_admin');
     const dev = await fx.device(a);

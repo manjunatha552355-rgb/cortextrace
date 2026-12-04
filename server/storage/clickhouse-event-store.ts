@@ -2,8 +2,8 @@
 // No client library: `fetch` against `POST /?database=..` with SQL in the body. Values never go into SQL text: every value
 // is a typed query parameter (`{name:Type}` + a `param_name` form field), so there is nothing to inject into.
 //
-// Layout: one table, partitioned by day (cheap retention and pruning), ordered by (tenant_id, ts, event_id), TTL from
-// `retention.events_days`. Tenant scoping is bound into the store (tenant_id is the first condition of every statement),
+// Layout: one table, partitioned by day, ordered by (tenant_id, ts, event_id). Retention is server-driven (deleteExpired, from
+// `retention.events_days`, skipping what legal holds protect), not a table TTL. Tenant scoping is bound into the store (tenant_id is the first condition of every statement),
 // the same way pgEventStore is bound to a row-level-security connection.
 // Duplicates: appendEvents checks which event ids already exist inside the batch's time window and inserts only new ones;
 // ReplacingMergeTree and `LIMIT 1 BY event_id` / `uniqExact` on reads cover two writers racing on the same id.
@@ -100,7 +100,7 @@ export function clickhouseEventStore(o: ClickHouseOptions) {
   };
 
   const self = {
-    /** DDL: daily partitions, ordered for tenant + time range scans, TTL deletes by itself. Safe to run on every start (changes the TTL when the config changed). */
+    /** DDL: daily partitions, ordered for tenant + time range scans. Safe to run on every start. */
     async ensureSchema() {
       await http(`CREATE TABLE IF NOT EXISTS ${table} (
   tenant_id String, event_id String, ts Int64, device_id String, user_id String, agent_type String, session_id String, event_type String,
@@ -108,9 +108,23 @@ export function clickhouseEventStore(o: ClickHouseOptions) {
   INDEX idx_device device_id TYPE bloom_filter GRANULARITY 4, INDEX idx_session session_id TYPE bloom_filter GRANULARITY 4
 ) ENGINE = ReplacingMergeTree
 PARTITION BY toYYYYMMDD(toDateTime(intDiv(ts, 1000)))
-ORDER BY (tenant_id, ts, event_id)
-TTL toDateTime(intDiv(ts, 1000)) + INTERVAL ${o.ttlDays} DAY DELETE`);
-      await http(`ALTER TABLE ${table} MODIFY TTL toDateTime(intDiv(ts, 1000)) + INTERVAL ${o.ttlDays} DAY DELETE`);
+ORDER BY (tenant_id, ts, event_id)`);
+      // No table TTL: a TTL deletes by itself and cannot know about legal holds (item 81). Retention is server-driven (deleteExpired).
+      // A table made by an earlier version still has one: remove it so nothing expires behind a hold.
+      await http(`ALTER TABLE ${table} REMOVE TTL`).catch((e) => { if (!(e instanceof ClickHouseError && /no TTL|not have TTL|BAD_ARGUMENTS/i.test(e.message))) throw e; });
+    },
+
+    /**
+     * Retention (item 21) with legal holds (item 81): deletes this tenant's events older than `cutoff`, except those of held users
+     * and devices. The caller skips this entirely while a hold on an incident is active. A mutation: ClickHouse applies it in the background.
+     */
+    async deleteExpired(cutoff: number, held: { users: string[]; devices: string[] }): Promise<void> {
+      const q = new Query();
+      q.cond(`tenant_id = ${q.bind('String', o.tenantId)}`);
+      q.cond(`ts < ${q.bind('Int64', cutoff)}`);
+      if (held.users.length) q.cond(`user_id NOT IN ${q.bind('Array(String)', held.users)}`);
+      if (held.devices.length) q.cond(`device_id NOT IN ${q.bind('Array(String)', held.devices)}`);
+      await http(`ALTER TABLE ${table} DELETE ${q.clause}`, q.params);
     },
 
     /** Inserts the events not stored yet (in batches of `batchRows`) and returns how many were new. */

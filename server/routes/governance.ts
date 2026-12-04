@@ -189,14 +189,17 @@ export const governanceHandlers: Record<string, Handler> = {
   },
 };
 
-/** Server-side escalation clock (item 79): unacknowledged past the SLA goes to the IT manager once; an expired exception reopens. */
+/**
+ * Server-side escalation clock (item 79): unacknowledged past the SLA goes to the IT manager once; an expired exception reopens.
+ * The SLA is the tenant policy the device applied (`escalation.ack_sla_h`): it arrives as sla_due_at, and a reopened escalation gets the same span again.
+ */
 export async function escalationTick(q: Q, now: number, audit: (a: { action: string; target: string; subject: string | null; after: unknown }) => Promise<void>, alert: (title: string, detail: string) => void) {
   for (const r of await q(`UPDATE escalations SET sla_escalated = true, notified = notified || '"it_manager"'::jsonb WHERE status = 'open' AND NOT sla_escalated AND sla_due_at <= $1 RETURNING *`, [now])) {
     const notified = (r.notified as string[]).includes('it_manager') ? r.notified : [...r.notified, 'it_manager'];
     await audit({ action: 'escalation.sla_breached', target: r.escalation_id, subject: r.user_id, after: { notified } });
     alert('Escalation not acknowledged in time', `${r.escalation_id} (${r.trigger}) went past its SLA; the IT manager is added`);
   }
-  for (const r of await q(`UPDATE escalations SET status = 'open', resolution = NULL, resolved_at = NULL, exception_expires_at = NULL, sla_escalated = false, sla_due_at = $1 + 24 * 3600000 WHERE resolution = 'exception_granted' AND exception_expires_at <= $1 RETURNING *`, [now])) {
+  for (const r of await q(`UPDATE escalations SET status = 'open', resolution = NULL, resolved_at = NULL, exception_expires_at = NULL, sla_escalated = false, sla_due_at = $1 + (sla_due_at - created_at) WHERE resolution = 'exception_granted' AND exception_expires_at <= $1 RETURNING *`, [now])) {
     await audit({ action: 'exception.expired', target: r.escalation_id, subject: r.user_id, after: { status: 'open' } });
   }
 }

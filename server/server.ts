@@ -123,7 +123,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         await reseal(o.db, t, now); // break-glass account back to sealed once its session is over
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
-        // with ClickHouse the table's TTL expires events (no export step); the Postgres events table is not used
+        // with ClickHouse retention runs below (deleteExpired, no export step); the Postgres events table is not used
         // legal holds (item 81) pause deletion for the held users and devices; a hold on an incident pauses all of it
         const hold = await activeHolds(q);
         if (!chCfg && !o.config.retention.archive_events && !hold.all) await q(`DELETE FROM events WHERE ts < $1 AND ${notHeld(2, 3)}`, [now - o.config.retention.events_days * 86_400_000, hold.users, hold.devices]);
@@ -131,6 +131,8 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         await escalationTick(q, now, async (a) => { await store.appendAudit({ actor: sys, action: a.action, category: 'protection', target: a.target, subject: a.subject, tenant_id: t, after: a.after as never, links: { escalation_id: a.target } }); }, (title, detail) => app.alert({ severity: 'MEDIUM', title, detail, tenant_id: t }));
       });
       const held = await o.db.tx(t, (q) => activeHolds(q));
+      // ClickHouse has no table TTL (it would delete behind a hold): retention is this call, skipping what the holds protect
+      if (chCfg && !held.all) await chFor(t)!.deleteExpired(now - o.config.retention.events_days * 86_400_000, held).catch((e) => { app.metrics.errors++; app.log('error', 'ClickHouse retention failed', { tenant_id: t, error: String(e.message).slice(0, 200) }); });
       if (o.config.retention.archive_events && !chCfg && !held.all) {
         // item 21: export, verify, then delete (never delete first)
         const r = await archiveExpiredEvents({ db: o.db, tenancy, blobs: blobs(), tenantId: t, held, cutoff: now - o.config.retention.events_days * 86_400_000, now, archiveDays: o.config.retention.archive_days });

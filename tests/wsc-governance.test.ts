@@ -236,3 +236,62 @@ for (const archive of [true, false]) {
     } finally { await fx.close(); }
   });
 }
+
+// ---------- legal holds with ClickHouse (no table TTL: retention is server-driven) ----------
+test('legal holds hold with storage.events: clickhouse: held users and devices stay, an incident hold keeps everything, release lets it go', async () => {
+  const { fakeClickHouse } = await import('./clickhouse-fake.ts');
+  const { clickhouseEventStore } = await import('../server/storage/clickhouse-event-store.ts');
+  const { makeEvent } = await import('../src/core/schema.ts');
+  const ch = await fakeClickHouse();
+  const fx = await fixture({ storage: { events: 'clickhouse', clickhouse_url: ch.url } });
+  try {
+    const a = fx.tenants.a;
+    assert.ok(!ch.ddl.some((d) => /TTL/.test(d) && !/REMOVE TTL/.test(d)), 'no TTL anywhere in the schema');
+    const auditor = await fx.user(a, ['auditor']);
+    const admin = await fx.user(a, ['admin']);
+    const store = clickhouseEventStore({ url: ch.url, tenantId: a, ttlDays: fx.config.retention.events_days });
+    const old = fx.clock.now - (fx.config.retention.events_days + 5) * DAY;
+    const e = (id: string, o: Record<string, unknown>) => makeEvent({ event_type: 'agent_started', source: 'engine', agent_type: 'claude-code', adapter_id: 'claude-code', session_id: 's', severity: 'INFO', payload: {}, event_id: id, timestamp: old, ...o } as never);
+    await store.appendCounted([e('e_free', { user_id: 'u_free', device_id: 'd_free' }), e('e_user', { user_id: 'u_held', device_id: 'd_x' }), e('e_dev', { user_id: 'u_y', device_id: 'd_held' })]);
+    const ids = async () => (await store.queryEvents({ limit: 100 })).items.map((x) => x.event_id).sort();
+    const h1 = await fx.api('POST', '/v2/legal-holds', { token: auditor.token, body: { scope: { users: ['u_held'], devices: ['d_held'] }, reason: 'case' } });
+    await fx.srv.tick();
+    assert.deepEqual(await ids(), ['e_dev', 'e_user']);
+    await fx.api('POST', `/v2/legal-holds/${h1.body.hold_id}/release`, { token: admin.token, body: { reason: 'done' } });
+    await fx.srv.tick();
+    assert.deepEqual(await ids(), []);
+    await store.appendCounted([e('e_all', { user_id: 'u_free', device_id: 'd_free' })]);
+    const h2 = await fx.api('POST', '/v2/legal-holds', { token: auditor.token, body: { scope: { incidents: ['inc_1'] }, reason: 'incident' } });
+    await fx.srv.tick();
+    assert.deepEqual(await ids(), ['e_all'], 'an incident hold pauses all deletion');
+    await fx.api('POST', `/v2/legal-holds/${h2.body.hold_id}/release`, { token: admin.token, body: { reason: 'done' } });
+    await fx.srv.tick();
+    assert.deepEqual(await ids(), []);
+  } finally { await fx.close(); await ch.close(); }
+});
+
+test('escalations: the tenant SLA (escalation.ack_sla_h) the device applied is the server clock, not a fixed 24 hours', async () => {
+  const fx = await fixture();
+  try {
+    const a = fx.tenants.a;
+    const dev = await fx.device(a);
+    const H = 3_600_000;
+    const now = fx.clock.now;
+    const ship = (id: string, hours: number) => fx.api('POST', '/v2/devices/self/escalations', { device: dev, body: esc(dev, { escalation_id: id, created_at: now, sla_due_at: now + hours * H }) });
+    await ship('e_2h', 2); await ship('e_72h', 72);
+    const read = async (id: string) => (await fx.api('GET', '/v2/escalations', { token: (await fx.user(a, ['responder'])).token })).body.items.find((e: any) => e.escalation_id === id);
+    fx.clock.now = now + 3 * H;
+    await fx.srv.tick();
+    assert.ok((await read('e_2h')).notified.includes('it_manager'), 'a 2 hour SLA breaches after 3 hours');
+    assert.ok(!(await read('e_72h')).notified.includes('it_manager'), 'a 72 hour SLA does not');
+    // an exception on the 72 hour escalation reopens it with the same 72 hours
+    const responder = await fx.user(a, ['responder']);
+    const done = await fx.api('POST', '/v2/escalations/e_72h/resolve', { token: responder.token, body: { resolution: 'exception_granted', note: 'temporary', exception_expires_at: fx.clock.now + H } });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    fx.clock.now += 2 * H;
+    await fx.srv.tick();
+    const re = await read('e_72h');
+    assert.equal(re.status, 'open');
+    assert.equal(re.sla_due_at, fx.clock.now + 72 * H);
+  } finally { await fx.close(); }
+});
