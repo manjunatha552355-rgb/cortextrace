@@ -266,6 +266,8 @@ export const approvalVerdictSchema = z.strictObject({
 // ---------- backups and legal holds (item 81) ----------
 export const backupRun = z.strictObject({ backup_id: id, type: z.enum(['postgres', 'clickhouse', 'audit_anchors', 'evidence', 'endpoint_logs']), started_at: ms, finished_at: ms.nullable(), size: z.number().int().nonnegative(), location: z.string(), status: z.enum(['running', 'ok', 'failed']), verified: z.boolean() });
 export const backupVerify = z.strictObject({ backup_id: id.optional() });
+/** WSC-36: the restore drill runs in process against an isolated database and answers with its result. */
+export const backupVerifyResult = z.strictObject({ backup_id: id, ok: z.boolean(), checked_entries: z.number().int().nonnegative(), head_seq: z.number().int().nonnegative(), head_hash: z.string(), restored: z.record(z.string(), z.number().int().nonnegative()), detail: z.string() });
 export const jobAccepted = z.strictObject({ job_id: id, status: z.literal('queued') });
 export const legalHoldCreate = z.strictObject({ scope: z.strictObject({ users: z.array(id).max(1000).optional(), devices: z.array(id).max(1000).optional(), incidents: z.array(id).max(1000).optional() }), reason });
 export const legalHold = legalHoldCreate.extend({ hold_id: id, created_by: z.string(), created_at: ms, released_at: ms.nullable() });
@@ -461,7 +463,7 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/integrations/{type}/callback', op: 'integrationCallback', tag: 'integrations', summary: 'Inbound provider callback (Slack, Teams, ticketing, canary service)', items: [3, 26, 38], auth: ['signed_callback'], roles: [], body: z.record(z.string(), z.unknown()), response: z.record(z.string(), z.unknown()), idempotency: 'optional', description: 'Verified with the provider signature (Slack v0 HMAC with a 5-minute replay window, Teams/Bot Framework JWT, HMAC for the others) and, for approvals, a single-use token bound to the approver identity. See src/contracts/connectors.ts.' },
   // backups and legal holds
   { method: 'get', path: '/v2/backups', op: 'listBackups', tag: 'backups', summary: 'Backup runs', items: [81], auth: human, roles: R.audit, query: pageQuery, response: page(backupRun) },
-  { method: 'post', path: '/v2/backups/verify', op: 'verifyBackup', tag: 'backups', summary: 'Restore into isolation and verify the audit chain', items: [81], auth: human, roles: R.audit, body: backupVerify, response: jobAccepted, status: 202, ...write },
+  { method: 'post', path: '/v2/backups/verify', op: 'verifyBackup', tag: 'backups', summary: 'Restore the latest server backup into an isolated database and verify the audit chain and row counts (404 when there is no backup)', items: [81], auth: human, roles: R.audit, body: backupVerify, response: backupVerifyResult, ...write },
   { method: 'get', path: '/v2/legal-holds', op: 'listLegalHolds', tag: 'backups', summary: 'Legal holds', items: [81], auth: human, roles: R.audit, query: pageQuery, response: page(legalHold) },
   { method: 'post', path: '/v2/legal-holds', op: 'createLegalHold', tag: 'backups', summary: 'Pause deletion for named subjects or incidents', items: [81], auth: ['user'], roles: R.audit, body: legalHoldCreate, response: legalHold, status: 201, ...write },
   { method: 'post', path: '/v2/legal-holds/{id}/release', op: 'releaseLegalHold', tag: 'backups', summary: 'Release a hold', items: [81], auth: ['user'], roles: R.admin, body: legalHoldRelease, response: legalHold, ...write },

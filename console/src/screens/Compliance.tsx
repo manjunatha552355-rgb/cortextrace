@@ -7,7 +7,7 @@ import { useApp } from '../app-context.tsx';
 import { navigate } from '../router.ts';
 import { can } from '../vm/permissions.ts';
 import type { BackupRun, ConsentView, Escalation, LegalHold } from '../types.ts';
-import { Field, PageHeader, Pill, Time } from '../components/common.tsx';
+import { FailureNotice, Field, PageHeader, Pill, Time } from '../components/common.tsx';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { DataList, type Col } from '../components/DataList.tsx';
 
@@ -77,6 +77,11 @@ export function Backups() {
   const { me } = useApp();
   const [n, setN] = useState(0);
   const [creating, setCreating] = useState(false);
+  const [drill, setDrill] = useState<{ busy: boolean; ok: boolean | null; detail: string; error: unknown }>({ busy: false, ok: null, detail: '', error: null });
+  const runDrill = async () => {
+    setDrill({ busy: true, ok: null, detail: '', error: null });
+    try { const r = await post<{ ok: boolean; detail: string }>('/v2/backups/verify', {}); setDrill({ busy: false, ok: r.ok, detail: r.detail, error: null }); setN((x) => x + 1); } catch (e) { setDrill({ busy: false, ok: null, detail: '', error: e }); }
+  };
   const [release, setRelease] = useState<LegalHold | null>(null);
   const [users, setUsers] = useState('');
   const [devices, setDevices] = useState('');
@@ -100,9 +105,12 @@ export function Backups() {
   return (
     <>
       <PageHeader title={ct('backups.title')} />
-      <DataList<BackupRun> name="backups" label={ct('backups.title')} columns={cols} getKey={(b) => b.backup_id} role="auditor" deps={[]} unavailable="unavail.backups" load={pageOf<BackupRun>('/v2/backups')}
+      <DataList<BackupRun> name="backups" label={ct('backups.title')} columns={cols} getKey={(b) => b.backup_id} role="auditor" deps={[n]} unavailable="unavail.backups" load={pageOf<BackupRun>('/v2/backups')}
         empty={{ title: ct('backups.empty.title'), cta: { label: ct('backups.empty.cta'), onClick: () => navigate('/audit') } }} />
       <p className="muted">{ct('backups.note')}</p>
+      {can(me, 'verifyBackup') && <p><button className="btn" disabled={drill.busy} onClick={() => void runDrill()}>{drill.busy ? ct('common.working') : ct('backups.drill')}</button></p>}
+      {drill.ok !== null && <p role="status" className={drill.ok ? 'muted' : 'notice notice-warn'}>{ct(drill.ok ? 'backups.drill_ok' : 'backups.drill_fail', { detail: drill.detail })}</p>}
+      <FailureNotice error={drill.error} />
       <h2 className="section-title">{ct('holds.title')}</h2>
       {can(me, 'createLegalHold') && <button className="btn primary" onClick={() => { setUsers(''); setDevices(''); setIncidents(''); setCreating(true); }}>{ct('holds.new')}</button>}
       <DataList<LegalHold> name="legal-holds" label={ct('holds.title')} columns={holdCols} getKey={(h) => h.hold_id} role="auditor" deps={[n]} unavailable="unavail.holds" load={pageOf<LegalHold>('/v2/legal-holds')}

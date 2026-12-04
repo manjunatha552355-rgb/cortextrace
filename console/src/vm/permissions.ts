@@ -16,7 +16,7 @@ export const OP_ROLE: Record<string, Role> = {
   listAudit: 'auditor', verifyAudit: 'auditor', exportAudit: 'auditor', listConsents: 'auditor', listBackups: 'auditor', listLegalHolds: 'auditor', listEscalations: 'responder',
   listRoleBindings: 'admin', createRoleBinding: 'admin', deleteRoleBinding: 'admin', listRoles: 'admin', createRole: 'admin', updateRole: 'admin', deleteRole: 'admin',
   listTenants: 'owner', createTenant: 'owner', listApiKeys: 'admin',
-  acknowledgeEscalation: 'responder', resolveEscalation: 'responder', createLegalHold: 'auditor', releaseLegalHold: 'admin', getDashboardSummary: 'executive', getMe: 'developer', switchTenant: 'developer',
+  verifyBackup: 'auditor', acknowledgeEscalation: 'responder', resolveEscalation: 'responder', createLegalHold: 'auditor', releaseLegalHold: 'admin', getDashboardSummary: 'executive', getMe: 'developer', switchTenant: 'developer',
 };
 export const requiredRole = (op: string): Role => OP_ROLE[op] ?? 'admin';
 /** `permissions` of GET /v2/me are operation ids; a person may call an op when it is listed. */

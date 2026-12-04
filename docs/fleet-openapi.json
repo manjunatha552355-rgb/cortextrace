@@ -8623,7 +8623,7 @@
     "/v2/backups/verify": {
       "post": {
         "operationId": "verifyBackup",
-        "summary": "Restore into isolation and verify the audit chain",
+        "summary": "Restore the latest server backup into an isolated database and verify the audit chain and row counts (404 when there is no backup)",
         "tags": [
           "backups"
         ],
@@ -8633,8 +8633,8 @@
           }
         ],
         "responses": {
-          "202": {
-            "description": "Restore into isolation and verify the audit chain",
+          "200": {
+            "description": "Restore the latest server backup into an isolated database and verify the audit chain and row counts (404 when there is no backup)",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -8645,20 +8645,51 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "job_id": {
+                    "backup_id": {
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^[A-Za-z0-9._:-]+$"
                     },
-                    "status": {
-                      "type": "string",
-                      "const": "queued"
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "checked_entries": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "head_seq": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "head_hash": {
+                      "type": "string"
+                    },
+                    "restored": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "detail": {
+                      "type": "string"
                     }
                   },
                   "required": [
-                    "job_id",
-                    "status"
+                    "backup_id",
+                    "ok",
+                    "checked_entries",
+                    "head_seq",
+                    "head_hash",
+                    "restored",
+                    "detail"
                   ],
                   "additionalProperties": false
                 }

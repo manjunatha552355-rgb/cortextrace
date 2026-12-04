@@ -8,6 +8,7 @@ import { ApiError, deviceVisibility, notFound, reply, type Ctx, type Handler, ty
 import type { Q } from '../db.ts';
 import { randomId } from '../crypto.ts';
 import { decodeCursor, encodeCursor } from '../storage/pg-event-store.ts';
+import { restoreDrill } from '../backup.ts';
 import { touchDevice } from './devices.ts';
 
 type Device = Extract<Principal, { kind: 'device' }>;
@@ -182,6 +183,14 @@ export const governanceHandlers: Record<string, Handler> = {
     p.push(limit + 1);
     const rows = await ctx.q(`SELECT * FROM backup_runs ${w.length ? `WHERE ${w.join(' AND ')}` : ''} ORDER BY started_at DESC, backup_id DESC LIMIT $${p.length}`, p);
     return page(rows, limit, backupView, 'started_at', 'backup_id');
+  },
+
+  /** The restore drill (item 81): the latest server backup restored into an isolated in-process database and verified. */
+  async verifyBackup(ctx) {
+    const r = await restoreDrill({ db: ctx.app.db, tenancy: ctx.app.services.tenancy, blobs: ctx.app.services.blobs(), tenantId: ctx.principal.tenant_id, backupId: ctx.body.backup_id, now: ctx.app.now(),
+      alert: (title, detail) => ctx.app.alert({ severity: 'HIGH', title, detail, tenant_id: ctx.principal.tenant_id }) });
+    if (!r) throw notFound('there is no server backup to restore yet');
+    return r;
   },
 
   // ---------- legal holds (item 81) ----------

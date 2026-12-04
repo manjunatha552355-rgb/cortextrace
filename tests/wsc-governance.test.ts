@@ -173,8 +173,8 @@ test('backups: devices ship runs, auditors list them, verification sticks, nobod
     assert.equal((await fx.api('GET', '/v2/backups', { token: analyst.token })).status, 403);
     assert.equal((await fx.api('GET', '/v2/backups', { token: other.token })).body.items.length, 0);
     assert.ok((await actions(fx, auditor.token)).includes('backup.failed'));
-    // the restore drill needs an isolated environment: still not served, and it says so
-    assert.equal((await fx.api('POST', '/v2/backups/verify', { token: auditor.token, body: {} })).status, 503);
+    // the restore drill restores server backups; the runs devices report are metadata, so with no server backup yet it says so
+    assert.equal((await fx.api('POST', '/v2/backups/verify', { token: auditor.token, body: {} })).status, 404);
   } finally { await fx.close(); }
 });
 
@@ -381,5 +381,101 @@ test('device legal holds: shipped, scoped to the device itself, kept by the serv
     assert.deepEqual(await left(), [], 'after release everything past retention goes');
     const acts = await actions(fx, auditor.token);
     assert.ok(acts.includes('legal_hold.created') && acts.includes('legal_hold.released'));
+  } finally { await fx.close(); }
+});
+
+// ---------- server backup and the restore drill (item 81, WSC-36) ----------
+test('restore drill: the latest server backup is restored into an isolated database, the chain and row counts are verified, the result is recorded', async () => {
+  const fx = await fixture();
+  try {
+    const a = fx.tenants.a;
+    const auditor = await fx.user(a, ['auditor']);
+    const analyst = await fx.user(a, ['analyst']);
+    const ownerB = await fx.user(fx.tenants.b, ['auditor']);
+    const dev = await fx.device(a);
+    const v = vault();
+    assert.equal((await fx.api('POST', '/v2/backups/verify', { token: auditor.token, body: {} })).status, 404, 'nothing to restore yet');
+    await pin(fx, dev, v);
+    await fx.api('POST', '/v2/devices/self/consents', { device: dev, body: signed(v) });
+    await fx.api('POST', '/v2/devices/self/escalations', { device: dev, body: esc(dev, { created_at: fx.clock.now, sla_due_at: fx.clock.now + DAY }) });
+    await fx.api('POST', '/v2/legal-holds', { token: auditor.token, body: { scope: { users: ['u_x'] }, reason: 'case' } });
+
+    await fx.srv.tick(); // the daily backup
+    const runs = (await fx.api('GET', '/v2/backups', { token: auditor.token })).body.items.filter((r: any) => r.type === 'audit_anchors');
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].status, 'ok');
+    assert.equal(runs[0].verified, true, 'the first backup is drilled at once: there is no drill yet');
+    await fx.srv.tick();
+    assert.equal((await fx.api('GET', '/v2/backups', { token: auditor.token })).body.items.filter((r: any) => r.type === 'audit_anchors').length, 1, 'once a day, not on every pass');
+
+    assert.equal((await fx.api('POST', '/v2/backups/verify', { token: analyst.token, body: {} })).status, 403, 'role check');
+    const live = (await fx.db.tx(a, (q) => q('SELECT count(*)::int AS n FROM audit_log')))[0]!.n;
+    const r = await fx.api('POST', '/v2/backups/verify', { token: auditor.token, body: {} });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.ok, true, r.body.detail);
+    assert.equal(r.body.backup_id, runs[0].backup_id);
+    assert.equal(r.body.restored.consents, 1);
+    assert.equal(r.body.restored.escalations, 1);
+    assert.equal(r.body.restored.legal_holds, 1);
+    assert.ok(r.body.checked_entries >= 5 && r.body.checked_entries <= live, 'the audit chain was restored and verified');
+    assert.equal((await fx.api('GET', '/v2/backups', { token: auditor.token })).body.items.find((x: any) => x.backup_id === runs[0].backup_id).verified, true);
+    assert.equal((await actions(fx, auditor.token)).filter((x) => x === 'backup.restore_verified').length, 2, 'the scheduled drill and this one, both recorded');
+    // the live database was not touched by the drill: still the same tenant data, no stray tenant rows
+    assert.equal((await fx.db.tx(a, (q) => q('SELECT count(*)::int AS n FROM consents')))[0]!.n, 1);
+
+    // tenant isolation: another tenant's auditor can neither see nor restore this backup
+    assert.equal((await fx.api('POST', '/v2/backups/verify', { token: ownerB.token, body: { backup_id: runs[0].backup_id } })).status, 404);
+  } finally { await fx.close(); }
+});
+
+test('restore drill: a tampered backup and a broken audit chain are reported as failures, audited, and alerted', async () => {
+  const fx = await fixture();
+  try {
+    const a = fx.tenants.a;
+    const auditor = await fx.user(a, ['auditor']);
+    const alerts: string[] = [];
+    fx.srv.app.alertSinks.push((x) => alerts.push(x.title));
+    await fx.api('POST', '/v2/legal-holds', { token: auditor.token, body: { scope: { users: ['u_x'] }, reason: 'case' } });
+    await fx.srv.tick();
+    const key = [...fx.blobs.m.keys()].find((k) => k.startsWith('backup/'))!;
+    const good = fx.blobs.m.get(key)!;
+    // 1. the stored backup is altered
+    const bytes = Buffer.from(good.data); bytes[bytes.length - 3] = bytes[bytes.length - 3]! ^ 0xff;
+    fx.blobs.m.set(key, { ...good, data: bytes });
+    const bad = await fx.api('POST', '/v2/backups/verify', { token: auditor.token, body: {} });
+    assert.equal(bad.status, 200);
+    assert.equal(bad.body.ok, false);
+    assert.match(bad.body.detail, /restore failed/);
+    assert.ok(alerts.includes('Backup restore drill failed'));
+    assert.ok((await actions(fx, auditor.token)).includes('backup.restore_failed'));
+    const run = (await fx.api('GET', '/v2/backups', { token: auditor.token })).body.items.find((x: any) => x.type === 'audit_anchors');
+    assert.equal(run.verified, false, 'the last drill failed: the backup is not verified any more');
+    fx.blobs.m.set(key, good);
+
+    // 2. the live audit chain was already broken when the backup was taken (an owner connection edits an entry)
+    const c = await fx.db.driver.acquire();
+    try { await c.query(`UPDATE audit_log SET entry = jsonb_set(entry, '{reason}', '"tampered"') WHERE tenant_id = $1 AND seq = 1`, [a]); } finally { c.release(); }
+    fx.clock.now += 2 * DAY;
+    await fx.srv.tick();
+    const newest = (await fx.api('POST', '/v2/backups/verify', { token: (await fx.user(a, ['auditor'])).token, body: {} })).body;
+    assert.equal(newest.ok, false);
+    assert.match(newest.detail, /audit chain failed/);
+  } finally { await fx.close(); }
+});
+
+test('restore drill: runs monthly by itself and a good result is not repeated every pass', async () => {
+  const fx = await fixture();
+  try {
+    const a = fx.tenants.a;
+    await fx.srv.tick();
+    const acts = async () => (await actions(fx, (await fx.user(a, ['auditor'])).token));
+    assert.ok((await acts()).includes('backup.restore_verified'), 'the first backup is drilled at once (no drill yet)');
+    const count = async () => (await acts()).filter((x) => x === 'backup.restore_verified').length;
+    assert.equal(await count(), 1);
+    await fx.srv.tick();
+    assert.equal(await count(), 1);
+    fx.clock.now += 31 * DAY;
+    await fx.srv.tick();
+    assert.equal(await count(), 2, 'a month later it runs again');
   } finally { await fx.close(); }
 });

@@ -21,6 +21,8 @@ import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
 import { dashboardHandlers } from './routes/dashboard.ts';
 import { governanceHandlers, escalationTick, activeHolds, notHeld } from './routes/governance.ts';
 import { consentHandlers } from './routes/consent.ts';
+import { backupTenant, restoreDrill, SERVER_BACKUP_DEVICE } from './backup.ts';
+import { pgConfigStore } from './storage/pg-config-store.ts';
 import { registerStream } from './stream.ts';
 import { tickAll } from './rollout.ts';
 import { reseal } from './break-glass.ts';
@@ -75,6 +77,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
   const tenancy = new Tenancy(o.kek, { signing: o.config.signing, fetch: o.fetch, now: o.now });
   const app = new FleetApp({ db: o.db, config: o.config, now: o.now, log: o.log });
   app.services.tenancy = tenancy;
+  app.services.blobs = blobs;
   app.services.clickhouse = chFor;
   const pkiInfo: Pki = { ca: pki.issuing, chain_pem: `${pki.issuing.pem}${pki.root.pem}` };
   app.register({
@@ -130,6 +133,18 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         // escalation clock (item 79): SLA breach adds the IT manager once; an expired exception reopens
         await escalationTick(q, now, async (a) => { await store.appendAudit({ actor: sys, action: a.action, category: 'protection', target: a.target, subject: a.subject, tenant_id: t, after: a.after as never, links: { escalation_id: a.target } }); }, (title, detail) => app.alert({ severity: 'MEDIUM', title, detail, tenant_id: t }));
       });
+      // item 81: a daily backup of the audit chain and governance records (a failed one is tried again after an hour), and a monthly restore drill
+      const last = (await o.db.tx(t, (q) => q<{ ok: number | null; any: number | null }>(`SELECT max(started_at) FILTER (WHERE status = 'ok') AS ok, max(started_at) AS any FROM backup_runs WHERE device_id = $1 AND type = 'audit_anchors'`, [SERVER_BACKUP_DEVICE])))[0];
+      let made = false;
+      if ((last?.ok == null || now - Number(last.ok) >= 86_400_000) && (last?.any == null || now - Number(last.any) >= 3_600_000 || last.any === last.ok)) {
+        made = await backupTenant({ db: o.db, tenancy, blobs: blobs(), tenantId: t, now }).then(() => true, (e) => { app.metrics.errors++; app.alert({ severity: 'HIGH', title: 'Server backup failed', detail: String(e.message).slice(0, 200), tenant_id: t }); return false; });
+      }
+      const drillAt = await o.db.tx(t, async (q) => pgConfigStore(q, t).kvGet('restore_drill_at'));
+      if ((last?.ok != null || made) && (drillAt == null || now - Number(drillAt) >= 30 * 86_400_000)) {
+        const r = await restoreDrill({ db: o.db, tenancy, blobs: blobs(), tenantId: t, now, alert: (title, detail) => app.alert({ severity: 'HIGH', title, detail, tenant_id: t }) }).catch(() => null);
+        // a failed drill is tried again tomorrow, a good one next month
+        await o.db.tx(t, async (q) => { await pgConfigStore(q, t).kvSet('restore_drill_at', String(r?.ok ? now : now - 29 * 86_400_000)); });
+      }
       const held = await o.db.tx(t, (q) => activeHolds(q));
       // ClickHouse has no table TTL (it would delete behind a hold): retention is this call, skipping what the holds protect
       if (chCfg && !held.all) await chFor(t)!.deleteExpired(now - o.config.retention.events_days * 86_400_000, held).catch((e) => { app.metrics.errors++; app.log('error', 'ClickHouse retention failed', { tenant_id: t, error: String(e.message).slice(0, 200) }); });

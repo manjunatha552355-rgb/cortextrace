@@ -279,13 +279,13 @@ test('consents: devices ship append-only records, auditors read them, tenants ar
   } finally { await fx.close(); }
 });
 
-test('the restore drill is not served: it needs an isolated environment, and says so', async () => {
+test('the restore drill answers 404 until a server backup exists, for a role that may run it', async () => {
   const fx = await fixture();
   try {
     const owner = await fx.user(fx.tenants.a, ['owner']);
     const r = await fx.api('POST', '/v2/backups/verify', { token: owner.token, body: {} });
-    assert.equal(r.status, 503);
-    assert.equal(r.body.error.code, 'unavailable');
+    assert.equal(r.status, 404);
+    assert.equal(r.body.error.code, 'not_found');
   } finally { await fx.close(); }
 });
 
