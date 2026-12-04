@@ -70,4 +70,8 @@ Every DNS lookup the sensor reports calls `engine.canaryDns(host, pid, at)`. The
 
 ## Not built here
 
-The Devices, Hunt, Quarantine, DLP, Applications, Device control, Vulnerabilities, Browser extensions, Email security and Privileged mode screens, the fleet-server REST handlers for these items, and the vulnerability feed sync. See decision WSH-17 in `docs/V2_DECISIONS.md`.
+Live NVD and OSV feed pulls (the advisory import and the daily CISA KEV sync are built) and everything native: the sensor binaries, the signed driver and the sensor-side restore of quarantined files and the ransomware cache. See decisions WSH-24 to WSH-27 in `docs/V2_DECISIONS.md`; WSH-17 is superseded.
+
+## Fleet side (WSH-24 to WSH-27)
+
+The fleet server stores what devices report and what admins decide, in `server/routes/sensor.ts`. Console screens: Hunt, Quarantine, Ransomware, Applications, Device control, Data loss prevention, Vulnerabilities, Browser extensions, Email security, Device compliance and Privileged mode, plus the Health, Software, Processes and Network tabs of a device. The desktop app has a read-only Endpoint protection page. Rules, extension decisions and privileged mode travel in the signed bundle; restores and process kills are signed commands (`restore_files`, `process_kill`). Without a verified sensor every list says so and stays empty.
