@@ -350,6 +350,7 @@ export class Engine extends EventEmitter {
       hasApprover: () => this.gateUi.attached,
       onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a)); },
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
+      onEscalated: (a) => { this.emit('gate.escalated', a); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a)); },
       killSession: (id, ctx) => this.killSession(id, ctx),
       extraHits: (e) => this.connectors.gateHits(e),
       onAccessGranted: (a, ctx) => this.grantAccess(a, ctx),

@@ -42,6 +42,8 @@ export interface GateDeps {
   hasApprover: () => boolean;
   onHeld: (a: Approval) => void;
   onResolved: (a: Approval) => void;
+  /** item 3: a pending approval moved to the next approver tier (notify the next tier on every channel) */
+  onEscalated?: (a: Approval) => void;
   killSession: (sessionId: string, ctx: ChangeContext) => Promise<unknown>;
   /** item 31: a reason string while the endpoint's own integrity check is failing; risky actions are then denied (fail closed) */
   integrityFailure?: () => string | null;
@@ -75,6 +77,8 @@ function ruleDecision(mode: GateMode, risky: boolean, sev: Severity): Decision {
 }
 
 export interface Hit { rule_id: string; name: string; severity: Severity; reason: string }
+
+const MAX_TIER = 3;
 
 export class Gate {
   readonly approvals: ApprovalStore;
@@ -225,7 +229,22 @@ export class Gate {
     this.d.onHeld(approval);
     const outcome = await new Promise<Verdict | 'timeout' | 'abandoned'>((resolve) => {
       const timer = setTimeout(() => resolve('timeout'), cfg.gate.timeout_s * 1000); // timers are monotonic
-      const done = (v: Verdict | 'timeout' | 'abandoned') => { clearTimeout(timer); this.waiters.delete(approval.approval_id); resolve(v); };
+      // Tiered escalation (item 3): every escalate_after_s of silence, up to MAX_TIER times, strictly before the final timeout.
+      const esc = (severityAtLeast(severity, 'HIGH') ? cfg.approvals.escalate_after_s.high : severity === 'MEDIUM' ? cfg.approvals.escalate_after_s.medium : 0) * 1000;
+      let level = 0;
+      let etimer: ReturnType<typeof setTimeout> | undefined;
+      const arm = () => {
+        if (!esc || level >= MAX_TIER || (level + 1) * esc >= cfg.gate.timeout_s * 1000) return;
+        etimer = setTimeout(() => {
+          const a = this.approvals.escalate(approval.approval_id, ++level);
+          if (!a) return;
+          this.d.audit({ actor: { type: 'system', id: 'cortextrace', role: null, via: 'gate' }, action: 'approval.escalated', category: 'policy', target: `${a.kind}: ${a.request.target}`.slice(0, 500), subject: a.agent_type, reason: `no decision after ${level * esc / 1000} s`, after: { severity: a.severity, escalation_level: level }, links: { approval_id: a.approval_id } });
+          this.d.onEscalated?.(a);
+          arm();
+        }, esc);
+      };
+      arm();
+      const done = (v: Verdict | 'timeout' | 'abandoned') => { clearTimeout(timer); clearTimeout(etimer); this.waiters.delete(approval.approval_id); resolve(v); };
       this.waiters.set(approval.approval_id, done);
       if (opts.signal?.aborted) done('abandoned');
       opts.signal?.addEventListener('abort', () => done('abandoned'), { once: true });

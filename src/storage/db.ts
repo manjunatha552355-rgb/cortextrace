@@ -429,6 +429,8 @@ export const MIGRATIONS: string[] = [
    ALTER TABLE sensor_browser_extensions ADD COLUMN sends_page_content_to_ai INTEGER NOT NULL DEFAULT 0;
    ALTER TABLE sensor_mail_verdicts ADD COLUMN target_user TEXT;
    ALTER TABLE sensor_mail_verdicts ADD COLUMN banner TEXT;`,
+  // item 3: approval escalation tier (0 = first approver)
+  `ALTER TABLE approvals ADD COLUMN escalation_level INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export interface EventQuery {

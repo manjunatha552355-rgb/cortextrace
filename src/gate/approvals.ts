@@ -12,7 +12,7 @@ export interface Approval {
   approval_id: string; decision_id: string; created_at: number; expires_at: number; status: ApprovalStatus;
   kind: string; request: ActionRequest; severity: Severity; risk_score: number; reasons: string[];
   session_id: string | null; agent_type: string; requester: string | null; approver: string | null; channel: string | null;
-  verdict: Verdict | null; reason: string | null; decided_at: number | null;
+  verdict: Verdict | null; reason: string | null; decided_at: number | null; escalation_level: number;
 }
 
 type Row = Record<string, any>;
@@ -22,8 +22,8 @@ export class ApprovalStore {
   private store: Store;
   constructor(store: Store) { this.store = store; }
 
-  create(a: Omit<Approval, 'approval_id' | 'status' | 'approver' | 'channel' | 'verdict' | 'reason' | 'decided_at'>): Approval {
-    const row: Approval = { ...a, approval_id: randomUUID(), status: 'pending', approver: null, channel: null, verdict: null, reason: null, decided_at: null };
+  create(a: Omit<Approval, 'approval_id' | 'status' | 'approver' | 'channel' | 'verdict' | 'reason' | 'decided_at' | 'escalation_level'>): Approval {
+    const row: Approval = { ...a, approval_id: randomUUID(), status: 'pending', approver: null, channel: null, verdict: null, reason: null, decided_at: null, escalation_level: 0 };
     this.store.db.prepare(`INSERT INTO approvals (approval_id,decision_id,created_at,expires_at,status,kind,request,severity,risk_score,reasons,session_id,agent_type,requester)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.approval_id, row.decision_id, row.created_at, row.expires_at, row.status, row.kind,
       JSON.stringify(row.request), row.severity, row.risk_score, JSON.stringify(row.reasons), row.session_id, row.agent_type, row.requester);
@@ -50,6 +50,12 @@ export class ApprovalStore {
     const r = this.store.db.prepare(`UPDATE approvals SET status = ?, approver = ?, channel = ?, verdict = ?, reason = ?, decided_at = ? WHERE approval_id = ? AND status = 'pending'`)
       .run(status, f.approver ?? null, f.channel ?? null, f.verdict ?? null, f.reason ?? null, Date.now(), id);
     return { won: Number(r.changes) === 1, approval: this.get(id) };
+  }
+
+  /** Moves a still-pending approval to the next approver tier. Returns it, or null when it was decided meanwhile. */
+  escalate(id: string, level: number): Approval | null {
+    const r = this.store.db.prepare(`UPDATE approvals SET escalation_level = ? WHERE approval_id = ? AND status = 'pending'`).run(level, id);
+    return Number(r.changes) === 1 ? this.get(id) : null;
   }
 
   /** Pending approvals left by a crash or restart: nobody can answer them any more. */

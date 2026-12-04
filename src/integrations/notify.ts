@@ -271,7 +271,7 @@ export class NotificationService {
         const redact = (s: string, n: number) => redactText(s).text.slice(0, n);
         const ref = await client.sendApproval({
           approval_id: a.approval_id, severity: a.severity, agent: a.agent_type, user: a.requester, device: this.h.deviceName(), action: redact(`${a.kind}: ${a.request.target}`, 500), what: redact(`${a.agent_type} wants to run ${a.kind}: ${a.request.target}`, 500),
-          why: redact(a.reasons.join('; ') || 'Held for approval by policy.', 1000), expires_at: a.expires_at, action_tokens: { approve: mint('approve'), deny: mint('deny'), kill_session: mint('kill_session') },
+          why: redact((a.escalation_level ? `ESCALATED to tier ${a.escalation_level + 1}, nobody has decided yet. ` : '') + (a.reasons.join('; ') || 'Held for approval by policy.'), 1000), expires_at: a.expires_at, action_tokens: { approve: mint('approve'), deny: mint('deny'), kill_session: mint('kill_session') },
         } satisfies ApprovalCard);
         this.h.db().prepare(`INSERT OR REPLACE INTO wse_deliveries (id,alert_id,channel_id,status,external_ref,attempts,created_at,updated_at,severity) VALUES (?,?,?,?,?,1,?,?,?)`).run(randomUUID(), a.approval_id, ch.id, 'delivered', ref.external_ref, this.h.now(), this.h.now(), a.severity);
       } catch (e) {

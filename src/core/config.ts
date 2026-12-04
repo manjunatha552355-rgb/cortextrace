@@ -213,6 +213,15 @@ export const configSchema = z.object({
     /** personal mode: the device owner is the only approver ("all"). CRITICAL still needs a reason and a second confirmation. */
     self_approval: z.enum(['all', 'low_only', 'none']).default('all'),
     require_reason: z.boolean().default(true),
+    /**
+     * item 3: seconds without a decision before the card is escalated to the next approver tier (repeats up to 3 tiers).
+     * CRITICAL uses the HIGH value; 0 disables. Escalation only happens before gate.timeout_s: the final timeout always
+     * applies the policy default (deny unless configured otherwise), so raise gate.timeout_s (max 600) to leave room for tiers.
+     */
+    escalate_after_s: z.object({
+      high: z.number().int().min(0).max(3600).default(300),
+      medium: z.number().int().min(0).max(3600).default(900),
+    }).prefault({}),
   }).prefault({}),
   kill: z.object({
     grace_s: z.number().int().min(0).max(60).default(5),
@@ -526,6 +535,10 @@ export function weakenings(a: Config, b: Config): string[] {
   const SELF = { none: 0, low_only: 1, all: 2 } as const;
   if (SELF[b.approvals.self_approval] > SELF[a.approvals.self_approval]) w.push('widen self-approval');
   if (a.approvals.require_reason && !b.approvals.require_reason) w.push('stop requiring reasons for approvals');
+  for (const k of ['high', 'medium'] as const) {
+    const [x, y] = [a.approvals.escalate_after_s[k], b.approvals.escalate_after_s[k]];
+    if (x > 0 && (y === 0 || y > x)) w.push(`escalate ${k.toUpperCase()} approvals later or never`);
+  }
   if (b.kill.respawn_block_min < a.kill.respawn_block_min) w.push('shorten the block after a kill');
   if (a.self_protect.level === 'strict' && b.self_protect.level !== 'strict') w.push('lower the self-protection level');
   if (a.kill.fleet_requires_second_approver && !b.kill.fleet_requires_second_approver) w.push('drop the second approver for fleet-wide kills');
