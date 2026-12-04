@@ -1,16 +1,16 @@
 import { useMemo, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, useStream, fmtTimeMs, fmtAgo, fmtDateTime, fmtNum, TYPE_LABEL, SEVERITIES, agentName, seriesColor, type EventRow } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, VirtualList, EventInspector, SearchInput, Empty, Segmented } from '../ui.tsx';
+import { Card, Stat, SevBadge, AgentChip, VirtualList, EventInspector, SearchInput, Empty, Segmented, t, queryGate } from '../ui.tsx';
 import { BarList, StackedColumns } from '../charts.tsx';
 import type { Severity } from '../../core/schema.ts';
 
 export const EXPLORERS: Record<string, { types: string[]; title: string; column: string; topBy: (e: EventRow) => string | null }> = {
-  commands: { types: ['command_execution', 'process_started'], title: 'Command', column: 'Command', topBy: (e) => binary(String(e.payload.command ?? '')) },
-  files: { types: ['file_read', 'file_modified', 'file_created', 'file_deleted', 'directory_access'], title: 'File', column: 'Path', topBy: (e) => dirOf(String(e.payload.path ?? '')) },
-  tools: { types: ['tool_call', 'tool_result', 'mcp_call', 'command_execution', 'file_read', 'file_modified', 'directory_access'], title: 'Tool', column: 'Tool / target', topBy: (e) => (e.payload.tool_name as string) ?? null },
-  network: { types: ['network_connection_metadata'], title: 'Destination', column: 'Destination', topBy: (e) => String(e.payload.host ?? e.payload.remote_ip ?? '') || null },
-  mcp: { types: ['mcp_call', 'mcp_server_activity'], title: 'MCP', column: 'Server / tool', topBy: (e) => (e.payload.mcp_server as string) ?? null },
+  commands: { types: ['command_execution', 'process_started'], title: t('pg.explore.command'), column: t('pg.explore.command'), topBy: (e) => binary(String(e.payload.command ?? '')) },
+  files: { types: ['file_read', 'file_modified', 'file_created', 'file_deleted', 'directory_access'], title: t('pg.explore.file'), column: t('pg.explore.path'), topBy: (e) => dirOf(String(e.payload.path ?? '')) },
+  tools: { types: ['tool_call', 'tool_result', 'mcp_call', 'command_execution', 'file_read', 'file_modified', 'directory_access'], title: t('pg.explore.tool'), column: t('pg.explore.tool_target'), topBy: (e) => (e.payload.tool_name as string) ?? null },
+  network: { types: ['network_connection_metadata'], title: t('pg.explore.destination'), column: t('pg.explore.destination'), topBy: (e) => String(e.payload.host ?? e.payload.remote_ip ?? '') || null },
+  mcp: { types: ['mcp_call', 'mcp_server_activity'], title: 'MCP', column: t('pg.explore.server_tool'), topBy: (e) => (e.payload.mcp_server as string) ?? null },
 };
 
 const binary = (cmd: string) => cmd.trim().replace(/^(sudo|env)\s+/, '').split(/\s+/)[0]?.split(/[\\/]/).pop() || null;
@@ -48,9 +48,9 @@ export function TimelinePage({ route, nav, from, to }: PageProps) {
   return (
     <>
       <div className="toolbar">
-        <SearchInput value={search} onChange={setSearch} placeholder="Search summaries" />
-        <select className="input" value={minSev} onChange={(e) => setMinSev(e.target.value as Severity)} aria-label="Minimum severity">
-          {SEVERITIES.map((s) => <option key={s} value={s}>{s === 'INFO' ? 'All severities' : `${s}+`}</option>)}
+        <SearchInput value={search} onChange={setSearch} placeholder={t('pg.explore.search_summaries')} />
+        <select className="input" value={minSev} onChange={(e) => setMinSev(e.target.value as Severity)} aria-label={t('pg.explore.minimum_severity')}>
+          {SEVERITIES.map((s) => <option key={s} value={s}>{s === 'INFO' ? t('pg.explore.all_severities') : `${s}+`}</option>)}
         </select>
         {active.map(([k, v]) => (
           <span key={k} className="badge" style={{ gap: 6 }}>{k === 'from' ? `${fmtDateTime(Number(v))} window` : `${k.replace('_', ' ')}: ${k === 'agent_type' ? agentName(v) : k === 'types' ? v.split(',').map((t) => TYPE_LABEL[t] ?? t).join(', ') : v}`}
@@ -58,15 +58,15 @@ export function TimelinePage({ route, nav, from, to }: PageProps) {
           </span>
         ))}
         <div className="grow" />
-        <span className="muted num">{loading ? 'Loading…' : `${filtered.length.toLocaleString()} events${filtered.length >= 5000 ? ' (limit)' : ''}`}</span>
-        <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'jsonl' })}>Export JSONL</button>
-        <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'csv' })}>CSV</button>
+        <span className="muted num">{loading ? t('pg.explore.loading_2') : `${filtered.length.toLocaleString()} events${filtered.length >= 5000 ? ' (limit)' : ''}`}</span>
+        <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'jsonl' })}>{t('pg.explore.export_jsonl')}</button>
+        <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'csv' })}>{t('pg.explore.csv')}</button>
       </div>
       <div className="card" style={{ height: 'calc(100vh - 150px)', overflow: 'hidden' }}>
-        {filtered.length === 0 && !loading ? <Empty title="No events match" /> : (
+        {filtered.length === 0 && !loading ? <Empty title={t('pg.explore.no_events_match')}><p><button className="btn sm primary" onClick={() => { setSearch(''); setMinSev('INFO'); }}>{t('cta.clear_filters')}</button></p></Empty> : (
           <VirtualList items={filtered} height="100%" columns="118px 140px 140px 80px minmax(0,1fr) 170px 76px" getKey={(e) => e.event_id}
             selectedKey={selected?.event_id} onSelect={setSelected}
-            header={<><span>Time</span><span>Agent</span><span>Type</span><span>Severity</span><span>Summary</span><span>Session</span><span>Source</span></>}
+            header={<><span>{t('pg.explore.time')}</span><span>{t('pg.explore.agent')}</span><span>{t('pg.explore.type')}</span><span>{t('pg.explore.severity')}</span><span>{t('pg.explore.summary')}</span><span>{t('pg.explore.session')}</span><span>{t('pg.explore.source')}</span></>}
             row={(e) => (
               <>
                 <span className="num muted" title={fmtDateTime(e.timestamp)}>{fmtTimeMs(e.timestamp)}</span>
@@ -113,7 +113,7 @@ export function ExplorerPage({ kind, route, nav, from, to }: PageProps & { kind:
         <Card title={`${def.title} activity`} sub={`${fmtNum(events.length)} events${events.length >= 5000 ? ' (latest 5,000)' : ''} · ${risky} with risk`} className="span-2">
           <StackedColumns data={series.data} from={from} to={to} bucketMs={series.bucket} height={150} color={seriesColor} label={agentName} />
         </Card>
-        <Card title={`Top ${kind === 'files' ? 'directories' : kind === 'commands' ? 'binaries' : kind === 'network' ? 'destinations' : kind === 'mcp' ? 'servers' : 'tools'}`} right={focus && <button className="btn sm" onClick={() => setFocus(null)}>Clear</button>}>
+        <Card title={`Top ${kind === 'files' ? 'directories' : kind === 'commands' ? 'binaries' : kind === 'network' ? 'destinations' : kind === 'mcp' ? 'servers' : 'tools'}`} right={focus && <button className="btn sm" onClick={() => setFocus(null)}>{t('pg.explore.clear')}</button>}>
           <BarList items={top} onClick={(k) => setFocus(focus === k ? null : k)} />
         </Card>
       </div>
@@ -124,12 +124,12 @@ export function ExplorerPage({ kind, route, nav, from, to }: PageProps & { kind:
           <SearchInput value={search} onChange={setSearch} placeholder={`Search ${kind}`} />
           {focus && <span className="badge">{focus}</span>}
           <div className="grow" />
-          <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'csv' })}>Export CSV</button>
+          <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'csv' })}>{t('pg.explore.export_csv')}</button>
         </div>
         <div className="card" style={{ height: 520, overflow: 'hidden' }}>
-          {rows.length === 0 ? <Empty title={`No ${kind} activity in range`}>{kind === 'network' ? 'Network metadata comes from connection tables of monitored agent processes and from web-fetch tool calls.' : 'Connect agent hooks in Settings for detailed activity.'}</Empty> : (
+          {rows.length === 0 ? <Empty title={t('pg.explore.no_activity_in_range', { kind })}>{kind === 'network' ? t('pg.explore.network_metadata_comes_from_connection') : t('pg.explore.connect_agent_hooks_in_settings')}<p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'integrations' })}>{t('cta.connect_agent')}</button></p></Empty> : (
             <VirtualList items={rows} height="100%" columns="118px 140px 120px 80px minmax(0,1fr) 90px" getKey={(e) => e.event_id} selectedKey={selected?.event_id} onSelect={setSelected}
-              header={<><span>Time</span><span>Agent</span><span>Type</span><span>Severity</span><span>{def.column}</span><span>Fidelity</span></>}
+              header={<><span>{t('pg.explore.time')}</span><span>{t('pg.explore.agent')}</span><span>{t('pg.explore.type')}</span><span>{t('pg.explore.severity')}</span><span>{def.column}</span><span>{t('pg.explore.fidelity')}</span></>}
               row={(e) => (
                 <>
                   <span className="num muted">{fmtTimeMs(e.timestamp)}</span>
@@ -152,10 +152,10 @@ function McpInventory() {
   const { data: servers } = useQuery<any[]>('inventory', { kind: 'mcp_server' });
   const { data: seen } = useQuery<any[]>('inventory', { kind: 'mcp_seen' });
   return (
-    <Card title="Configured MCP servers" sub="discovered from agent configuration files; environment variable values are never read into storage">
-      {!servers?.length ? <div className="muted">No MCP configuration found.</div> : (
+    <Card title={t('pg.explore.configured_mcp_servers')} sub={t('pg.explore.discovered_from_agent_configuration_files')}>
+      {!servers?.length ? <div className="muted">{t('pg.explore.no_mcp_configuration_found')}</div> : (
         <table className="table">
-          <thead><tr><th>Server</th><th>Client</th><th>Transport</th><th>Command / URL</th><th>Env vars</th><th>Observed calls</th></tr></thead>
+          <thead><tr><th>{t('pg.explore.server')}</th><th>{t('pg.explore.client')}</th><th>{t('pg.explore.transport')}</th><th>{t('pg.explore.command_url')}</th><th>{t('pg.explore.env_vars')}</th><th>{t('pg.explore.observed_calls')}</th></tr></thead>
           <tbody>
             {servers.map((s) => (
               <tr key={s.id}>
@@ -169,7 +169,7 @@ function McpInventory() {
         </table>
       )}
       {!!seen?.filter((x) => !x.configured).length && (
-        <><div className="section-title">Called but not configured</div>
+        <><div className="section-title">{t('pg.explore.called_but_not_configured')}</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{seen.filter((x) => !x.configured).map((x) => <span key={x.id} className="badge">{x.server} · {agentName(x.agent_type)}</span>)}</div></>
       )}
     </Card>
@@ -180,7 +180,7 @@ function NetworkInventory() {
   const { data } = useQuery<any[]>('inventory', { kind: 'net_dest' });
   if (!data?.length) return null;
   return (
-    <Card title="Non-allowlisted destinations" sub="first seen per agent">
+    <Card title={t('pg.explore.non_allowlisted_destinations')} sub={t('pg.explore.first_seen_per_agent')}>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {data.sort((a, b) => b.first_seen - a.first_seen).slice(0, 60).map((d) => <span key={d.id} className="badge" title={fmtDateTime(d.first_seen)}>{d.destination} · {agentName(d.agent_type)}</span>)}
       </div>
@@ -189,26 +189,27 @@ function NetworkInventory() {
 }
 
 export function ProcessesPage({ nav }: PageProps) {
-  const { data: tree } = useQuery<any[]>('processes', null, { interval: 5000 });
+  const tq = useQuery<any[]>('processes', null, { interval: 5000 });
+  const tree = tq.data;
   const [filter, setFilter] = useState('');
   const [view, setView] = useState<'tree' | 'flat'>('tree');
-  if (!tree) return <div className="muted">Loading…</div>;
+  if (!tree) return queryGate(tq);
   const f = filter.toLowerCase();
   const total = tree.reduce((a, r) => a + r.children.length + 1, 0);
   return (
     <div className="grid" style={{ gap: 14 }}>
       <div className="stats">
-        <Stat label="Agent root processes" value={tree.length} />
-        <Stat label="Tracked processes" value={total} />
-        <Stat label="Agent types" value={new Set(tree.map((r) => r.adapter_id)).size} />
+        <Stat label={t('pg.explore.agent_root_processes')} value={tree.length} />
+        <Stat label={t('pg.explore.tracked_processes')} value={total} />
+        <Stat label={t('pg.explore.agent_types')} value={new Set(tree.map((r) => r.adapter_id)).size} />
       </div>
       <div className="toolbar">
-        <SearchInput value={filter} onChange={setFilter} placeholder="Filter by name or command" />
-        <Segmented label="View" value={view} onChange={setView} options={[{ id: 'tree', label: 'Tree' }, { id: 'flat', label: 'Flat' }]} />
+        <SearchInput value={filter} onChange={setFilter} placeholder={t('pg.explore.filter_by_name_or_command')} />
+        <Segmented label={t('pg.explore.view')} value={view} onChange={setView} options={[{ id: 'tree', label: t('pg.explore.tree') }, { id: 'flat', label: t('pg.explore.flat') }]} />
         <div className="grow" />
-        <span className="muted">Snapshot refreshes every 5 s. Very short-lived processes can be missed between snapshots; hook integrations capture those.</span>
+        <span className="muted">{t('pg.explore.snapshot_refreshes_every_5_s')}</span>
       </div>
-      {tree.length === 0 && <div className="card"><Empty title="No agent processes running">When a known agent starts, its process tree appears here.</Empty></div>}
+      {tree.length === 0 && <div className="card"><Empty title={t('pg.explore.no_agent_processes_running')}>{t('pg.explore.when_a_known_agent_starts')}<p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'integrations' })}>{t('cta.connect_agent')}</button></p></Empty></div>}
       {tree.map((r) => {
         const kids = r.children.filter((c: any) => !f || c.name.toLowerCase().includes(f) || c.cmd.toLowerCase().includes(f));
         if (f && !kids.length && !r.name.toLowerCase().includes(f)) return null;
@@ -224,8 +225,8 @@ export function ProcessesPage({ nav }: PageProps) {
         ));
         return (
           <Card key={r.pid} title={<AgentChip type={r.adapter_id} />} sub={<span className="mono">pid {r.pid} · {r.name}{r.cwd ? ` · ${r.cwd}` : ''}</span>}
-            right={<button className="btn sm" onClick={() => nav('sessions', { id: r.session_id })}>Session</button>}>
-            {view === 'tree' && !f ? (r.children.length ? renderNode(r.pid, 0) : <div className="muted">No child processes</div>) : (
+            right={<button className="btn sm" onClick={() => nav('sessions', { id: r.session_id })}>{t('pg.explore.session')}</button>}>
+            {view === 'tree' && !f ? (r.children.length ? renderNode(r.pid, 0) : <div className="muted">{t('pg.explore.no_child_processes')}</div>) : (
               kids.map((c: any) => (
                 <div key={c.pid} style={{ display: 'grid', gridTemplateColumns: '80px 80px 160px 1fr', gap: 10, padding: '4px 0', borderTop: '1px solid var(--border)' }}>
                   <span className="mono muted">{c.pid}</span><span className="mono muted">↑{c.ppid}</span><span>{c.name}</span><span className="mono dim ellipsis" title={c.cmd}>{c.cmd}</span>
