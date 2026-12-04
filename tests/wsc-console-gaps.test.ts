@@ -3,6 +3,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, type Fixture } from './wsc-fixture.ts';
 import { makeEvent } from '../src/core/schema.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { KeyVault } from '../src/governance/keys.ts';
+import { canonical } from '../src/storage/audit.ts';
 
 const ev = (o: Record<string, unknown> = {}) => makeEvent({ event_type: 'agent_started', source: 'engine', agent_type: 'claude-code', adapter_id: 'claude-code', session_id: 's1', severity: 'INFO', payload: {}, ...o } as never);
 
@@ -235,7 +240,11 @@ test('custom roles: nobody binds a role with more operations than they hold', as
 });
 
 // ---------- WSC-30: consent records ----------
-const consent = (o: Record<string, unknown> = {}) => ({ consent_id: 'c_1', user_id: 'u_1', notice_version: '1.0', notice_sha256: 'a'.repeat(64), language: 'en', choices: { baseline: true }, status: 'given', method: 'click', given_at: 1, withdrawn_at: null, app_version: '2.0.0', device_signature: 'AAAA', shared_comment: null, ...o });
+const keyDir = mkdtempSync(join(tmpdir(), 'ct-gaps-'));
+test.after(() => rmSync(keyDir, { recursive: true, force: true }));
+const keys = new KeyVault(keyDir);
+/** signed like the engine does it (Ed25519 over canonical(record without device_signature)) */
+const consent = (o: Record<string, unknown> = {}) => { const r = { consent_id: 'c_1', user_id: 'u_1', notice_version: '1.0', notice_sha256: 'a'.repeat(64), language: 'en', choices: { baseline: true }, status: 'given', method: 'click', given_at: 1, withdrawn_at: null, app_version: '2.0.0', shared_comment: null, ...o }; return { ...r, device_signature: keys.sign(canonical(r)) }; };
 
 test('consents: devices ship append-only records, auditors read them, tenants are isolated', async () => {
   const fx = await fixture();
@@ -244,6 +253,7 @@ test('consents: devices ship append-only records, auditors read them, tenants ar
     const dev = await fx.device(a);
     const auditor = await fx.user(a, ['auditor']);
     const analyst = await fx.user(a, ['analyst']);
+    assert.equal((await fx.api('POST', '/v2/devices/self/governance-key', { device: dev, body: { public_key_pem: keys.publicKeyPem() } })).status, 200);
     const r = await fx.api('POST', '/v2/devices/self/consents', { device: dev, body: consent() });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.device_id, dev.device_id);
@@ -269,15 +279,13 @@ test('consents: devices ship append-only records, auditors read them, tenants ar
   } finally { await fx.close(); }
 });
 
-test('the routes without a producer still answer 503 unavailable', async () => {
+test('the restore drill is not served: it needs an isolated environment, and says so', async () => {
   const fx = await fixture();
   try {
     const owner = await fx.user(fx.tenants.a, ['owner']);
-    for (const url of ['/v2/escalations', '/v2/backups', '/v2/legal-holds']) {
-      const r = await fx.api('GET', url, { token: owner.token });
-      assert.equal(r.status, 503, url);
-      assert.equal(r.body.error.code, 'unavailable');
-    }
+    const r = await fx.api('POST', '/v2/backups/verify', { token: owner.token, body: {} });
+    assert.equal(r.status, 503);
+    assert.equal(r.body.error.code, 'unavailable');
   } finally { await fx.close(); }
 });
 

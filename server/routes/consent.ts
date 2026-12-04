@@ -1,13 +1,17 @@
 // Consent records shipped by managed devices (items 77, 78; WSC-30): stored append-only, linked into the tenant audit
 // chain, read by owner, admin and auditor. Escalations, backups and legal holds have no producer on this server yet
 // (the engine ships consents only), so those routes still answer 503 `unavailable`.
-// ponytail: the device signature is stored as shipped; the server keeps certificate fingerprints, not device public keys,
-// so it does not verify it. Verify against the enrolled device key when the enrolment stores one.
+// The device signature (Ed25519 over canonical(record without device_signature)) is verified against the governance key
+// the device pinned (registerGovernanceKey, WSC-31); a record with no pinned key, or a signature that does not verify, is
+// refused with an audit entry. The mTLS key lives in the OS keystore and is never exported, so it is not the signing key.
+import { verify, createPublicKey } from 'node:crypto';
 import { ApiError, deviceVisibility, reply, type Handler, type Principal } from '../app.ts';
+import { refuse } from './governance.ts';
 import { decodeCursor, encodeCursor } from '../storage/pg-event-store.ts';
 import { canonical } from '../../src/storage/audit.ts';
 import { touchDevice } from './devices.ts';
 
+const signatureOk = (msg: string, sigB64: string, pem: string) => { try { return verify(null, Buffer.from(msg), createPublicKey(pem), Buffer.from(sigB64, 'base64')); } catch { return false; } };
 const view = (r: Record<string, any>) => ({ ...r.record, device_id: r.device_id, audit_seq: Number(r.audit_seq), received_at: Number(r.received_at) });
 
 export const consentHandlers: Record<string, Handler> = {
@@ -22,6 +26,13 @@ export const consentHandlers: Record<string, Handler> = {
       // the same record again (outbox retry) is accepted as is; another device or other content under the same id is a conflict
       if (had.device_id !== p.device_id || canonical(had.record) !== canonical(b)) throw new ApiError(409, 'conflict', 'a different consent record exists for this id and status');
       return reply(201, view(had));
+    }
+    const dev = (await ctx.q<{ governance_key_pem: string | null }>('SELECT governance_key_pem FROM devices WHERE device_id = $1', [p.device_id]))[0];
+    const { device_signature, ...unsigned } = b;
+    const bad = !dev?.governance_key_pem ? 'governance_key_missing' : !signatureOk(canonical(unsigned), device_signature, dev.governance_key_pem) ? 'signature_invalid' : null;
+    if (bad) {
+      await ctx.audit({ actor: { type: 'device', id: p.device_id, role: null, via: 'fleet' }, action: 'consent.rejected', category: 'consent', target: b.consent_id, subject: b.user_id, after: { reason: bad, status: b.status, severity: 'HIGH' } });
+      return bad === 'signature_invalid' ? refuse(ctx, 403, 'forbidden', 'the consent record signature does not verify against the key this device pinned') : refuse(ctx, 409, 'conflict', 'this device has not pinned a governance key yet; register it first');
     }
     const audit = await ctx.store.appendAudit({
       actor: { type: 'device', id: p.device_id, role: null, via: 'fleet' }, action: `consent.${b.status}`, category: 'consent', target: b.consent_id, subject: b.user_id, tenant_id: p.tenant_id, request_id: ctx.request_id,

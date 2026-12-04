@@ -328,6 +328,11 @@ export const eventListQuery = pageQuery.extend({ from: z.coerce.number().int().o
 export const INTEGRATION_TYPES = ['slack', 'teams', 'jira', 'servicenow', 'pagerduty', 'canary'] as const;
 
 // ---------- WebSocket /v2/stream ----------
+/** WSC-31: the device's governance signing key (Ed25519), pinned once over the authenticated channel; consent records are verified against it. */
+export const governanceKeyRegister = z.strictObject({ public_key_pem: pem('PUBLIC KEY') });
+export const governanceKeyResult = z.strictObject({ fingerprint: sha256 });
+/** WSC-32: an escalation as the device raised it (routing already applied); the server keeps it and owns acknowledgement and SLA from then on. */
+export const escalationShip = escalationSchema.extend({ caused_by: z.enum(['user', 'admin', 'system', 'unknown']), flags: z.array(z.string().max(64)).max(16), group_count: z.number().int().positive() });
 /** WSC-28: aggregate-only read for the executive view (item 58) and the home screen (item 52). No device names, no event content. */
 export const dashboardSummary = z.strictObject({
   generated_at: ms,
@@ -430,6 +435,9 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/query', op: 'query', tag: 'query', summary: 'Structured query (no raw SQL), time-bounded, with a cost guard', items: [21], auth: human, roles: R.read, body: queryRequest, response: queryResponse, idempotency: 'optional' },
   // consent and escalation
   { method: 'post', path: '/v2/devices/self/consents', op: 'shipConsent', tag: 'device-channel', summary: 'Ship a consent record (append-only, linked into the audit chain)', items: [77, 78], auth: ['device'], roles: [], body: consentRecord, response: consentView, status: 201, ...write },
+  { method: 'post', path: '/v2/devices/self/governance-key', op: 'registerGovernanceKey', tag: 'device-channel', summary: 'Pin the device governance signing key (set once; a different key later is refused and audited)', items: [77, 81], auth: ['device'], roles: [], body: governanceKeyRegister, response: governanceKeyResult, ...write },
+  { method: 'post', path: '/v2/devices/self/escalations', op: 'shipEscalation', tag: 'device-channel', summary: 'Ship an escalation record raised on the device', items: [79], auth: ['device'], roles: [], body: escalationShip, response: escalationSchema, status: 201, ...write },
+  { method: 'post', path: '/v2/devices/self/backups', op: 'shipBackupRun', tag: 'device-channel', summary: 'Ship the result of an endpoint log backup', items: [81], auth: ['device'], roles: [], body: backupRun, response: backupRun, status: 201, ...write },
   { method: 'get', path: '/v2/consents', op: 'listConsents', tag: 'consent', summary: 'Consent records (read-only for every role)', items: [77], auth: human, roles: ['owner', 'admin', 'auditor'], query: consentListQuery, response: page(consentView) },
   { method: 'get', path: '/v2/escalations', op: 'listEscalations', tag: 'consent', summary: 'Escalation queue', items: [79], auth: human, roles: ['owner', 'admin', 'responder', 'auditor'], query: pageQuery.extend({ status: z.enum(['open', 'acknowledged', 'resolved']).optional() }), response: page(escalationSchema) },
   { method: 'post', path: '/v2/escalations/{id}/acknowledge', op: 'acknowledgeEscalation', tag: 'consent', summary: 'Acknowledge (within the SLA, default 24 h)', items: [79], auth: ['user'], roles: ['owner', 'admin', 'responder'], body: escalationAck, response: escalationSchema, ...write },

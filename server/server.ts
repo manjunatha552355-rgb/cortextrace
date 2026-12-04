@@ -19,6 +19,7 @@ import { commandHandlers } from './routes/commands.ts';
 import { ingest } from './routes/ingest.ts';
 import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
 import { dashboardHandlers } from './routes/dashboard.ts';
+import { governanceHandlers, escalationTick, activeHolds, notHeld } from './routes/governance.ts';
 import { consentHandlers } from './routes/consent.ts';
 import { registerStream } from './stream.ts';
 import { tickAll } from './rollout.ts';
@@ -91,6 +92,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     ...ingest,
     ...dashboardHandlers,
     ...consentHandlers,
+    ...governanceHandlers,
     ...auditHandlers({ tenancy }),
     ...approvalHandlers({ tenancy }),
   });
@@ -122,15 +124,20 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
         // with ClickHouse the table's TTL expires events (no export step); the Postgres events table is not used
-        if (!chCfg && !o.config.retention.archive_events) await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);
+        // legal holds (item 81) pause deletion for the held users and devices; a hold on an incident pauses all of it
+        const hold = await activeHolds(q);
+        if (!chCfg && !o.config.retention.archive_events && !hold.all) await q(`DELETE FROM events WHERE ts < $1 AND ${notHeld(2, 3)}`, [now - o.config.retention.events_days * 86_400_000, hold.users, hold.devices]);
+        // escalation clock (item 79): SLA breach adds the IT manager once; an expired exception reopens
+        await escalationTick(q, now, async (a) => { await store.appendAudit({ actor: sys, action: a.action, category: 'protection', target: a.target, subject: a.subject, tenant_id: t, after: a.after as never, links: { escalation_id: a.target } }); }, (title, detail) => app.alert({ severity: 'MEDIUM', title, detail, tenant_id: t }));
       });
-      if (o.config.retention.archive_events && !chCfg) {
+      const held = await o.db.tx(t, (q) => activeHolds(q));
+      if (o.config.retention.archive_events && !chCfg && !held.all) {
         // item 21: export, verify, then delete (never delete first)
-        const r = await archiveExpiredEvents({ db: o.db, tenancy, blobs: blobs(), tenantId: t, cutoff: now - o.config.retention.events_days * 86_400_000, now, archiveDays: o.config.retention.archive_days });
+        const r = await archiveExpiredEvents({ db: o.db, tenancy, blobs: blobs(), tenantId: t, held, cutoff: now - o.config.retention.events_days * 86_400_000, now, archiveDays: o.config.retention.archive_days });
         if (r.failed) { app.metrics.errors++; app.log('error', 'event archive failed; rows kept', { tenant_id: t }); }
       }
       // archives made while events were in Postgres still expire on their own schedule
-      if (o.config.retention.archive_events) await sweepArchive(blobs(), t, now);
+      if (o.config.retention.archive_events && !held.any) await sweepArchive(blobs(), t, now); // archives may hold a held person's events: nothing expires during a hold
     }
     await o.db.tx('', async (q) => { await q('DELETE FROM auth_states WHERE created_at < $1', [now - 600_000]); await q('DELETE FROM saml_replay WHERE expires_at < $1', [now]); });
   };

@@ -102,7 +102,9 @@ const BASE_TENANT_TABLES = [
 const IDENTITY_TENANT_TABLES = ['scim_groups', 'scim_group_members', 'custom_roles', 'break_glass'] as const;
 /** WSC-30: consent records shipped by devices (item 77), append-only. */
 const CONSENT_TENANT_TABLES = ['consents'] as const;
-export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES, ...CONSENT_TENANT_TABLES] as const;
+/** WSC-31, WSC-32: governance records (items 79, 81). */
+const GOVERNANCE_TENANT_TABLES = ['escalations', 'backup_runs', 'legal_holds'] as const;
+export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES, ...CONSENT_TENANT_TABLES, ...GOVERNANCE_TENANT_TABLES] as const;
 
 const rls = (t: string) => `
 ALTER TABLE ${t} ALTER COLUMN tenant_id SET DEFAULT current_setting('app.tenant_id', true);
@@ -245,6 +247,21 @@ CREATE INDEX consents_user ON consents (tenant_id, user_id, received_at DESC);
 ${CONSENT_TENANT_TABLES.map(rls).join('\n')}
 REVOKE UPDATE, DELETE ON consents FROM ct_app;
 `,
+  // ==== WSC-31, WSC-32, migration E (items 77, 79, 81): pinned device governance key, escalations, backup runs, legal holds. ====
+  `
+ALTER TABLE devices ADD COLUMN governance_key_pem text, ADD COLUMN governance_key_fp text, ADD COLUMN governance_key_at bigint;
+CREATE TABLE escalations (tenant_id text NOT NULL, escalation_id text NOT NULL, trigger text NOT NULL, user_id text, device_id text, notified jsonb NOT NULL, status text NOT NULL,
+  acknowledged_by text, resolution text, note text, exception_expires_at bigint, created_at bigint NOT NULL, resolved_at bigint, sla_due_at bigint NOT NULL, caused_by text NOT NULL,
+  flags jsonb NOT NULL DEFAULT '[]', group_count int NOT NULL DEFAULT 1, sla_escalated boolean NOT NULL DEFAULT false, PRIMARY KEY (tenant_id, escalation_id));
+CREATE INDEX escalations_status ON escalations (tenant_id, status, created_at DESC);
+CREATE TABLE backup_runs (tenant_id text NOT NULL, backup_id text NOT NULL, device_id text NOT NULL, type text NOT NULL, started_at bigint NOT NULL, finished_at bigint, size bigint NOT NULL,
+  location text NOT NULL, status text NOT NULL, verified boolean NOT NULL DEFAULT false, received_at bigint NOT NULL, PRIMARY KEY (tenant_id, backup_id));
+CREATE TABLE legal_holds (tenant_id text NOT NULL, hold_id text NOT NULL, scope jsonb NOT NULL, reason text NOT NULL, created_by text NOT NULL, created_at bigint NOT NULL,
+  released_at bigint, released_by text, release_reason text, PRIMARY KEY (tenant_id, hold_id));
+${GOVERNANCE_TENANT_TABLES.map(rls).join('\n')}
+-- holds and runs are never deleted by the application role (separation of duties, item 81)
+REVOKE DELETE ON escalations, backup_runs, legal_holds FROM ct_app;
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -264,4 +281,7 @@ ALTER TABLE signing_keys ALTER COLUMN private_sealed SET NOT NULL, DROP COLUMN I
 DELETE FROM ct_migrations WHERE id = 5;`,
   `DROP TABLE IF EXISTS ${CONSENT_TENANT_TABLES.join(', ')};
 DELETE FROM ct_migrations WHERE id = 6;`,
+  `DROP TABLE IF EXISTS ${GOVERNANCE_TENANT_TABLES.join(', ')};
+ALTER TABLE devices DROP COLUMN IF EXISTS governance_key_pem, DROP COLUMN IF EXISTS governance_key_fp, DROP COLUMN IF EXISTS governance_key_at;
+DELETE FROM ct_migrations WHERE id = 7;`,
 ];
