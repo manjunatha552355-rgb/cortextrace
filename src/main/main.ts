@@ -203,7 +203,25 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)}`;
   };
   // Every renderer call here is bounded: a call that never answers fails the run at once, naming the step and the window state.
-  const ejs = async (js: string, step: string) => Promise.race([w.webContents.executeJavaScript(js), wait(10_000).then(async () => { const m = `renderer did not answer within 10 s at step "${step}" ${await env()}`; progress(m); throw new Error(m); })]);
+  // Where a hung renderer is stuck: the debugger is enabled while the renderer is idle, so a pause can interrupt a busy loop later.
+  const dbg = w.webContents.debugger;
+  try { dbg.attach('1.3'); await dbg.sendCommand('Debugger.enable'); } catch (e) { progress(`debugger unavailable: ${(e as Error).message}`); }
+  const rendererStack = async (): Promise<string> => {
+    if (!dbg.isAttached()) return 'debugger not attached';
+    const got = new Promise<string>((res) => {
+      const on = (_e: unknown, method: string, params: { callFrames: { functionName: string; url: string; location: { lineNumber: number; columnNumber: number } }[] }) => {
+        if (method !== 'Debugger.paused') return;
+        dbg.off('message', on);
+        res(params.callFrames.slice(0, 15).map((f) => `${f.functionName || '(anon)'}@${f.url.split('/').pop()}:${f.location.lineNumber + 1}:${f.location.columnNumber + 1}`).join(' <- '));
+      };
+      dbg.on('message', on);
+    });
+    try { await Promise.race([dbg.sendCommand('Debugger.pause'), wait(5000)]); } catch (e) { return `pause failed: ${(e as Error).message}`; }
+    const s = await Promise.race([got, wait(5000).then(() => 'no pause within 5 s')]);
+    void dbg.sendCommand('Debugger.resume').catch(() => undefined);
+    return s;
+  };
+  const ejs = async (js: string, step: string) => Promise.race([w.webContents.executeJavaScript(js), wait(10_000).then(async () => { const m = `renderer did not answer within 10 s at step "${step}" ${await env()}`; progress(m); progress(`renderer stack: ${await rendererStack()}`); throw new Error(m); })]);
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
   const shot = async (name: string) => {
