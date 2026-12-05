@@ -14,6 +14,7 @@ mod imp {
     use cortextrace_sensor_core::channel::Session;
     use cortextrace_sensor_core::config::{Runtime, SensorConfig};
     use cortextrace_sensor_core::peer;
+    use cortextrace_sensor_core::trust::{self, Signature};
     use cortextrace_sensor_core::proto;
     use cortextrace_sensor_core::selfprotect::detect_other_edr;
     use serde_json::Value;
@@ -24,7 +25,10 @@ mod imp {
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, HWND, LocalFree};
     use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
-    use windows::Win32::Security::WinTrust::{WinVerifyTrust, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_IGNORE, WTD_UI_NONE};
+    use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows::Win32::Security::Cryptography::{CertGetCertificateContextProperty, CERT_HASH_PROP_ID};
+    use windows::Win32::Security::WinTrust::{WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO, WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE};
+    use windows::Win32::Security::{ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, GetAce, OWNER_SECURITY_INFORMATION, PSID};
     use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
     use windows::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
     use windows::Win32::Storage::InstallableFileSystems::FilterConnectCommunicationPort;
@@ -181,10 +185,10 @@ mod imp {
         PathBuf::from(std::env::var_os("ProgramData").unwrap_or_else(|| "C:\\ProgramData".into())).join("Cortextrace").join("sensor.json")
     }
 
-    /// Authenticode chain validity of `exe` (no UI, no revocation fetch: the sensor must not depend on the network).
-    /// ponytail: chain validity plus the exact installed path; pinning the publisher certificate is the upgrade.
-    fn signature_ok(exe: &str) -> bool {
-        let path = wide(exe);
+    /// Authenticode of `exe`: chain validity (no UI, no revocation fetch: the sensor must not depend on the network) and the
+    /// SHA-1 thumbprint of the signer certificate, which `publisher_thumbprint` in sensor.json is compared with.
+    fn signature_of(exe: &Path) -> Signature {
+        let path = wide(&exe.to_string_lossy());
         let mut file = WINTRUST_FILE_INFO { cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32, pcwszFilePath: PCWSTR(path.as_ptr()), ..Default::default() };
         let mut data = WINTRUST_DATA {
             cbStruct: std::mem::size_of::<WINTRUST_DATA>() as u32,
@@ -192,18 +196,99 @@ mod imp {
             fdwRevocationChecks: WTD_REVOKE_NONE,
             dwUnionChoice: WTD_CHOICE_FILE,
             Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
-            dwStateAction: WTD_STATEACTION_IGNORE,
+            dwStateAction: WTD_STATEACTION_VERIFY,
             ..Default::default()
         };
         let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-        // SAFETY: `file`, `data` and `path` live across the call; INVALID_HANDLE_VALUE as hwnd means "no window".
-        unsafe { WinVerifyTrust(HWND(-1isize as *mut c_void), &mut action, &mut data as *mut _ as *mut c_void) == 0 }
+        let hwnd = HWND(-1isize as *mut c_void); // INVALID_HANDLE_VALUE: no window
+        // SAFETY: `file`, `data` and `path` live across the calls; the state opened by VERIFY is released by CLOSE below, and
+        // the provider structures read in between are owned by that state.
+        unsafe {
+            let chain_valid = WinVerifyTrust(hwnd, &mut action, &mut data as *mut _ as *mut c_void) == 0;
+            let mut thumbprint = None;
+            if chain_valid {
+                let prov = WTHelperProvDataFromStateData(data.hWVTStateData);
+                if !prov.is_null() {
+                    let signer = WTHelperGetProvSignerFromChain(prov, 0, false, 0);
+                    if !signer.is_null() {
+                        let cert = WTHelperGetProvCertFromChain(signer, 0);
+                        if !cert.is_null() && !(*cert).pCert.is_null() {
+                            let mut sha1 = [0u8; 20];
+                            let mut len = sha1.len() as u32;
+                            if CertGetCertificateContextProperty((*cert).pCert, CERT_HASH_PROP_ID, Some(sha1.as_mut_ptr() as *mut c_void), &mut len).is_ok() {
+                                thumbprint = Some(sha1[..len as usize].iter().map(|b| format!("{b:02x}")).collect::<String>());
+                            }
+                        }
+                    }
+                }
+            }
+            data.dwStateAction = WTD_STATEACTION_CLOSE;
+            WinVerifyTrust(hwnd, &mut action, &mut data as *mut _ as *mut c_void);
+            Signature { chain_valid, thumbprint }
+        }
     }
 
-    /// OS peer check of the pipe's client (core::peer): signed, interactive session, and the installed engine image.
-    fn check_peer(pipe: HANDLE, installed_engine_exe: &str) -> Result<(), String> {
-        // SAFETY: handles are opened and closed here; the image buffer length is passed back to the API.
+    /// SYSTEM, Administrators and TrustedInstaller: the only principals that may write the engine or its directories.
+    const ADMIN_SIDS: [&str; 3] = ["S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"];
+    /// write data, append, write EA, delete child, write attributes, delete, write DAC, write owner, generic write, generic all
+    const WRITE_MASK: u32 = 0x2 | 0x4 | 0x10 | 0x40 | 0x100 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x4000_0000 | 0x1000_0000;
+    const INHERIT_ONLY_ACE: u8 = 0x08;
+
+    fn sid_string(sid: PSID) -> Result<String, String> {
+        let mut out = PWSTR::null();
+        // SAFETY: `sid` is a valid SID inside a descriptor we hold; the string is freed with LocalFree.
         unsafe {
+            ConvertSidToStringSidW(sid, &mut out).map_err(|e| format!("sid: {e}"))?;
+            let s = out.to_string().map_err(|e| e.to_string());
+            let _ = LocalFree(HLOCAL(out.0 as *mut c_void));
+            s
+        }
+    }
+
+    /// Ok only when nothing but `allowed` principals own `path` or hold a write, delete, change-permissions or
+    /// take-ownership right on it (inherit-only entries do not apply to the object itself). A missing DACL means
+    /// everyone has full control and is refused. `allowed` is `ADMIN_SIDS` in the service; tests add the test user.
+    fn admin_only_writable(path: &Path, allowed: &[&str]) -> Result<(), String> {
+        let name = wide(&path.to_string_lossy());
+        let (mut owner, mut dacl, mut sd) = (PSID::default(), std::ptr::null_mut::<ACL>(), PSECURITY_DESCRIPTOR::default());
+        // SAFETY: out-pointers are valid locals; the descriptor is freed once, below, after every pointer into it is last used.
+        unsafe {
+            let rc = GetNamedSecurityInfoW(PCWSTR(name.as_ptr()), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, Some(&mut owner), None, Some(&mut dacl), None, &mut sd);
+            if rc.0 != 0 {
+                return Err(format!("cannot read the DACL (error {})", rc.0));
+            }
+            let verdict = (|| {
+                let who = sid_string(owner)?;
+                if !allowed.contains(&who.as_str()) {
+                    return Err(format!("owned by {who}"));
+                }
+                if dacl.is_null() {
+                    return Err("has no DACL (everyone can write)".into());
+                }
+                for i in 0..(*dacl).AceCount as u32 {
+                    let mut ace = std::ptr::null_mut::<c_void>();
+                    GetAce(dacl, i, &mut ace).map_err(|e| format!("ace {i}: {e}"))?;
+                    let a = &*(ace as *const ACCESS_ALLOWED_ACE);
+                    // type 0 is ACCESS_ALLOWED_ACE_TYPE; deny entries only subtract, so reading allows is the safe side
+                    if a.Header.AceType != 0 || a.Header.AceFlags & INHERIT_ONLY_ACE != 0 || a.Mask & WRITE_MASK == 0 {
+                        continue;
+                    }
+                    let sid = sid_string(PSID(&a.SidStart as *const u32 as *mut c_void))?;
+                    if !allowed.contains(&sid.as_str()) {
+                        return Err(format!("{sid} can write"));
+                    }
+                }
+                Ok(())
+            })();
+            let _ = LocalFree(HLOCAL(sd.0));
+            verdict
+        }
+    }
+
+    /// OS peer check of the pipe's client: interactive session, then the shared trust rule (core::trust).
+    fn check_peer(pipe: HANDLE, cfg: &cortextrace_sensor_core::config::SensorConfig) -> Result<trust::TrustPath, String> {
+        // SAFETY: handles are opened and closed here; the image buffer length is passed back to the API.
+        let (pid, session, exe) = unsafe {
             let mut pid = 0u32;
             GetNamedPipeClientProcessId(pipe, &mut pid).map_err(|e| format!("client pid: {e}"))?;
             let mut session = 0u32;
@@ -214,11 +299,11 @@ mod imp {
             let r = QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
             let _ = CloseHandle(proc);
             r.map_err(|e| format!("client image: {e}"))?;
-            let exe = String::from_utf16_lossy(&buf[..len as usize]);
-            let p = peer::Peer { pid, uid_or_sid: format!("session {session}"), exe: exe.clone() };
-            // session 0 is where services run: an interactive user is never there
-            peer::accept(&p, installed_engine_exe, signature_ok(&exe), session != 0)
-        }
+            (pid, session, PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
+        };
+        // session 0 is where services run: an interactive user is never there
+        peer::accept(&peer::Peer { pid, uid_or_sid: format!("session {session}"), exe: exe.to_string_lossy().into_owned() }, &cfg.engine_exe, true, session != 0)?;
+        trust::decide(cfg, &exe, &signature_of(&exe), &|p| admin_only_writable(p, &ADMIN_SIDS))
     }
 
     fn create_pipe(name: &str, first: bool) -> Result<HANDLE, String> {
@@ -250,11 +335,14 @@ mod imp {
                 let _ = unsafe { CloseHandle(pipe) };
                 continue;
             }
-            if let Err(why) = check_peer(pipe, &svc.rt.cfg.engine_exe) {
-                eprintln!("cortextrace-sensor: connection refused: {why}"); // reason only, never frame contents
-                // SAFETY: as above.
-                let _ = unsafe { CloseHandle(pipe) };
-                continue;
+            match check_peer(pipe, &svc.rt.cfg) {
+                Ok(path) => eprintln!("cortextrace-sensor: INFO engine trusted via {}", path.as_str()),
+                Err(why) => {
+                    eprintln!("cortextrace-sensor: connection refused: {why}"); // reason only, never frame contents
+                    // SAFETY: as above.
+                    let _ = unsafe { CloseHandle(pipe) };
+                    continue;
+                }
             }
             // SAFETY: ownership of the handle moves into the File, which closes it when the session ends.
             let sock = unsafe { std::fs::File::from_raw_handle(pipe.0 as _) };
@@ -286,6 +374,133 @@ mod imp {
     mod tests {
         use super::*;
         use cortextrace_sensor_core::backend::Backend;
+
+        fn icacls(args: &[&str]) {
+            let o = std::process::Command::new("icacls").args(args).output().expect("icacls runs");
+            assert!(o.status.success(), "icacls {args:?}: {}", String::from_utf8_lossy(&o.stdout));
+        }
+        fn my_sid() -> String {
+            let o = std::process::Command::new("whoami").args(["/user", "/fo", "csv", "/nh"]).output().unwrap();
+            String::from_utf8_lossy(&o.stdout).trim().rsplit(',').next().unwrap().trim_matches('"').to_string()
+        }
+
+        /// A directory whose DACL is built here: no inheritance, full control for SYSTEM, Administrators and the test user.
+        fn locked_dir(tag: &str, me: &str) -> PathBuf {
+            let d = std::env::temp_dir().join(format!("ct-acl-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            icacls(&[d.to_str().unwrap(), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", &format!("*{me}:(OI)(CI)F")]);
+            d
+        }
+
+        #[test]
+        fn the_dacl_check_accepts_admin_only_and_refuses_user_writable() {
+            let me = my_sid();
+            let allowed: Vec<&str> = ADMIN_SIDS.iter().copied().chain([me.as_str()]).collect();
+            let d = locked_dir("dacl", &me);
+            let f = d.join("engine.exe");
+            std::fs::write(&f, b"x").unwrap();
+            // the test user stands in for an administrator: accepted
+            admin_only_writable(&d, &allowed).expect("directory with only SYSTEM, Administrators and the allowed user");
+            admin_only_writable(&f, &allowed).expect("file inherits the same DACL");
+            // with the service's real allow list the same user is an unprivileged principal: refused
+            assert!(admin_only_writable(&f, &ADMIN_SIDS).is_err());
+            // Users get write on the directory: refused even though the owner is allowed
+            icacls(&[d.to_str().unwrap(), "/grant", "*S-1-5-32-545:(OI)(CI)W"]);
+            assert!(admin_only_writable(&d, &allowed).unwrap_err().contains("S-1-5-32-545"));
+            assert!(admin_only_writable(&f, &allowed).unwrap_err().contains("S-1-5-32-545"), "inherited to the file");
+            // Everyone and Authenticated Users too, each on its own
+            for sid in ["S-1-1-0", "S-1-5-11"] {
+                let d2 = locked_dir(&format!("dacl-{sid}"), &me);
+                icacls(&[d2.to_str().unwrap(), "/grant", &format!("*{sid}:(OI)(CI)M")]);
+                assert!(admin_only_writable(&d2, &allowed).unwrap_err().contains(sid));
+                let _ = std::fs::remove_dir_all(&d2);
+            }
+            // read-only grants to Users are fine
+            let d3 = locked_dir("dacl-ro", &me);
+            icacls(&[d3.to_str().unwrap(), "/grant", "*S-1-5-32-545:(OI)(CI)RX"]);
+            admin_only_writable(&d3, &allowed).expect("read and execute is not write");
+            let _ = std::fs::remove_dir_all(&d3);
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn a_default_temp_directory_is_refused_because_the_user_owns_it() {
+            let d = std::env::temp_dir().join(format!("ct-acl-default-{}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            assert!(admin_only_writable(&d, &ADMIN_SIDS).is_err());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        #[test]
+        fn trust_rule_with_the_real_dacl_check() {
+            let me = my_sid();
+            let allowed: Vec<&str> = ADMIN_SIDS.iter().copied().chain([me.as_str()]).collect();
+            let d = locked_dir("trust", &me);
+            let exe = d.join("engine.exe");
+            std::fs::write(&exe, b"engine bytes").unwrap();
+            let pin = cortextrace_sensor_core::restore::sha256_file(&exe).unwrap();
+            let cfg = |sha: &str, require: bool| -> cortextrace_sensor_core::config::SensorConfig {
+                serde_json::from_value(serde_json::json!({
+                    "device_id": "d", "endpoint": "e", "engine_exe": exe, "engine_sha256": sha, "require_authenticode": require,
+                    "quarantine_dir": "q", "cache_dir": "c", "protected_roots": ["r"], "install_key_file": "k",
+                    "install_key_id": "i", "device_public_key_b64": "", "fleet_keys": []
+                })).unwrap()
+            };
+            let unsigned = Signature::default();
+            let check = |p: &Path| admin_only_writable(p, &allowed);
+            // unsigned, right ACL, right hash: trusted
+            assert_eq!(trust::decide(&cfg(&pin, false), &exe, &unsigned, &check), Ok(trust::TrustPath::UnsignedPinned));
+            // wrong hash
+            assert!(trust::decide(&cfg(&"0".repeat(64), false), &exe, &unsigned, &check).is_err());
+            // require_authenticode refuses the same peer
+            assert!(trust::decide(&cfg(&pin, true), &exe, &unsigned, &check).is_err());
+            // a user-writable file: refused
+            icacls(&[exe.to_str().unwrap(), "/grant", "*S-1-5-32-545:W"]);
+            assert!(trust::decide(&cfg(&pin, false), &exe, &unsigned, &check).unwrap_err().contains("engine file"));
+            // the real service allow list refuses a user-owned install outright
+            assert!(trust::decide(&cfg(&pin, false), &exe, &unsigned, &|p| admin_only_writable(p, &ADMIN_SIDS)).is_err());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+
+        /// PowerShell's Get-AuthenticodeSignature is the independent oracle for chain status and signer thumbprint.
+        fn powershell_signature(exe: &Path) -> (String, String) {
+            let script = format!("$s = Get-AuthenticodeSignature -LiteralPath '{}'; \"$($s.Status)|$($s.SignerCertificate.Thumbprint)\"", exe.display());
+            let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+            let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let (st, th) = t.split_once('|').unwrap_or((&t, ""));
+            (st.to_string(), th.to_ascii_lowercase())
+        }
+
+        #[test]
+        fn signature_of_agrees_with_powershell_on_a_signed_binary_and_sees_a_plain_file_as_unsigned() {
+            // any embedded-signature executable installed on this machine: node.exe ships signed
+            let node = std::process::Command::new("where").arg("node.exe").output().unwrap();
+            let node = PathBuf::from(String::from_utf8_lossy(&node.stdout).lines().next().expect("node.exe on PATH (the repo's own toolchain)").trim());
+            let (status, thumb) = powershell_signature(&node);
+            assert_eq!(status, "Valid", "the oracle needs a validly signed binary: {}", node.display());
+            let sig = signature_of(&node);
+            assert!(sig.chain_valid, "WinVerifyTrust must accept what PowerShell accepts");
+            assert_eq!(sig.thumbprint.as_deref(), Some(thumb.as_str()), "signer thumbprint");
+            // a pinned publisher matching it is trusted through the signed path, another is not
+            let mut c = serde_json::json!({
+                "device_id": "d", "endpoint": "e", "engine_exe": node, "quarantine_dir": "q", "cache_dir": "c", "protected_roots": ["r"],
+                "install_key_file": "k", "install_key_id": "i", "device_public_key_b64": "", "fleet_keys": [], "publisher_thumbprint": thumb
+            });
+            let cfg: cortextrace_sensor_core::config::SensorConfig = serde_json::from_value(c.clone()).unwrap();
+            assert_eq!(trust::decide(&cfg, &node, &sig, &|_| Err("not consulted".into())), Ok(trust::TrustPath::Authenticode));
+            c["publisher_thumbprint"] = "1".repeat(40).into();
+            let other: cortextrace_sensor_core::config::SensorConfig = serde_json::from_value(c).unwrap();
+            assert!(trust::decide(&other, &node, &sig, &|_| Err("not consulted".into())).is_err());
+
+            let d = std::env::temp_dir().join(format!("ct-sig-{}", std::process::id()));
+            std::fs::create_dir_all(&d).unwrap();
+            let plain = d.join("plain.exe");
+            std::fs::write(&plain, b"not a pe").unwrap();
+            let s = signature_of(&plain);
+            assert!(!s.chain_valid && s.thumbprint.is_none());
+            let _ = std::fs::remove_dir_all(&d);
+        }
 
         #[test]
         fn setup_builds_the_backend_from_a_temp_config_with_no_driver() {

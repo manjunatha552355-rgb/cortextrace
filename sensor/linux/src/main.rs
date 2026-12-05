@@ -13,8 +13,9 @@ mod imp {
     use cortextrace_sensor_core::channel::Session;
     use cortextrace_sensor_core::config::{Runtime, SensorConfig};
     use cortextrace_sensor_core::peer;
+    use cortextrace_sensor_core::trust;
     use cortextrace_sensor_core::restore::Restorer;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
     use cortextrace_sensor_core::proto;
@@ -120,15 +121,16 @@ mod imp {
         Ok(Service { backend, rt })
     }
 
-    /// OS peer check (core::peer): SO_PEERCRED gives the pid and uid; the image must be the installed engine, owned by
-    /// root and not writable by anyone else, and the uid a login user (not a system account).
-    fn check_peer(sock: &UnixStream, installed_engine_exe: &str) -> Result<(), String> {
+    /// OS peer check (core::peer + core::trust): SO_PEERCRED gives the pid and uid, the uid must be a login user, and the
+    /// image goes through the shared trust rule. There is no Authenticode on Linux, so every engine takes the pinned path:
+    /// installed path, root-owned and not group or world writable (file and directories up to the install root), and the
+    /// installer's `engine_sha256`.
+    fn check_peer(sock: &UnixStream, cfg: &SensorConfig) -> Result<trust::TrustPath, String> {
         let cred = nix::sys::socket::getsockopt(sock, nix::sys::socket::sockopt::PeerCredentials).map_err(|e| format!("peer credentials: {e}"))?;
         let exe = std::fs::read_link(format!("/proc/{}/exe", cred.pid())).map_err(|e| format!("peer image: {e}"))?;
-        let m = std::fs::metadata(&exe).map_err(|e| format!("peer image: {e}"))?;
-        let trusted_file = m.uid() == 0 && m.permissions().mode() & 0o022 == 0;
         let p = peer::Peer { pid: cred.pid() as u32, uid_or_sid: cred.uid().to_string(), exe: exe.to_string_lossy().into_owned() };
-        peer::accept(&p, installed_engine_exe, trusted_file, cred.uid() >= 1000)
+        peer::accept(&p, &cfg.engine_exe, true, cred.uid() >= 1000)?;
+        trust::decide(cfg, &exe, &trust::Signature::default(), &|path| trust::unix_admin_only(path, 0))
     }
 
     pub fn serve(svc: &mut Service) -> Result<(), String> {
@@ -138,9 +140,12 @@ mod imp {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666)).map_err(|e| e.to_string())?; // the peer check, not the mode, decides who is served
         for conn in listener.incoming() {
             let Ok(sock) = conn else { continue };
-            if let Err(why) = check_peer(&sock, &svc.rt.cfg.engine_exe) {
-                eprintln!("cortextrace-sensor: connection refused: {why}"); // reason only, never frame contents
-                continue;
+            match check_peer(&sock, &svc.rt.cfg) {
+                Ok(path) => eprintln!("cortextrace-sensor: INFO engine trusted via {}", path.as_str()),
+                Err(why) => {
+                    eprintln!("cortextrace-sensor: connection refused: {why}"); // reason only, never frame contents
+                    continue;
+                }
             }
             if let Err(e) = Session::new(sock, &mut svc.backend, &svc.rt).run() {
                 eprintln!("cortextrace-sensor: connection closed: {e}");

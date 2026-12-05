@@ -26,6 +26,21 @@ pub struct SensorConfig {
     pub endpoint: String,
     /// the installed engine binary; a peer running any other image is refused
     pub engine_exe: String,
+    /// Directory the engine is installed under. The unsigned trust path needs the engine file and every directory from
+    /// its own up to and including this one to be writable only by administrators. Defaults to the engine's directory.
+    #[serde(default)]
+    pub install_root: Option<PathBuf>,
+    /// Lower-case hex SHA-256 of the engine binary, written by the installer. A release is unsigned (Sigstore/cosign on the
+    /// release files, no Authenticode), so this pin is what lets the sensor serve a real engine. Re-pinned by the installer
+    /// on every engine update (the fleet update path carries cosign-verified files, not sensor config).
+    #[serde(default)]
+    pub engine_sha256: Option<String>,
+    /// Refuse peers that lack a valid Authenticode signature, even with a matching pin: for organisations that sign their builds.
+    #[serde(default)]
+    pub require_authenticode: bool,
+    /// SHA-1 thumbprint of the publisher certificate (hex). When set, a signed engine must carry exactly this signer.
+    #[serde(default)]
+    pub publisher_thumbprint: Option<String>,
     pub quarantine_dir: PathBuf,
     pub cache_dir: PathBuf,
     /// restores may write only under these
@@ -61,6 +76,21 @@ impl SensorConfig {
         }
         if self.fleet_keys.is_empty() {
             return Err("fleet_keys is empty: no command or bundle could be verified".into());
+        }
+        if let Some(h) = &self.engine_sha256 {
+            if h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("engine_sha256 is not a 64-digit hex SHA-256".into());
+            }
+        }
+        if let Some(t) = &self.publisher_thumbprint {
+            if crate::trust::normalise_thumbprint(t).len() != 40 {
+                return Err("publisher_thumbprint is not a 40-digit hex SHA-1 thumbprint".into());
+            }
+        }
+        if let Some(root) = &self.install_root {
+            if !Path::new(&self.engine_exe).starts_with(root) {
+                return Err("install_root is not a parent of engine_exe".into());
+            }
         }
         let seed = std::fs::read_to_string(&self.install_key_file).map_err(|e| format!("cannot read the install key: {e}"))?;
         let install_key = SigningKey::from_bytes(&key32(&seed, "install key")?);
@@ -127,6 +157,9 @@ pub mod tests {
         assert!(try_with(&|v| v["device_public_key_b64"] = "AAAA".into()).contains("device_public_key_b64"));
         assert!(try_with(&|v| v["install_key_file"] = "missing.key".into()).contains("install key"));
         assert!(try_with(&|v| { v.as_object_mut().unwrap().remove("engine_exe"); }).contains("not a valid sensor config"));
+        assert!(try_with(&|v| v["engine_sha256"] = "abc".into()).contains("engine_sha256"));
+        assert!(try_with(&|v| v["publisher_thumbprint"] = "abc".into()).contains("publisher_thumbprint"));
+        assert!(try_with(&|v| v["install_root"] = "elsewhere".into()).contains("install_root"));
         assert!(SensorConfig::load(&dir.join("nope.json")).err().unwrap().contains("cannot read"));
         let _ = std::fs::remove_dir_all(dir);
     }

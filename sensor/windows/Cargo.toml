@@ -12,7 +12,7 @@ ed25519-dalek.workspace = true
 serde_json.workspace = true
 # MIT OR Apache-2.0: ETW, WFP, services, named pipes, WinVerifyTrust
 windows = { version = "0.58", features = [
-  "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Security_WinTrust",
+  "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust",
   "Win32_Storage_FileSystem", "Win32_Storage_InstallableFileSystems", "Win32_System_IO", "Win32_System_Pipes",
   "Win32_System_RemoteDesktop", "Win32_System_Services", "Win32_System_Threading",
 ] }

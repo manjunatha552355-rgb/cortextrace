@@ -9,6 +9,7 @@ pub mod records;
 pub mod restore;
 pub mod rules;
 pub mod selfprotect;
+pub mod trust;
 
 /// Generated messages (frozen wire contract 8: proto/cortextrace/sensor/v1/sensor.proto, imports fleet/v1/common.proto).
 pub mod cortextrace {
