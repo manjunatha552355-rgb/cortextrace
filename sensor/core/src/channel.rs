@@ -57,6 +57,25 @@ pub struct Session<'a, S: Read + Write, B: Backend> {
 }
 
 impl<'a, S: Read + Write, B: Backend> Session<'a, S, B> {
+    /// One engine connection, already peer-checked by the OS crate. Nothing is read until `run`.
+    pub fn new(sock: S, backend: &'a mut B, rt: &'a crate::config::Runtime) -> Self {
+        Session {
+            sock,
+            backend,
+            install_key: &rt.install_key,
+            install_key_id: &rt.cfg.install_key_id,
+            fleet: &rt.fleet,
+            device_key: &rt.device_key,
+            device_id: &rt.cfg.device_id,
+            device_tags: &rt.cfg.device_tags,
+            grant: None,
+            seen: HashSet::new(),
+            seq_in: 0,
+            seq_out: 0,
+            authed: false,
+        }
+    }
+
     fn send(&mut self, body: Body) -> std::io::Result<()> {
         self.seq_out += 1;
         let f = proto::Frame { protocol_version: PROTOCOL, seq: self.seq_out, sent_at_ms: now_ms(), body: Some(body) };

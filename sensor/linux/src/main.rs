@@ -10,7 +10,13 @@
 #[cfg(target_os = "linux")]
 mod imp {
     use cortextrace_sensor_core::backend::{Backend, EnforceCtx, EnforceError, Outcome, StartOutcome};
+    use cortextrace_sensor_core::channel::Session;
+    use cortextrace_sensor_core::config::{Runtime, SensorConfig};
+    use cortextrace_sensor_core::peer;
     use cortextrace_sensor_core::restore::Restorer;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::path::{Path, PathBuf};
     use cortextrace_sensor_core::proto;
     use cortextrace_sensor_core::selfprotect::detect_other_edr;
     use serde_json::Value;
@@ -22,15 +28,15 @@ mod imp {
         has_bpf_lsm: bool,
         compat: Option<&'static str>,
         /// quarantine and ransomware-cache vaults under /var/lib/cortextrace (root 0700)
-        pub restorer: Option<Restorer>,
+        restorer: Restorer,
     }
 
     impl LinuxBackend {
-        pub fn new() -> Self {
+        pub fn new(restorer: Restorer) -> Self {
             let has_btf = std::path::Path::new("/sys/kernel/btf/vmlinux").exists();
             let lsm = std::fs::read_to_string("/sys/kernel/security/lsm").unwrap_or_default();
             let procs: Vec<String> = std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| std::fs::read_to_string(e.path().join("comm")).ok()).map(|s| s.trim().to_string()).collect();
-            Self { has_btf, has_bpf_lsm: lsm.split(',').any(|m| m == "bpf"), compat: detect_other_edr(procs.iter().map(String::as_str)), restorer: None }
+            Self { has_btf, has_bpf_lsm: lsm.split(',').any(|m| m == "bpf"), compat: detect_other_edr(procs.iter().map(String::as_str)), restorer }
         }
 
         /// nftables isolation: a dedicated table with a priority-before-filter hook; allow the resolved fleet IPs, loopback and
@@ -66,6 +72,8 @@ mod imp {
             let _ = (granted, bundle);
             let mut missing = vec![];
             if !self.has_btf { missing.push("btf_kernel".into()); }
+            // without the BPF LSM hook the programs observe but cannot deny: telemetry only, reported DEGRADED
+            if !self.has_bpf_lsm { missing.push("bpf_lsm".into()); }
             StartOutcome { active: vec![], missing }
         }
 
@@ -89,16 +97,107 @@ mod imp {
                     let _ = p;
                     Ok(Outcome::default())
                 }
-                Ok(RestoreFile) => self.restorer.as_ref().ok_or_else(|| EnforceError::Unsupported("no quarantine or cache vault configured".into()))?.run(c, ctx),
+                Ok(RestoreFile) => self.restorer.run(c, ctx),
                 _ => Err(EnforceError::Unsupported("handled by the BPF maps".into())),
             }
         }
 
         fn stop(&mut self) { /* detach programs, clear maps; keep isolation.nft until a release command */ }
     }
+
+    /// Everything `run` needs, built from the config file. Separate from `run` so it is testable without a client.
+    pub struct Service {
+        pub rt: Runtime,
+        pub backend: LinuxBackend,
+    }
+
+    pub fn setup(config: &Path) -> Result<Service, String> {
+        let (rt, restorer) = SensorConfig::load(config)?.build()?;
+        let backend = LinuxBackend::new(restorer);
+        if !backend.has_btf {
+            eprintln!("cortextrace-sensor: kernel BTF unavailable; continuing with fanotify and user-mode only, reporting DEGRADED");
+        }
+        Ok(Service { backend, rt })
+    }
+
+    /// OS peer check (core::peer): SO_PEERCRED gives the pid and uid; the image must be the installed engine, owned by
+    /// root and not writable by anyone else, and the uid a login user (not a system account).
+    fn check_peer(sock: &UnixStream, installed_engine_exe: &str) -> Result<(), String> {
+        let cred = nix::sys::socket::getsockopt(sock, nix::sys::socket::sockopt::PeerCredentials).map_err(|e| format!("peer credentials: {e}"))?;
+        let exe = std::fs::read_link(format!("/proc/{}/exe", cred.pid())).map_err(|e| format!("peer image: {e}"))?;
+        let m = std::fs::metadata(&exe).map_err(|e| format!("peer image: {e}"))?;
+        let trusted_file = m.uid() == 0 && m.permissions().mode() & 0o022 == 0;
+        let p = peer::Peer { pid: cred.pid() as u32, uid_or_sid: cred.uid().to_string(), exe: exe.to_string_lossy().into_owned() };
+        peer::accept(&p, installed_engine_exe, trusted_file, cred.uid() >= 1000)
+    }
+
+    pub fn serve(svc: &mut Service) -> Result<(), String> {
+        let path = Path::new(&svc.rt.cfg.endpoint);
+        let _ = std::fs::remove_file(path);
+        let listener = UnixListener::bind(path).map_err(|e| format!("socket {}: {e}", path.display()))?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666)).map_err(|e| e.to_string())?; // the peer check, not the mode, decides who is served
+        for conn in listener.incoming() {
+            let Ok(sock) = conn else { continue };
+            if let Err(why) = check_peer(&sock, &svc.rt.cfg.engine_exe) {
+                eprintln!("cortextrace-sensor: connection refused: {why}"); // reason only, never frame contents
+                continue;
+            }
+            if let Err(e) = Session::new(sock, &mut svc.backend, &svc.rt).run() {
+                eprintln!("cortextrace-sensor: connection closed: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn run() -> i32 {
+        let config = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/etc/cortextrace/sensor.json"));
+        let mut svc = match setup(&config) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("cortextrace-sensor: not starting: {e}");
+                return 1;
+            }
+        };
+        match serve(&mut svc) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("cortextrace-sensor: {e}");
+                1
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use cortextrace_sensor_core::backend::Backend;
+
+        #[test]
+        fn setup_builds_the_backend_from_a_temp_config() {
+            let dir = std::env::temp_dir().join(format!("ct-lin-setup-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("root")).unwrap();
+            std::fs::write(dir.join("install.key"), "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=").unwrap();
+            let public = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="; // RFC 8032 test vector 1 public key
+            let cfg = serde_json::json!({
+                "device_id": "dev-1", "endpoint": dir.join("sensor.sock"), "engine_exe": "/usr/lib/cortextrace/engine",
+                "quarantine_dir": dir.join("q"), "cache_dir": dir.join("c"), "protected_roots": [dir.join("root")],
+                "install_key_file": dir.join("install.key"), "install_key_id": "sensor-1", "device_public_key_b64": public,
+                "fleet_keys": [{ "key_id": "fleet-1", "public_key_b64": public, "purposes": ["command"] }]
+            });
+            let path = dir.join("sensor.json");
+            std::fs::write(&path, cfg.to_string()).unwrap();
+            let mut svc = setup(&path).expect("setup must succeed whatever the kernel offers");
+            assert_eq!(svc.backend.capability_report().compat_mode, svc.backend.compat.is_some());
+            assert_eq!(svc.rt.cfg.device_id, "dev-1");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    std::process::exit(imp::run());
     #[cfg(not(target_os = "linux"))]
     eprintln!("cortextrace-sensor-linux only runs on Linux");
 }

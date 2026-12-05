@@ -2,6 +2,7 @@
 pub mod authority;
 pub mod backend;
 pub mod channel;
+pub mod config;
 pub mod peer;
 pub mod ransomware;
 pub mod records;
