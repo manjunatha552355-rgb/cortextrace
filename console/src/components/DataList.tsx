@@ -1,6 +1,6 @@
 // The list screen pattern of the global UI rules: search, filters, sortable columns, CSV and JSON export, cursor
 // pagination ("Load more", rows merged without duplicates) and every screen state. Built on usePaged and vm/list.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SearchInput } from '../../../src/renderer/ui/components.tsx';
 import { ct, type ConsoleKey } from '../strings.ts';
 import { allPages } from '../api.ts';
@@ -42,6 +42,8 @@ export interface DataListProps<T> {
   /** rows to show above the list when the caller post-processes (e.g. derived lists) */
   transform?: (rows: T[]) => T[];
   label: string;
+  /** reload the first page when this number changes (live feed or polling), keeping the rows on screen */
+  refresh?: number;
 }
 
 const exportCols = <T,>(cols: Col<T>[]): ExportColumn<T>[] => cols.map((c) => ({ id: c.id, header: c.header, value: c.exp ?? c.sort ?? ((r: T) => c.search?.(r) ?? '') }));
@@ -56,6 +58,8 @@ function download(name: string, mime: string, text: string) {
 
 export function DataList<T>(p: DataListProps<T>) {
   const paged = usePaged(p.load, p.getKey, p.deps);
+  const seen = useRef(p.refresh);
+  useEffect(() => { if (seen.current !== p.refresh) { seen.current = p.refresh; paged.reload(); } }, [p.refresh]); // eslint-disable-line react-hooks/exhaustive-deps
   // search, sort and facet choices live in the URL (`<name>.q`, `<name>.sort`, `<name>.f.<facet>`): deep links restore them
   const { search } = useLocation();
   const q = readParam(search, `${p.name}.q`);

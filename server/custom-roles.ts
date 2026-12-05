@@ -4,7 +4,7 @@
 // Bound with role = `custom:<role_id>` in role_bindings. The CRUD routes (/v2/roles, decision WSC-19) are served by
 // roleHandlers(); the `custom:` value in the role-binding body is not in the contract, so binding is a service call.
 import { FLEET_ROUTES } from '../src/contracts/fleet.ts';
-import { ApiError, bindingsFor, notFound, reply, type Handler } from './app.ts';
+import { ApiError, bindingsFor, notFound, reply, type Handler, type Principal } from './app.ts';
 import { randomId } from './crypto.ts';
 import type { Db, Q } from './db.ts';
 import { pgConfigStore } from './storage/pg-config-store.ts';
@@ -93,6 +93,17 @@ export async function deleteRole(db: Db, tenantId: string, by: string, roleId: s
 
 export async function listRoles(db: Db, tenantId: string): Promise<CustomRole[]> {
   return (await db.tx(tenantId, (q) => q('SELECT * FROM custom_roles WHERE deleted_at IS NULL ORDER BY name'))).map(view);
+}
+
+/**
+ * Privilege-escalation guard (WSC-29): a person may only bind an allow role whose operations they can call themselves
+ * (through a built-in role or a custom role of their own, and not denied). Built-in roles keep their own rule in the
+ * createRoleBinding handler (only an owner hands out owner or admin).
+ */
+export function holdsOp(p: Extract<Principal, { kind: 'user' }>, op: string): boolean {
+  if (p.denied_ops.includes(op)) return false;
+  const r = FLEET_ROUTES.find((x) => x.op === op);
+  return p.custom_ops.includes(op) || !!r && r.roles.some((x) => p.roles.includes(x));
 }
 
 /** Binds a custom role to `user:<id>` or `group:<name>`; scoped like built-in roles. Audited. */

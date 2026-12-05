@@ -90,6 +90,10 @@ export interface EscalationDeps {
   deviceState: () => string;
   consoleUrl: string;
   log: (msg: string, detail: Record<string, unknown>) => void;
+  /** reporting manager and the managers above, from the identity connector (item 25); absent: the placeholder manager (unit tests of the routing) */
+  managerOf?: (userId: string | null) => { manager: string | null; chain: string[] };
+  /** called with an escalation when it is created and when consent given again closes it, to ship it to the fleet server */
+  ship?: (e: Escalation) => void;
 }
 
 const RESPONDER_ROLES = new Set(['owner', 'admin', 'responder']);
@@ -124,7 +128,8 @@ export class Escalations {
       }
     }
     const recent = Number((db.prepare('SELECT COUNT(*) n FROM ws_d_escalations WHERE device_id = ? AND created_at > ?').get(t.device_id, now - 86400_000) as Row).n);
-    const route = routeEscalation({ trigger: t.trigger, caused_by: t.caused_by, notify_manager: cfg.escalation.notify_manager, manager: cfg.escalation.notify_manager ? 'reporting_manager' : null, actor: t.actor ?? null, recent_for_device: recent });
+    const m = cfg.escalation.notify_manager ? (this.d.managerOf ? this.d.managerOf(t.user_id) : { manager: 'reporting_manager', chain: [] as string[] }) : { manager: null, chain: [] as string[] };
+    const route = routeEscalation({ trigger: t.trigger, caused_by: t.caused_by, notify_manager: cfg.escalation.notify_manager, manager: m.manager, manager_chain: m.chain, actor: t.actor ?? null, recent_for_device: recent });
     const e: Escalation = {
       escalation_id: randomUUID(), trigger: t.trigger, user_id: t.user_id, device_id: t.device_id, notified: route.notified, status: 'open', acknowledged_by: null,
       resolution: null, created_at: now, resolved_at: null, sla_due_at: now + cfg.escalation.ack_sla_h * 3600_000, caused_by: t.caused_by, group_count: 1, flags: route.flags,
@@ -135,6 +140,7 @@ export class Escalations {
     this.d.audit({ actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' }, action: 'escalation.created', category: 'protection', target: e.escalation_id, subject: t.user_id, after: { trigger: e.trigger, notified: e.notified, flags: e.flags, caused_by: e.caused_by }, links: { escalation_id: e.escalation_id } });
     this.d.alert(`escalation.${e.trigger}`, 'Protection change reported', `${WHAT[e.trigger]}. ${e.notified.join(', ')} ${e.notified.length > 1 ? 'are' : 'is'} told that protection changed, not why.`, e.trigger === 'optional_consent_withdrawn' ? 'LOW' : 'MEDIUM');
     void this.deliver(e, { detail: t.detail ?? null, shared_comment: t.shared_comment ?? null });
+    this.d.ship?.(e);
     return e;
   }
 
@@ -173,7 +179,9 @@ export class Escalations {
     if (e.status === 'resolved') throw new Error('conflict: escalation is already resolved');
     this.d.store.db.prepare(`UPDATE ws_d_escalations SET status = 'resolved', resolution = ?, note = ?, resolved_at = ?, exception_expires_at = ? WHERE escalation_id = ?`).run(r.resolution, r.note, Date.now(), r.exception_expires_at ?? null, id);
     this.d.audit({ actor: ctx.actor, action: r.resolution === 'exception_granted' ? 'exception.granted' : 'escalation.resolved', category: 'protection', target: id, subject: e.user_id, before: { status: e.status }, after: { status: 'resolved', resolution: r.resolution, exception_expires_at: r.exception_expires_at ?? null }, reason: r.note, links: { escalation_id: id } });
-    return this.get(id)!;
+    const done = this.get(id)!;
+    if (r.resolution === 're_consented') this.d.ship?.(done);
+    return done;
   }
 
   /** Re-consent closes open escalations about that consent. */

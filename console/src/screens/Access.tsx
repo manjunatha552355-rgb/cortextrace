@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ct, type ConsoleKey } from '../strings.ts';
 import { allPages, pageOf, post, api } from '../api.ts';
 import { useApp } from '../app-context.tsx';
+import { useAsync } from '../hooks.ts';
 import { navigate, params, useLocation } from '../router.ts';
 import { ROLE_IDS as ROLES, can } from '../vm/permissions.ts';
 import { groupBindings } from '../vm/access.ts';
@@ -22,8 +23,11 @@ const bindingCols = (): Col<RoleBinding>[] => [
 ];
 
 function NewBinding({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const { me } = useApp();
   const [subject, setSubject] = useState('user:');
-  const [role, setRole] = useState<Role>('analyst');
+  const [role, setRole] = useState<string>('analyst');
+  // custom roles (WSC-29) bind through the same route as `custom:<id>`; a role the caller cannot see or may not bind is refused by the server
+  const customs = useAsync(() => (can(me, 'listRoles') ? allPages(pageOf<CustomRole>('/v2/roles')) : Promise.resolve([] as CustomRole[])), []);
   const [scope, setScope] = useState<'tenant' | 'device_group' | 'business_unit'>('tenant');
   const [scopeId, setScopeId] = useState('');
   const [busy, setBusy] = useState(false);
@@ -37,7 +41,7 @@ function NewBinding({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
     <Modal title={ct('access.bind.new')} onClose={onClose}
       footer={<><button className="btn" data-close onClick={onClose}>{ct('common.cancel')}</button><button className="btn primary" disabled={busy || !valid} onClick={() => void save()}>{busy ? ct('common.working') : ct('common.create')}</button></>}>
       <Field label={ct('access.bind.subject')}>{(id) => <input id={id} className="input" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} />}</Field>
-      <Field label={ct('access.bind.role')}>{(id) => <select id={id} className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>{ROLES.map((r) => <option key={r} value={r}>{r}</option>)}</select>}</Field>
+      <Field label={ct('access.bind.role')}>{(id) => <select id={id} className="input" value={role} onChange={(e) => setRole(e.target.value)}>{ROLES.map((r) => <option key={r} value={r}>{r}</option>)}{(customs.data ?? []).map((r) => <option key={r.role_id} value={`custom:${r.role_id}`}>{r.name} ({ct(r.effect === 'deny' ? 'access.role.deny' : 'access.role.allow')})</option>)}</select>}</Field>
       <Field label={ct('access.bind.scope')}>{(id) => <select id={id} className="input" value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>{(['tenant', 'device_group', 'business_unit'] as const).map((s) => <option key={s} value={s}>{ct(`access.scope.${s}`)}</option>)}</select>}</Field>
       {scope !== 'tenant' && <Field label={ct('access.bind.scope_id')}>{(id) => <input id={id} className="input" value={scopeId} onChange={(e) => setScopeId(e.target.value)} />}</Field>}
       <FailureNotice error={error} />

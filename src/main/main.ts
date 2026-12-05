@@ -43,6 +43,14 @@ function showNotification(opts: Electron.NotificationConstructorOptions, onClick
 // so it never collides with the user's running monitor.
 if (process.env.CORTEXTRACE_HOME) app.setPath('userData', join(process.env.CORTEXTRACE_HOME, 'electron'));
 
+// Test-only e2e run; packaged builds require a second explicit opt-in so a stray env var cannot trigger screenshot capture.
+const E2E = !!process.env.CORTEXTRACE_E2E_DIR && (!app.isPackaged || process.env.CORTEXTRACE_ALLOW_E2E_IN_PACKAGED === '1');
+// Windows native occlusion tracking marks a window that is covered, or on a locked or idle screen, as hidden: Chromium then
+// stops producing frames, capturePage fails with UnknownVizError and the page reports visibilityState "hidden" while the
+// window is visible and not minimized (M4-console-final gate, run 4). The e2e run captures and drives the page from the main
+// process and must not depend on what is on top of the screen, so occlusion tracking is off for e2e runs only.
+if (E2E) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 // `Cortextrace --quit` asks the running instance to quit cleanly (scripts, installers): closing the window only hides it
 // to the tray. With no instance running, --quit exits without starting one.
 const QUIT_ARG = '--quit';
@@ -173,8 +181,7 @@ function createWindow() {
     }
   });
   win.on('closed', () => { win = null; });
-  // Packaged builds require a second explicit opt-in so a stray env var cannot trigger screenshot capture.
-  if (process.env.CORTEXTRACE_E2E_DIR && (!app.isPackaged || process.env.CORTEXTRACE_ALLOW_E2E_IN_PACKAGED === '1')) runE2E(win, process.env.CORTEXTRACE_E2E_DIR).catch((e) => { console.error('e2e run failed:', e); app.exit(1); });
+  if (E2E) runE2E(win, process.env.CORTEXTRACE_E2E_DIR!).catch((e) => { console.error('e2e run failed:', e); app.exit(1); });
   if (DEV_URL) void win.loadURL(DEV_URL);
   else void win.loadFile(join(__dirname, 'renderer', 'index.html'));
 }
@@ -192,14 +199,38 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   const errors: string[] = [];
   w.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
   w.webContents.on('render-process-gone', (_e, d) => errors.push(`renderer gone: ${d.reason}`));
+  w.webContents.on('unresponsive', () => progress('renderer unresponsive'));
+  w.webContents.on('responsive', () => progress('renderer responsive again'));
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   progress('window loaded');
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
   // Window and session state, logged when a page is slow or a capture fails: names occlusion, a hidden page or a locked screen.
   const env = async () => {
     let vis = '?'; try { vis = String(await Promise.race([w.webContents.executeJavaScript('document.visibilityState'), wait(2000).then(() => 'no-answer')])); } catch { vis = 'error'; }
-    return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)}`;
+    app.getAppMetrics(); await wait(1000);
+    const m = app.getAppMetrics(); const rpid = w.webContents.getOSProcessId();
+    const cpu = (pred: (x: Electron.ProcessMetric) => boolean) => m.filter(pred).map((x) => Math.round(x.cpu.percentCPUUsage)).join('/') || '?';
+    return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)} cpu% renderer=${cpu((x) => x.pid === rpid)} gpu=${cpu((x) => x.type === 'GPU')} main=${cpu((x) => x.type === 'Browser')}`;
   };
+  // Every renderer call here is bounded: a call that never answers fails the run at once, naming the step and the window state.
+  // Where a hung renderer is stuck: pause it through the DevTools debugger and log the top call frames.
+  const dbg = w.webContents.debugger;
+  const rendererStack = async (): Promise<string> => {
+    try { if (!dbg.isAttached()) dbg.attach('1.3'); const en = await Promise.race([dbg.sendCommand('Debugger.enable').then(() => 'ok'), wait(5000).then(() => 'timeout')]); if (en !== 'ok') return 'Debugger.enable did not answer (renderer main thread blocked)'; } catch (e) { return `debugger unavailable: ${(e as Error).message}`; }
+    const got = new Promise<string>((res) => {
+      const on = (_e: unknown, method: string, params: { callFrames: { functionName: string; url: string; location: { lineNumber: number; columnNumber: number } }[] }) => {
+        if (method !== 'Debugger.paused') return;
+        dbg.off('message', on);
+        res(params.callFrames.slice(0, 15).map((f) => `${f.functionName || '(anon)'}@${f.url.split('/').pop()}:${f.location.lineNumber + 1}:${f.location.columnNumber + 1}`).join(' <- '));
+      };
+      dbg.on('message', on);
+    });
+    try { await Promise.race([dbg.sendCommand('Debugger.pause'), wait(5000)]); } catch (e) { return `pause failed: ${(e as Error).message}`; }
+    const s = await Promise.race([got, wait(5000).then(() => 'no pause within 5 s')]);
+    void dbg.sendCommand('Debugger.resume').catch(() => undefined);
+    return s;
+  };
+  const ejs = async (js: string, step: string) => Promise.race([w.webContents.executeJavaScript(js), wait(10_000).then(async () => { const m = `renderer did not answer within 10 s at step "${step}" ${await env()}`; progress(m); progress(`renderer stack: ${await rendererStack()}`); throw new Error(m); })]);
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
   const shot = async (name: string) => {
@@ -220,13 +251,14 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   // screens in light, dark and high contrast at a fixed content size. The empty store makes every screen deterministic; scripts/visual.ts
   // compares the PNGs with the committed baselines after the app exits. Every wait is a condition (page ready, fonts loaded, frames painted).
   if (process.env.CORTEXTRACE_E2E_VISUAL) {
+    const ejsv = (js: string) => ejs(js, 'visual capture');
     const pages = (process.env.CORTEXTRACE_E2E_VISUAL_PAGES ?? 'home,live,threats,sessions,agents,policies,approvals,audit,settings,help').split(',');
     const ready = '(() => { const m = document.querySelector("main.content"); return !!m && !m.__e2eSeen && !m.querySelector("[aria-busy=true]") && m.innerText.length >= 20; })()';
     // the window must be showing and the page must have painted: capturing a hidden or not yet painted window returns a blank frame.
     // Polled, never awaited inside the page: a window that is not drawing never runs requestAnimationFrame and an awaited promise would hang the run.
     const frames = '(() => { window.__frames = 0; const tick = () => { window.__frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()';
     const painted = 'window.__frames >= 2 && document.fonts.status === "loaded" && document.visibilityState === "visible" && performance.getEntriesByName("first-contentful-paint").length > 0';
-    const until = async (js: string, max = 20_000) => { for (const t0 = Date.now(); Date.now() - t0 < max; await wait(100)) if (await w.webContents.executeJavaScript(js)) return true; return false; };
+    const until = async (js: string, max = 20_000) => { for (const t0 = Date.now(); Date.now() - t0 < max; await wait(100)) if (await ejsv(js)) return true; return false; };
     const failed: string[] = [];
     w.setContentSize(1280, 800);
     w.show();
@@ -239,19 +271,19 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       rt!.engine.config.update({ ui: { onboarded: true, theme } });
       w.webContents.reload();
       await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
-      progress(`visual ${theme}: page clock ${await w.webContents.executeJavaScript('new Date().toISOString()')}`);
+      progress(`visual ${theme}: page clock ${await ejsv('new Date().toISOString()')}`);
       await w.webContents.insertCSS('*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; scroll-behavior: auto !important; }');
       // Mask, not a skipped screen: [data-volatile] marks the one kind of text that is the wall-clock time the engine wrote a row (audit entry times).
       // The fixed page clock cannot change a stored timestamp, so that text is hidden (layout kept) and everything else on the screen is still compared.
       await w.webContents.insertCSS('[data-volatile] { visibility: hidden !important; }');
       for (const p of pages) {
         // a page that is already on screen keeps its <main>: only a different page must remount before it counts as rendered
-        const here = String(await w.webContents.executeJavaScript('location.hash')).replace(/^#\/?/, '');
-        if ((here || 'home') !== p) await w.webContents.executeJavaScript('{ const m = document.querySelector("main.content"); if (m) m.__e2eSeen = true; }');
-        await w.webContents.executeJavaScript(`location.hash = '#/${p}'`);
+        const here = String(await ejsv('location.hash')).replace(/^#\/?/, '');
+        if ((here || 'home') !== p) await ejsv('{ const m = document.querySelector("main.content"); if (m) m.__e2eSeen = true; }');
+        await ejsv(`location.hash = '#/${p}'`);
         if (!(await until(ready))) failed.push(`${theme} ${p}: never finished rendering`);
-        await w.webContents.executeJavaScript(frames);
-        for (const t0 = Date.now(); Date.now() - t0 < 20_000 && !(await w.webContents.executeJavaScript(painted)); await wait(100));
+        await ejsv(frames);
+        for (const t0 = Date.now(); Date.now() - t0 < 20_000 && !(await ejsv(painted)); await wait(100));
         // a frame is only taken once two captures in a row are identical: the compositor can still present the previous page for a moment after the DOM changed
         let stable = false;
         for (let i = 0; i < 10 && !stable; i++) {
@@ -341,27 +373,29 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   const engine = rt!.engine;
   engine.config.update({ gate: { mode: 'enforce' } });
   for (const sid of ['e2e-gate', 'e2e-kill']) engine.store.touchSession({ session_id: sid, agent_id: 'sdk-agent@e2e', agent_type: 'sdk-agent', process_id: null, workspace: null, user: null, started_at: Date.now(), last_activity: Date.now() }, 1);
-  await w.webContents.executeJavaScript(`location.hash = '#/approvals'`);
+  progress('session detail captured');
+  await ejs(`location.hash = '#/approvals'`, 'open approvals');
   await wait(800);
   // Bulk approval (items 3, 56): two identical LOW access requests, selected with the keyboard (x, j, x), approved from the bulk bar.
   const bulkReq = { kind: 'network' as const, target: 'https://e2e-bulk.example/x', agent_type: 'sdk-agent', session_id: 'e2e-gate' };
   const bulkIds = [engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id, engine.gate.requestAccess(actionRequestSchema.parse(bulkReq), 'e2e').approval_id];
   // Wait for conditions, never fixed sleeps: both request cards rendered (the inbox polls every 3 s), then each key
   // only after the previous one took effect, then the bulk bar enabled. A step that never happens fails the run.
-  const until = async (js: string, max = 15_000) => { for (const t0 = Date.now(); Date.now() - t0 < max; await wait(100)) if (await w.webContents.executeJavaScript(js)) return true; return false; };
+  const until = async (js: string, step: string, max = 15_000) => { for (const t0 = Date.now(); Date.now() - t0 < max; await wait(100)) if (await ejs(js, step)) return true; progress(`bulk: "${step}" not met within ${max} ms`); return false; };
   const checkedCount = `document.querySelectorAll('.inbox-check:checked').length`;
   const focused = `(Array.prototype.indexOf.call(document.querySelectorAll('.inbox-card'), document.querySelector('.inbox-card[aria-current=true]')))`;
-  await until(`document.querySelectorAll('.inbox-check[aria-label*="e2e-bulk.example"]').length >= 2`);
+  progress('bulk: requests queued');
+  await until(`document.querySelectorAll('.inbox-check[aria-label*="e2e-bulk.example"]').length >= 2`, 'cards rendered');
   for (const key of ['x', 'j', 'x']) {
-    const before = Number(await w.webContents.executeJavaScript(checkedCount));
-    const focusedBefore = Number(await w.webContents.executeJavaScript(focused));
-    await w.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`);
+    const before = Number(await ejs(checkedCount, `count before ${key}`));
+    const focusedBefore = Number(await ejs(focused, `focus before ${key}`));
+    await ejs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', bubbles: true }))`, `key ${key}`);
     // x checks the focused card (count goes up); j moves the focus to the next card
-    await until(key === 'x' ? `${checkedCount} > ${before}` : `${focused} !== ${focusedBefore}`, 5000);
+    await until(key === 'x' ? `${checkedCount} > ${before}` : `${focused} !== ${focusedBefore}`, `effect of ${key}`, 5000);
   }
-  await until(`!!document.querySelector('[data-testid=inbox-bulk-approve]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`, 5000);
-  const bulkBar = await w.webContents.executeJavaScript(`!!document.querySelector('[data-testid=inbox-bulk-bar]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`);
-  if (bulkBar) await w.webContents.executeJavaScript(`document.querySelector('[data-testid=inbox-bulk-approve]').click()`);
+  await until(`!!document.querySelector('[data-testid=inbox-bulk-approve]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`, 'bulk button enabled', 5000);
+  const bulkBar = await ejs(`!!document.querySelector('[data-testid=inbox-bulk-bar]') && !document.querySelector('[data-testid=inbox-bulk-approve]').disabled`, 'bulk bar check');
+  if (bulkBar) await ejs(`document.querySelector('[data-testid=inbox-bulk-approve]').click()`, 'bulk approve click');
   for (let i = 0; i < 30 && bulkBar && !bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved'); i++) await wait(100);
   const bulk = { bar: bulkBar, approved: bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved') };
   progress(`bulk approve: ${JSON.stringify(bulk)}`);
@@ -382,6 +416,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     gate.push({ verdict, decision: r.decision, decided_by: r.decided_by, modal });
     progress(`gate ${verdict}: modal=${modal} decision=${r.decision}`);
   }
+  const ejsq = (js: string) => ejs(js, 'incident response');
   // Item 57 acceptance: a synthetic exfiltration (credential file read, then an outbound transfer to a new destination) raises
   // the correlation detection and an incident; every response action the desktop offers is then driven in the real renderer.
   // Each step waits for a condition. The server-side assertions (audit entries) are made by scripts/e2e.mjs after exit.
@@ -397,29 +432,29 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     const det = engine.store.queryEvents({ session_id: sid, types: ['security_detection'] as never })[0];
     Object.assign(incident, { found: !!alert, session_id: sid, host, detection_type: (det?.payload as { detection_type?: string } | undefined)?.detection_type ?? null, incident_id: alert?.incident_id ?? null });
     if (alert) {
-      await w.webContents.executeJavaScript(`location.hash = '#/incident?id=${encodeURIComponent(alert.incident_id)}'`);
+      await ejsq(`location.hash = '#/incident?id=${encodeURIComponent(alert.incident_id)}'`);
       const tid = (id: string) => `document.querySelector('[data-testid=${id}]')`;
-      const onPage = await until(`!!${tid('incident-kill')} && !!${tid('incident-block-destination')}`);
-      progress(`incident page for ${alert.incident_id}: ${onPage ? 'response panel rendered' : `not rendered (hash ${await w.webContents.executeJavaScript('location.hash')}, main: ${String(await w.webContents.executeJavaScript('document.querySelector("main.content")?.innerText.slice(0, 160)'))})`}`);
-      const present = await w.webContents.executeJavaScript(`({ kill: !!${tid('incident-kill')}, block: !!${tid('incident-block-destination')}, exception: !!${tid('incident-create-exception')}, replay: !!${tid('incident-open-replay')},
+      const onPage = await until(`!!${tid('incident-kill')} && !!${tid('incident-block-destination')}`, 'incident response panel');
+      progress(`incident page for ${alert.incident_id}: ${onPage ? 'response panel rendered' : `not rendered (hash ${await ejsq('location.hash')}, main: ${String(await ejsq('document.querySelector("main.content")?.innerText.slice(0, 160)'))})`}`);
+      const present = await ejsq(`({ kill: !!${tid('incident-kill')}, block: !!${tid('incident-block-destination')}, exception: !!${tid('incident-create-exception')}, replay: !!${tid('incident-open-replay')},
         unavailable: [...document.querySelectorAll('[data-testid=incident-unavailable] li')].map((li) => ({ text: li.textContent, button: !!li.querySelector('button') })) })`);
       Object.assign(incident, { present });
       progress(`incident present: ${JSON.stringify(present)}`);
       await shot('96-incident-response');
-      const click = (id: string) => w.webContents.executeJavaScript(`!!${tid(id)} && (${tid(id)}.click(), true)`);
+      const click = (id: string) => ejsq(`!!${tid(id)} && (${tid(id)}.click(), true)`);
       const confirmWith = async (reasonText: string, typed?: string) => {
-        if (!(await until(`!!document.querySelector('dialog[open] [data-testid=confirm-reason]')`, 5000))) return false;
+        if (!(await until(`!!document.querySelector('dialog[open] [data-testid=confirm-reason]')`, 'incident step', 5000))) return false;
         const setVal = (testid: string, proto: string, v: string) => `(() => { const el = document.querySelector('dialog[open] [data-testid=${testid}]'); if (!el) return false; Object.getOwnPropertyDescriptor(${proto}.prototype, 'value').set.call(el, ${JSON.stringify(v)}); el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`;
-        if (typed) await w.webContents.executeJavaScript(setVal('confirm-typed', 'HTMLInputElement', typed));
-        await w.webContents.executeJavaScript(setVal('confirm-reason', 'HTMLTextAreaElement', reasonText));
-        if (!(await until(`!!document.querySelector('dialog[open] [data-testid=confirm-ok]') && !document.querySelector('dialog[open] [data-testid=confirm-ok]').disabled`, 5000))) return false;
+        if (typed) await ejsq(setVal('confirm-typed', 'HTMLInputElement', typed));
+        await ejsq(setVal('confirm-reason', 'HTMLTextAreaElement', reasonText));
+        if (!(await until(`!!document.querySelector('dialog[open] [data-testid=confirm-ok]') && !document.querySelector('dialog[open] [data-testid=confirm-ok]').disabled`, 'incident step', 5000))) return false;
         await click('confirm-ok');
-        return until(`!document.querySelector('dialog[open]')`, 5000);
+        return until(`!document.querySelector('dialog[open]')`, 'incident step', 5000);
       };
       // 1. open in replay
       progress('incident: replay');
       await click('incident-open-replay');
-      const replayOpen = await until(`document.querySelector('#incident-tab-replay')?.getAttribute('aria-selected') === 'true'`, 5000);
+      const replayOpen = await until(`document.querySelector('#incident-tab-replay')?.getAttribute('aria-selected') === 'true'`, 'incident step', 5000);
       // 2. block destination, 3. create exception (scoped, 30 days)
       progress('incident: block');
       await click('incident-block-destination');
@@ -428,13 +463,13 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       await click('incident-create-exception');
       const excepted = await confirmWith('e2e: expected transfer');
       // 4. status change with the mandatory resolution note
-      const picked = await w.webContents.executeJavaScript(`(() => { const sel = document.getElementById('inc-status'); if (!sel) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'investigating'); sel.dispatchEvent(new Event('change', { bubbles: true })); return sel.value === 'investigating'; })()`);
+      const picked = await ejsq(`(() => { const sel = document.getElementById('inc-status'); if (!sel) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'investigating'); sel.dispatchEvent(new Event('change', { bubbles: true })); return sel.value === 'investigating'; })()`);
       let status = false;
-      if (picked && await until(`!!document.getElementById('inc-res')`, 5000)) {
-        await w.webContents.executeJavaScript(`(() => { const t = document.getElementById('inc-res'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'e2e: investigating the transfer'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
-        await until(`!!${tid('incident-save-status')} && !${tid('incident-save-status')}.disabled`, 5000);
+      if (picked && await until(`!!document.getElementById('inc-res')`, 'incident step', 5000)) {
+        await ejsq(`(() => { const t = document.getElementById('inc-res'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'e2e: investigating the transfer'); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        await until(`!!${tid('incident-save-status')} && !${tid('incident-save-status')}.disabled`, 'incident step', 5000);
         await click('incident-save-status');
-        status = await until(`!document.getElementById('inc-res')`, 5000);
+        status = await until(`!document.getElementById('inc-res')`, 'incident step', 5000);
       }
       progress('incident: kill');
       // 5. kill the session (typed confirmation KILL)
@@ -680,6 +715,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'backup.status': none, 'backup.run': none, 'backup.verify': none,
   'hold.create': z.object({ users: z.array(s).max(50).optional(), devices: z.array(s).max(50).optional(), incidents: z.array(s).max(50).optional(), reason: z.string().min(1).max(2000) }),
   'hold.release': z.object({ id: s, reason: z.string().min(1).max(2000) }),
+  'governance.rotate_key': z.object({ reason: z.string().min(1).max(2000) }),
   // ---- WS-E integrations ----
   'sensor.status': none, 'sensor.commands': none,
   'rules.list': none, 'rules.detail': z.object({ id: s }), 'coverage.attack': none,
@@ -955,6 +991,7 @@ function registerIpc() {
     'backup.verify': () => e().gov.backups.drill(asUser()),
     'hold.create': ({ reason: r, ...scope }) => e().gov.backups.createHold(scope, r, asUser(r)),
     'hold.release': ({ id, reason: r }) => { e().gov.backups.releaseHold(id, r, asUser(r)); return true; },
+    'governance.rotate_key': ({ reason: r }) => e().gov.rotateKey(asUser(r)),
     // ---- WS-E integrations: every change is audited and weakening ones need the admin role and a reason inside the engine ----
     'sensor.status': () => e().sensor.status(),
     'sensor.commands': () => e().store.db.prepare('SELECT command_id, type, issued_by, reason, received_at, status, detail FROM sensor_commands ORDER BY received_at DESC LIMIT 100').all(),

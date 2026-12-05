@@ -24,16 +24,18 @@ export function usePaged<T>(load: (cursor: string | null) => Promise<Page<T>>, k
   const [st, setSt] = useState<{ rows: T[]; next: string | null; loading: boolean; error: unknown; loaded: boolean }>({ rows: [], next: null, loading: true, error: null, loaded: false });
   const [n, setN] = useState(0);
   const run = useRef(0);
-  const fetchPage = useCallback((cursor: string | null, fresh: boolean) => {
+  const fetchPage = useCallback((cursor: string | null, fresh: boolean, keep = false) => {
     const id = run.current;
-    setSt((p) => ({ ...p, rows: fresh ? [] : p.rows, loading: true, error: null }));
+    setSt((p) => ({ ...p, rows: fresh && !keep ? [] : p.rows, loading: true, error: null }));
     load(cursor).then(
       (p) => { if (id === run.current) setSt((s) => ({ rows: fresh ? p.items : mergePage(s.rows, p.items, key), next: p.next_cursor, loading: false, error: null, loaded: true })); },
       (error: unknown) => { if (id === run.current) setSt((s) => ({ ...s, loading: false, error })); },
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps]);
-  useEffect(() => { run.current++; fetchPage(null, true); return () => { run.current++; }; }, [fetchPage, n]);
+  // a filter change clears the rows; a reload (retry, live refresh) keeps what is shown until the new first page arrives
+  const last = useRef(fetchPage);
+  useEffect(() => { run.current++; const keep = last.current === fetchPage; last.current = fetchPage; fetchPage(null, true, keep); return () => { run.current++; }; }, [fetchPage, n]);
   return { rows: st.rows, loading: st.loading, more: st.next != null, error: st.error, loaded: st.loaded, loadMore: () => { if (st.next && !st.loading) fetchPage(st.next, false); }, reload: () => setN((x) => x + 1) };
 }
 

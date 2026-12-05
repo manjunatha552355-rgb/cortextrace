@@ -18,6 +18,7 @@ import { createPublicKey } from 'node:crypto';
 import { ACTION_TARGET_MAX, actionFromEvent, actionRequestSchema, type ActionInput, type ActionRequest } from '../gate/action.ts';
 import { evaluate, policyMatches, parsePolicies, type GatePolicy } from '../gate/policy.ts';
 import type { Approval } from '../gate/approvals.ts';
+import { approverMetrics } from '../gate/tiers.ts';
 import { EgressPolicy, EGRESS_TEMPLATES } from '../egress/egress.ts';
 import { EgressProxy, type ProxySession } from '../egress/proxy.ts';
 import { SecretsHub, type DetectionInput } from '../broker/hub.ts';
@@ -263,6 +264,14 @@ export class Engine extends EventEmitter {
       ...opts.governance, store: this.store, cfg: () => this.cfg(), audit: this.audit, dataDir: opts.dataDir, deviceId: this.deviceId, appVersion: VERSION,
       emit: (e) => this.enqueue({ ...e, adapter_id: 'cortextrace' }),
       alert: (id, title, reason, sev) => this.raiseSystemAlert(id, title, reason, sev),
+      // item 79: the reporting manager and the managers above come from the identity connector (item 25); none known routes to IT only and flags it
+      managerOf: (userId) => {
+        const idn = this.connectors?.identity;
+        const chain: string[] = [];
+        let key = userId;
+        for (let i = 0; i < 3 && key; i++) { const m = idn?.managerOf(key); if (!m || chain.includes(m.email)) break; chain.push(m.email); key = m.email; }
+        return { manager: chain[0] ?? null, chain: chain.slice(1) };
+      },
       log: (m, d) => this.log.warn('governance', m, d), stopped: () => this.stopped,
       onStateChange: () => { if (this.stopped) return; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after consent change failed', { error: (e as Error).message }); } this.emit('consent', this.gov.consent.state()); this.refreshSensor(); },
     });
@@ -350,6 +359,7 @@ export class Engine extends EventEmitter {
       hasApprover: () => this.gateUi.attached,
       onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a)); },
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
+      onEscalated: (a, who) => { this.emit('gate.escalated', a, who); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a, who)); },
       killSession: (id, ctx) => this.killSession(id, ctx),
       extraHits: (e) => this.connectors.gateHits(e),
       onAccessGranted: (a, ctx) => this.grantAccess(a, ctx),
@@ -644,6 +654,12 @@ export class Engine extends EventEmitter {
   }
 
   /** POST /api/v2/gate/decide: an action submitted directly (SDK, scripts). Identity fields are engine-assigned. */
+  /** Item 3: approver metrics for a period (median time to decide, decisions per approver, auto-timeouts, escalations). */
+  approvalMetrics(from = 0, to = Date.now()) { return approverMetrics(this.gate.approvals.rows(from, to)); }
+  /** Item 3.4: ask the requester a question; the escalation and expiry clock pauses for up to 10 minutes. */
+  askApprovalInfo(id: string, question: string, ctx: ChangeContext) { return this.gate.askInfo(id, question, ctx); }
+  answerApprovalInfo(id: string, answer: string) { return this.gate.answerInfo(id, answer); }
+
   decideAction(input: unknown, signal?: AbortSignal) {
     const parsed = actionRequestSchema.safeParse(input);
     if (!parsed.success && parsed.error.issues.some((i) => i.code === 'too_big')) {

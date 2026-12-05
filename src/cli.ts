@@ -83,6 +83,9 @@ const HELP = `cortextrace (headless)
                                        store policies through a running headless engine
   cortextrace sessions kill <session-id> --reason TEXT
                                        kill a session through a running headless engine
+  cortextrace governance rotate-key --reason TEXT
+                                       replace the governance signing key (consent records, audit cuts) through a running
+                                       headless engine; the new key is signed by the old one for the fleet server
   cortextrace consent accept --reason TEXT
                                        headless engine in managed mode: an admin accepts the
                                        notice on behalf of the service account (all items)
@@ -323,6 +326,13 @@ if (values.enrol) {
   const payload = isApply ? { yaml: readFileSync(arg, 'utf8'), comment: values.comment, ...(values.reason ? { reason: values.reason } : {}) } : { reason: values.reason };
   const r = await controlCall(path, payload, readFileSync(tokenFile, 'utf8').trim());
   if (r.status === 200) console.log(r.text);
+  else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
+} else if (cmd === 'governance' && sub === 'rotate-key') {
+  if (!values.reason?.trim()) { console.error('--reason is required'); process.exit(1); }
+  const tokenFile = join(dataDir, 'control.token');
+  if (!existsSync(tokenFile)) { console.error('No headless engine is running for this data directory (control.token missing). With the desktop app, rotate the key in Settings, Backups.'); process.exit(1); }
+  const r = await controlCall('/api/v2/control/governance/rotate-key', { reason: values.reason }, readFileSync(tokenFile, 'utf8').trim());
+  if (r.status === 200) console.log(`governance signing key rotated; new key fingerprint ${(JSON.parse(r.text) as { fingerprint: string }).fingerprint}. The fleet server is told with the next delivery.`);
   else { console.error(`failed (${r.status || 'no connection'}): ${errorText(r.text)}`); process.exitCode = 1; }
 } else if (cmd === 'consent' && sub === 'accept') {
   if (!values.reason) { console.error('--reason is required'); process.exit(1); }

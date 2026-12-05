@@ -270,6 +270,18 @@ test('console constants stay equal to the contract: roles, audit categories, a11
   assert.ok(Math.abs(ratio([119, 119, 119], [255, 255, 255]) - 4.48) < 0.02, 'the classic #777 on white is just below AA');
 });
 
+test('approvals inbox: tier text, durations and the delegate target (item 3)', async () => {
+  const { fmtDuration, tierOf, delegateTarget, delegateValid } = await import('../console/src/vm/approvals.ts');
+  assert.deepEqual([null, 45_000, 600_000, 3 * 3600_000 + 1800_000].map(fmtDuration), ['-', '45 s', '10 min', '3.5 h']);
+  assert.deepEqual(tierOf({ escalation_level: 0, tier_count: 3 }), { tier: 1, of: 3 });
+  assert.deepEqual(tierOf({ escalation_level: 2, tier_count: 3 }), { tier: 3, of: 3 });
+  assert.deepEqual(tierOf({ escalation_level: 9, tier_count: 3 }), { tier: 3, of: 3 }, 'never past the last tier');
+  assert.equal(delegateTarget('group', ' secops '), 'group:secops');
+  assert.equal(delegateValid(''), false);
+  assert.equal(delegateValid('bad name'), false);
+  assert.equal(delegateValid('dee@example.test'), true);
+});
+
 // ---- item 53: filters become a shareable URL and restore from it (round trip) ----
 import { decodeFacets, decodeSort, encodeFacets, encodeSort, hashQuery, hashWith, mergeParams, readChoice, readParam } from '../src/renderer/ui/filter-url.ts';
 

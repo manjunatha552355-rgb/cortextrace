@@ -3,6 +3,7 @@
 import { createHash, createPublicKey, randomBytes, verify as edVerify, constants } from 'node:crypto';
 import { FLEET_ROUTES, type Role } from '../../src/contracts/fleet.ts';
 import { ApiError, notFound, reply, type Ctx, type Handler } from '../app.ts';
+import { bindCustomRole, holdsOp } from '../custom-roles.ts';
 import { argon2idHash, randomId, randomToken, sha256 } from '../crypto.ts';
 import type { Tenancy } from '../tenancy.ts';
 import type { Q } from '../db.ts';
@@ -120,6 +121,11 @@ export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Rec
       const now = ctx.app.now();
       const st = (await ctx.q<{ data: any; created_at: number }>('DELETE FROM auth_states WHERE state = $1 RETURNING data, created_at', [sha256(ctx.query.state)]))[0];
       if (!st || now - Number(st.created_at) > 600_000) throw new ApiError(400, 'bad_request', 'sign-in expired or replayed; start again');
+      // the IdP refused the person (access_denied, login_required, ...): the state is already spent, so this login cannot be retried
+      if (ctx.query.error) throw new ApiError(401, 'unauthenticated', `identity provider refused the sign-in (${/^[a-z_]{1,40}$/.test(ctx.query.error) ? ctx.query.error : 'error'})`);
+      if (!ctx.query.code) throw new ApiError(400, 'bad_request', 'the identity provider returned no authorization code');
+      // RFC 9207: when the IdP names itself in the redirect it must be the issuer we started the login with (mix-up attack)
+      if (ctx.query.iss !== undefined && ctx.query.iss.replace(/\/$/, '') !== cfg.issuer.replace(/\/$/, '')) throw new ApiError(401, 'unauthenticated', 'authorization response came from a different issuer');
       const dsc = await discovery(cfg.issuer);
       const secret = cfg.client_secret_env ? process.env[cfg.client_secret_env] : undefined;
       const tr = await fetch(dsc.token_endpoint, {
@@ -189,6 +195,15 @@ export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Rec
       const p = user(ctx);
       const b = ctx.body;
       // only an owner may hand out owner or admin (no privilege escalation by an admin)
+      if (b.role.startsWith('custom:')) {
+        // WSC-29: custom roles bind through the same route, tenant-scoped (RLS hides another tenant's role: 404), audited, and never beyond what the caller holds
+        const cr = (await ctx.q<{ effect: string; permissions: string[] }>('SELECT effect, permissions FROM custom_roles WHERE role_id = $1 AND deleted_at IS NULL', [b.role.slice(7)]))[0];
+        if (!cr) throw notFound('role not found');
+        const beyond = cr.effect === 'allow' ? cr.permissions.filter((op) => !holdsOp(p, op)) : [];
+        if (beyond.length) throw new ApiError(403, 'forbidden', `you cannot grant operations you do not hold: ${beyond.slice(0, 5).join(', ')}`);
+        const bid = await bindCustomRole(ctx.app.db, p.tenant_id, p.user_id, b.role.slice(7), b.subject, b.scope, ctx.app.now());
+        return bindingView((await ctx.q('SELECT * FROM role_bindings WHERE binding_id = $1', [bid]))[0]!);
+      }
       if ((b.role === 'owner' || b.role === 'admin') && !p.roles.includes('owner')) throw new ApiError(403, 'forbidden', 'only an owner can grant the owner or admin role');
       if (b.scope.type !== 'tenant' && !b.scope.id) throw new ApiError(422, 'validation_failed', 'scope.id is required for a group or business unit scope');
       const row = { binding_id: randomId('rb_'), subject: b.subject, role: b.role, scope_type: b.scope.type, scope_id: b.scope.type === 'tenant' ? null : b.scope.id, created_by: p.user_id, created_at: ctx.app.now() };

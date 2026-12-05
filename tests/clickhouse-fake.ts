@@ -1,5 +1,5 @@
 // An in-process fake of the ClickHouse HTTP interface: it implements only the SQL subset server/storage/clickhouse-event-store.ts
-// emits (CREATE TABLE, ALTER ... MODIFY TTL, INSERT ... FORMAT JSONEachRow, and the SELECT shapes for pages, counts, group-bys
+// emits (CREATE TABLE, ALTER ... REMOVE TTL, ALTER ... DELETE WHERE, INSERT ... FORMAT JSONEachRow, and the SELECT shapes for pages, counts, group-bys
 // and gate statistics) with typed `{name:Type}` parameters. A statement outside that subset is a 400 "Syntax error", so a test
 // fails if the adapter starts emitting SQL the fake (and so this contract) does not cover. It checks nothing a real server
 // would not: the manual check against a real ClickHouse (CLICKHOUSE_URL) is the other half.
@@ -7,11 +7,11 @@ import { createServer, type Server } from 'node:http';
 
 type Row = Record<string, any>;
 export interface FakeClickHouse {
-  url: string; rows: Row[]; ddl: string[]; ttlDays: number | null; log: { sql: string; params: Record<string, string>; user: string | undefined; url: string }[];
+  url: string; rows: Row[]; ddl: string[]; log: { sql: string; params: Record<string, string>; user: string | undefined; url: string }[];
   /** day partitions (YYYYMMDD) that hold rows */
   partitions(): string[];
-  /** applies the table TTL as of `nowMs` */
-  expire(nowMs: number): number;
+  /** closes the connection of the next `n` requests without answering (a pooled connection the server dropped while idle) */
+  dropNext(n: number): void;
   close(): Promise<void>;
 }
 
@@ -43,10 +43,11 @@ const GROUP: Record<string, (r: Row) => string | number> = {
 function predicate(cond: string, params: Record<string, any>): (r: Row) => boolean {
   const P = (name: string) => { if (!(name in params)) throw new SyntaxError400(`unknown parameter ${name}`); return params[name]; };
   let m: RegExpExecArray | null;
-  if ((m = /^(\w+) (=|>=|<=) \{(\w+):(String|Int64|UInt8)\}$/.exec(cond))) {
+  if ((m = /^(\w+) (=|>=|<=|<) \{(\w+):(String|Int64|UInt8)\}$/.exec(cond))) {
     const [, col, op, name] = m; const v = P(name!);
-    return (r) => (op === '=' ? r[col!] === v : op === '>=' ? r[col!] >= v : r[col!] <= v);
+    return (r) => (op === '=' ? r[col!] === v : op === '>=' ? r[col!] >= v : op === '<' ? r[col!] < v : r[col!] <= v);
   }
+  if ((m = /^(\w+) NOT IN \{(\w+):Array\(String\)\}$/.exec(cond))) { const [, col, name] = m; const set = new Set<string>(P(name!)); return (r) => !set.has(r[col!]); }
   if ((m = /^(\w+) IN \{(\w+):Array\(String\)\}$/.exec(cond))) { const [, col, name] = m; const set = new Set<string>(P(name!)); return (r) => set.has(r[col!]); }
   if ((m = /^\(ts, event_id\) (<|>) \(\{(\w+):Int64\}, \{(\w+):String\}\)$/.exec(cond))) {
     const [, op, a, b] = m; const ts = P(a!), id = P(b!);
@@ -59,20 +60,28 @@ function predicate(cond: string, params: Record<string, any>): (r: Row) => boole
 }
 
 export async function fakeClickHouse(o: { user?: string; password?: string } = {}): Promise<FakeClickHouse> {
-  const state = { rows: [] as Row[], tables: new Set<string>(), ttlDays: null as number | null, ddl: [] as string[], log: [] as FakeClickHouse['log'] };
+  const state = { drop: 0, rows: [] as Row[], tables: new Set<string>(), ddl: [] as string[], log: [] as FakeClickHouse['log'] };
 
   function run(sql: string, params: Record<string, any>, body: string, quote64: boolean): string {
     const s = sql.trim();
     let m: RegExpExecArray | null;
     if (s === 'SELECT 1 FORMAT JSONEachRow') return '{"1":1}\n';
     if ((m = /^CREATE TABLE IF NOT EXISTS (\w+) \(/.exec(s))) {
-      if (!/\nPARTITION BY toYYYYMMDD\(toDateTime\(intDiv\(ts, 1000\)\)\)\n/.test(s) || !/\nORDER BY \(tenant_id, ts, event_id\)\n/.test(s) || !/ENGINE = ReplacingMergeTree/.test(s)) throw new SyntaxError400('DDL layout');
-      const ttl = /\nTTL toDateTime\(intDiv\(ts, 1000\)\) \+ INTERVAL (\d+) DAY DELETE$/.exec(s);
-      if (!ttl) throw new SyntaxError400('TTL');
-      state.tables.add(m[1]!); state.ddl.push(s); state.ttlDays ??= Number(ttl[1]);
+      if (!/\nPARTITION BY toYYYYMMDD\(toDateTime\(intDiv\(ts, 1000\)\)\)\n/.test(s) || !/\nORDER BY \(tenant_id, ts, event_id\)(\n|$)/.test(s) || !/ENGINE = ReplacingMergeTree/.test(s)) throw new SyntaxError400('DDL layout');
+      if (/\nTTL /.test(s)) throw new SyntaxError400('a table TTL deletes behind legal holds: retention is server-driven');
+      state.tables.add(m[1]!); state.ddl.push(s);
       return '';
     }
-    if ((m = /^ALTER TABLE (\w+) MODIFY TTL toDateTime\(intDiv\(ts, 1000\)\) \+ INTERVAL (\d+) DAY DELETE$/.exec(s))) { state.ttlDays = Number(m[2]); state.ddl.push(s); return ''; }
+    if ((m = /^ALTER TABLE (\w+) REMOVE TTL$/.exec(s))) { state.ddl.push(s); return ''; }
+    if ((m = /^ALTER TABLE (\w+) DELETE( WHERE .+)$/s.exec(s.replace(/\s+/g, ' ')))) {
+      if (!state.tables.has(m[1]!)) throw new SyntaxError400(`unknown table ${m[1]}`);
+      const conds = m[2]!.replace(/^ WHERE /, '').split(' AND ');
+      if (!/^tenant_id = \{\w+:String\}$/.test(conds[0] ?? '')) throw new SyntaxError400('every statement must start with the tenant condition');
+      const tenant = params[/\{(\w+):/.exec(conds[0]!)![1]!];
+      const preds = conds.slice(1).map((c) => predicate(c, params));
+      state.rows = state.rows.filter((r) => !(r.tenant_id === tenant && preds.every((p) => p(r))));
+      return '';
+    }
     if ((m = /^INSERT INTO (\w+) \(([\w, ]+)\) FORMAT JSONEachRow$/.exec(s))) {
       if (!state.tables.has(m[1]!)) throw new SyntaxError400(`unknown table ${m[1]}`);
       const cols = m[2]!.split(', ');
@@ -135,6 +144,7 @@ export async function fakeClickHouse(o: { user?: string; password?: string } = {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', async () => {
+      if (state.drop > 0) { state.drop--; req.socket.destroy(); return; }
       const send = (code: number, text: string) => res.writeHead(code, { 'content-type': 'text/plain' }).end(text);
       try {
         const u = new URL(req.url!, 'http://x');
@@ -163,9 +173,9 @@ export async function fakeClickHouse(o: { user?: string; password?: string } = {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const port = (server.address() as { port: number }).port;
   return {
-    url: `http://127.0.0.1:${port}`, get rows() { return state.rows; }, get ddl() { return state.ddl; }, get ttlDays() { return state.ttlDays; }, get log() { return state.log; },
+    url: `http://127.0.0.1:${port}`, get rows() { return state.rows; }, get ddl() { return state.ddl; }, get log() { return state.log; },
+    dropNext: (n) => { state.drop = n; },
     partitions: () => [...new Set(state.rows.map((r) => new Date(r.ts).toISOString().slice(0, 10).replaceAll('-', '')))].sort(),
-    expire(nowMs) { const keep = state.rows.filter((r) => r.ts > nowMs - (state.ttlDays ?? 1e9) * 86_400_000); const n = state.rows.length - keep.length; state.rows = keep; return n; },
     close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }),
   };
 }

@@ -66,7 +66,7 @@ storage:
   clickhouse_database: cortextrace
 ```
 
-Credentials come from `CORTEXTRACE_CLICKHOUSE_USER` and `CORTEXTRACE_CLICKHOUSE_PASSWORD` (or the `_FILE` variants). At start the server creates the `events` table (daily partitions, ordered by tenant and time, TTL = `retention.events_days`) and re-applies the TTL when the retention changed; it refuses to start when ClickHouse is unreachable, and `/readyz` reports it. Ingest, the event list, the structured query API, policy hit counts and rollout block rates all use it. Retention is the table TTL: the archive-then-delete export of the Postgres mode does not run. Plain `http://` is accepted only for localhost. Decision WSC-21.
+Credentials come from `CORTEXTRACE_CLICKHOUSE_USER` and `CORTEXTRACE_CLICKHOUSE_PASSWORD` (or the `_FILE` variants). At start the server creates the `events` table (daily partitions, ordered by tenant and time, no table TTL: a TTL would delete behind a legal hold) and removes a TTL left by an earlier version; it refuses to start when ClickHouse is unreachable, and `/readyz` reports it. Ingest, the event list, the structured query API, policy hit counts and rollout block rates all use it. Retention is server-driven: the maintenance pass deletes the tenant's events older than `retention.events_days` with one mutation, skipping the users and devices of active legal holds (and everything while a hold on an incident is active); the archive-then-delete export of the Postgres mode does not run. Plain `http://` is accepted only for localhost. Decision WSC-21.
 
 ## SAML 2.0 sign-in
 
