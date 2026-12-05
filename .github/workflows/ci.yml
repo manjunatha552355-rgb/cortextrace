@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'v2/**']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -143,3 +144,50 @@ jobs:
         with:
           name: e2e-screenshots-${{ matrix.os }}
           path: e2e-screenshots
+
+  # Web console e2e (items 56, 52): every screen for several roles, themes and widths, the main flows, a11y and contrast,
+  # and the Home visual comparison (enforced where a baseline directory for the platform exists).
+  console-e2e:
+    name: Console E2E (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Allow Chromium sandbox (Linux)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Console E2E
+        if: runner.os != 'Linux'
+        run: npm run e2e:console
+      - name: Console E2E (Linux, headless display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run e2e:console
+
+  # Native sensor (items 62 to 75): the Rust workspace builds and tests on Windows and Linux with every warning an error.
+  # Kernel parts (minifilter, eBPF programs) are not built or loaded here.
+  sensor:
+    name: Sensor (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: sensor
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --locked
+      - run: cargo test --locked
