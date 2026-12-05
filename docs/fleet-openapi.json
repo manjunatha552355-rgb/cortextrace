@@ -69,6 +69,9 @@
       "name": "tenants"
     },
     {
+      "name": "dashboard"
+    },
+    {
       "name": "stream"
     }
   ],
@@ -13174,6 +13177,853 @@
         }
       }
     },
+    "/v2/devices/self/governance-key": {
+      "post": {
+        "operationId": "registerGovernanceKey",
+        "summary": "Pin the device governance signing key (set once; a different key later is refused and audited)",
+        "tags": [
+          "device-channel"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pin the device governance signing key (set once; a different key later is refused and audited)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fingerprint": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "fingerprint"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "deviceMtls": []
+          }
+        ],
+        "x-auth": [
+          "device"
+        ],
+        "x-roles": [],
+        "x-items": [
+          77,
+          81
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "public_key_pem": {
+                    "type": "string",
+                    "maxLength": 16384,
+                    "pattern": "^-----BEGIN PUBLIC KEY-----[\\s\\S]+-----END PUBLIC KEY-----\\s*$"
+                  }
+                },
+                "required": [
+                  "public_key_pem"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/devices/self/governance-key/rotate": {
+      "post": {
+        "operationId": "rotateGovernanceKey",
+        "summary": "Replace the pinned governance key; the new key must be signed by the current one (refused and audited otherwise)",
+        "tags": [
+          "device-channel"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Replace the pinned governance key; the new key must be signed by the current one (refused and audited otherwise)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "fingerprint": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "fingerprint"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "deviceMtls": []
+          }
+        ],
+        "x-auth": [
+          "device"
+        ],
+        "x-roles": [],
+        "x-items": [
+          77,
+          81
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "new_public_key_pem": {
+                    "type": "string",
+                    "maxLength": 16384,
+                    "pattern": "^-----BEGIN PUBLIC KEY-----[\\s\\S]+-----END PUBLIC KEY-----\\s*$"
+                  },
+                  "signature_by_old_key": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+                  }
+                },
+                "required": [
+                  "new_public_key_pem",
+                  "signature_by_old_key"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/devices/self/legal-holds": {
+      "post": {
+        "operationId": "shipLegalHold",
+        "summary": "Ship a legal hold created or released on the device (the device is the only scope it can name; held data is kept on the server too)",
+        "tags": [
+          "device-channel"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Ship a legal hold created or released on the device (the device is the only scope it can name; held data is kept on the server too)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "scope": {
+                      "type": "object",
+                      "properties": {
+                        "users": {
+                          "maxItems": 1000,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128,
+                            "pattern": "^[A-Za-z0-9._:-]+$"
+                          }
+                        },
+                        "devices": {
+                          "maxItems": 1000,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128,
+                            "pattern": "^[A-Za-z0-9._:-]+$"
+                          }
+                        },
+                        "incidents": {
+                          "maxItems": 1000,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128,
+                            "pattern": "^[A-Za-z0-9._:-]+$"
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "hold_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9._:-]+$"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    },
+                    "created_at": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "released_at": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "scope",
+                    "reason",
+                    "hold_id",
+                    "created_by",
+                    "created_at",
+                    "released_at"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "deviceMtls": []
+          }
+        ],
+        "x-auth": [
+          "device"
+        ],
+        "x-roles": [],
+        "x-items": [
+          81
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": {
+                    "type": "object",
+                    "properties": {
+                      "users": {
+                        "maxItems": 1000,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9._:-]+$"
+                        }
+                      },
+                      "devices": {
+                        "maxItems": 1000,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9._:-]+$"
+                        }
+                      },
+                      "incidents": {
+                        "maxItems": 1000,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9._:-]+$"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "hold_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "created_by": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "released_at": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "scope",
+                  "reason",
+                  "hold_id",
+                  "created_by",
+                  "created_at",
+                  "released_at"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/devices/self/escalations": {
+      "post": {
+        "operationId": "shipEscalation",
+        "summary": "Ship an escalation record raised on the device",
+        "tags": [
+          "device-channel"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Ship an escalation record raised on the device",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Escalation"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "deviceMtls": []
+          }
+        ],
+        "x-auth": [
+          "device"
+        ],
+        "x-roles": [],
+        "x-items": [
+          79
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "escalation_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "trigger": {
+                    "type": "string",
+                    "enum": [
+                      "baseline_consent_withdrawn",
+                      "personal_consent_withdrawn",
+                      "optional_consent_withdrawn",
+                      "protection_disabled",
+                      "tamper",
+                      "device_silent"
+                    ]
+                  },
+                  "user_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9._:-]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "device_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128,
+                        "pattern": "^[A-Za-z0-9._:-]+$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "notified": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "acknowledged",
+                      "resolved"
+                    ]
+                  },
+                  "acknowledged_by": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "resolution": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "re_consented",
+                          "exception_granted",
+                          "device_retired",
+                          "other"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "created_at": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "resolved_at": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "sla_due_at": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "caused_by": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "admin",
+                      "system",
+                      "unknown"
+                    ]
+                  },
+                  "flags": {
+                    "maxItems": 16,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 64
+                    }
+                  },
+                  "group_count": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "escalation_id",
+                  "trigger",
+                  "user_id",
+                  "device_id",
+                  "notified",
+                  "status",
+                  "acknowledged_by",
+                  "resolution",
+                  "created_at",
+                  "resolved_at",
+                  "sla_due_at",
+                  "caused_by",
+                  "flags",
+                  "group_count"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/devices/self/backups": {
+      "post": {
+        "operationId": "shipBackupRun",
+        "summary": "Ship the result of an endpoint log backup",
+        "tags": [
+          "device-channel"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Ship the result of an endpoint log backup",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backup_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9._:-]+$"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "postgres",
+                        "clickhouse",
+                        "audit_anchors",
+                        "evidence",
+                        "endpoint_logs"
+                      ]
+                    },
+                    "started_at": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "finished_at": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "location": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "running",
+                        "ok",
+                        "failed"
+                      ]
+                    },
+                    "verified": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "backup_id",
+                    "type",
+                    "started_at",
+                    "finished_at",
+                    "size",
+                    "location",
+                    "status",
+                    "verified"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "deviceMtls": []
+          }
+        ],
+        "x-auth": [
+          "device"
+        ],
+        "x-roles": [],
+        "x-items": [
+          81
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "backup_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "postgres",
+                      "clickhouse",
+                      "audit_anchors",
+                      "evidence",
+                      "endpoint_logs"
+                    ]
+                  },
+                  "started_at": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "finished_at": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "location": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "running",
+                      "ok",
+                      "failed"
+                    ]
+                  },
+                  "verified": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "backup_id",
+                  "type",
+                  "started_at",
+                  "finished_at",
+                  "size",
+                  "location",
+                  "status",
+                  "verified"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/v2/consents": {
       "get": {
         "operationId": "listConsents",
@@ -15241,7 +16091,7 @@
     "/v2/backups/verify": {
       "post": {
         "operationId": "verifyBackup",
-        "summary": "Restore into isolation and verify the audit chain",
+        "summary": "Restore the latest server backup into an isolated database and verify the audit chain and row counts (404 when there is no backup)",
         "tags": [
           "backups"
         ],
@@ -15251,8 +16101,8 @@
           }
         ],
         "responses": {
-          "202": {
-            "description": "Restore into isolation and verify the audit chain",
+          "200": {
+            "description": "Restore the latest server backup into an isolated database and verify the audit chain and row counts (404 when there is no backup)",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -15263,20 +16113,51 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "job_id": {
+                    "backup_id": {
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^[A-Za-z0-9._:-]+$"
                     },
-                    "status": {
-                      "type": "string",
-                      "const": "queued"
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "checked_entries": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "head_seq": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "head_hash": {
+                      "type": "string"
+                    },
+                    "restored": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "detail": {
+                      "type": "string"
                     }
                   },
                   "required": [
-                    "job_id",
-                    "status"
+                    "backup_id",
+                    "ok",
+                    "checked_entries",
+                    "head_seq",
+                    "head_hash",
+                    "restored",
+                    "detail"
                   ],
                   "additionalProperties": false
                 }
@@ -17426,17 +18307,25 @@
                             "pattern": "^(user|group):.+$"
                           },
                           "role": {
-                            "type": "string",
-                            "enum": [
-                              "owner",
-                              "admin",
-                              "policy_admin",
-                              "responder",
-                              "analyst",
-                              "approver",
-                              "auditor",
-                              "executive",
-                              "developer"
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "owner",
+                                  "admin",
+                                  "policy_admin",
+                                  "responder",
+                                  "analyst",
+                                  "approver",
+                                  "auditor",
+                                  "executive",
+                                  "developer"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "pattern": "^custom:[A-Za-z0-9._-]{1,120}$"
+                              }
                             ]
                           },
                           "scope": {
@@ -17583,17 +18472,25 @@
                       "pattern": "^(user|group):.+$"
                     },
                     "role": {
-                      "type": "string",
-                      "enum": [
-                        "owner",
-                        "admin",
-                        "policy_admin",
-                        "responder",
-                        "analyst",
-                        "approver",
-                        "auditor",
-                        "executive",
-                        "developer"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "admin",
+                            "policy_admin",
+                            "responder",
+                            "analyst",
+                            "approver",
+                            "auditor",
+                            "executive",
+                            "developer"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^custom:[A-Za-z0-9._-]{1,120}$"
+                        }
                       ]
                     },
                     "scope": {
@@ -17709,17 +18606,25 @@
                     "pattern": "^(user|group):.+$"
                   },
                   "role": {
-                    "type": "string",
-                    "enum": [
-                      "owner",
-                      "admin",
-                      "policy_admin",
-                      "responder",
-                      "analyst",
-                      "approver",
-                      "auditor",
-                      "executive",
-                      "developer"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "owner",
+                          "admin",
+                          "policy_admin",
+                          "responder",
+                          "analyst",
+                          "approver",
+                          "auditor",
+                          "executive",
+                          "developer"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^custom:[A-Za-z0-9._-]{1,120}$"
+                      }
                     ]
                   },
                   "scope": {
@@ -18371,14 +19276,205 @@
         "x-step-up": true
       }
     },
+    "/v2/dashboard/summary": {
+      "get": {
+        "operationId": "getDashboardSummary",
+        "summary": "Fleet counts, pending approvals and alerts by severity (aggregates only; includes the executive role)",
+        "tags": [
+          "dashboard"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Fleet counts, pending approvals and alerts by severity (aggregates only; includes the executive role)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "generated_at": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "devices": {
+                      "type": "object",
+                      "properties": {
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "active": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "online": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "silent": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "isolated": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "at_risk": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "no_bundle": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "total",
+                        "active",
+                        "online",
+                        "silent",
+                        "isolated",
+                        "at_risk",
+                        "no_bundle"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "approvals": {
+                      "type": "object",
+                      "properties": {
+                        "pending": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "waiting_over_15m": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "oldest_at": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "pending",
+                        "waiting_over_15m",
+                        "oldest_at"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "alerts_24h": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string",
+                        "enum": [
+                          "INFO",
+                          "LOW",
+                          "MEDIUM",
+                          "HIGH",
+                          "CRITICAL"
+                        ]
+                      },
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    }
+                  },
+                  "required": [
+                    "generated_at",
+                    "devices",
+                    "approvals",
+                    "alerts_24h"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "openid"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-auth": [
+          "user",
+          "api_key"
+        ],
+        "x-roles": [
+          "owner",
+          "admin",
+          "policy_admin",
+          "responder",
+          "analyst",
+          "auditor",
+          "executive"
+        ],
+        "x-items": [
+          52,
+          58
+        ]
+      }
+    },
     "/v2/stream": {
       "get": {
         "operationId": "stream",
-        "summary": "WebSocket upgrade; messages are streamClientMessage / streamServerMessage",
+        "summary": "Live feed: Server-Sent Events (text/event-stream); each message is a streamServerMessage",
         "tags": [
           "stream"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "topics",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
         "responses": {
           "101": {
             "description": "Switching Protocols (WebSocket)"
@@ -18416,17 +19512,15 @@
           "policy_admin",
           "responder",
           "analyst",
-          "approver",
           "auditor",
-          "executive",
-          "developer"
+          "approver"
         ],
         "x-items": [
           3,
           53,
           56
         ],
-        "description": "Topics: events, approvals, alerts, incidents, devices, commands, bundles, escalations, posture. Server-side filtering per topic; role scoping applies to every message.",
+        "description": "Topics served: events, alerts (events at MEDIUM and above), approvals; the others in events, approvals, alerts, incidents, devices, commands, bundles, escalations, posture answer 422 until they have a producer. ?topics=a,b picks topics (default: every served topic the caller may read). Roles: those that may read events or approvals (an executive and a developer get 403); custom roles cannot hold this route and poll instead. Device scoping applies to every message. seq is per connection and gap-free; the connection closes after 10 minutes and the client reconnects (the session is checked again). Clients that cannot stream poll the list routes.",
         "x-websocket": {
           "topics": [
             "events",

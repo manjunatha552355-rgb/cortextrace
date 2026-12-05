@@ -8,13 +8,14 @@ import { useApp } from '../app-context.tsx';
 import { useAsync } from '../hooks.ts';
 import { navigate } from '../router.ts';
 import { can, requiredRole } from '../vm/permissions.ts';
-import { computePosture, type Band, type Factor } from '../vm/posture.ts';
+import { computePosture, scorePosture, type Band, type Factor } from '../vm/posture.ts';
 import { SEV_ORDER, alertLines } from '../vm/events.ts';
 import { relTime } from '../vm/format.ts';
 import { classify } from '../vm/errors.ts';
-import type { Severity } from '../types.ts';
+import type { DashboardSummary, Severity } from '../types.ts';
 import { DeniedState, PageHeader, Skeleton, StateView, failureState, Time } from '../components/common.tsx';
-import { latestEvents, loadDevices, loadPendingApprovals, posture24h } from './data.ts';
+import { get } from '../api.ts';
+import { latestEvents, loadDevices, loadPendingApprovals } from './data.ts';
 
 const BAND_COLOR: Record<Band, string> = { strong: 'var(--good)', fair: 'var(--sev-low)', at_risk: 'var(--sev-medium)', critical: 'var(--sev-critical)' };
 /** text variants meet 4.5:1 on the card surface in every theme; the ring keeps the chart colour (the band name is always written out) */
@@ -41,19 +42,27 @@ function TileError({ error, retry }: { error: unknown; retry: () => void }) {
 export function Home() {
   const { me, view } = useApp();
   const showFleet = view !== 'developer' || can(me, 'listDevices');
-  const devices = useAsync(() => (can(me, 'listDevices') ? loadDevices() : Promise.resolve(null)), [me.tenant_id]);
-  const approvals = useAsync(() => (can(me, 'listApprovals') ? loadPendingApprovals() : Promise.resolve(null)), [me.tenant_id]);
-  const sev = useAsync(() => (view === 'analyst' && can(me, 'query') ? posture24h() : Promise.resolve(null)), [me.tenant_id, view]);
+  // counts come from one aggregate read (WSC-28): it is what an executive may read, and it spares the browser paging every device; a developer's own devices still come from the lists
+  const summaryOk = can(me, 'getDashboardSummary');
+  const summary = useAsync(() => (summaryOk ? get<DashboardSummary>('/v2/dashboard/summary') : Promise.resolve(null)), [me.tenant_id, summaryOk]);
+  const devices = useAsync(() => (!summaryOk && can(me, 'listDevices') ? loadDevices() : Promise.resolve(null)), [me.tenant_id, summaryOk]);
+  const approvals = useAsync(() => (!summaryOk && can(me, 'listApprovals') ? loadPendingApprovals() : Promise.resolve(null)), [me.tenant_id, summaryOk]);
+  const sev = { data: summary.data?.alerts_24h ?? null, loading: summary.loading, error: summary.error, reload: summary.reload };
   const latest = useAsync(() => (view === 'analyst' && can(me, 'listEvents') ? latestEvents('HIGH').then((p) => p.items) : Promise.resolve(null)), [me.tenant_id, view]);
   const now = Date.now();
-  const p = devices.data ? computePosture({ devices: devices.data, approvals: approvals.data ?? [], severity24h: sev.data ?? null, now }) : null;
+  const sm = summary.data;
+  const p = sm
+    ? scorePosture({ active: sm.devices.active, online: sm.devices.online, silent: sm.devices.silent, isolated: sm.devices.isolated, risky: sm.devices.at_risk, noBundle: sm.devices.no_bundle, mdmBad: 0,
+      approvalsPending: sm.approvals.pending, approvalsWaiting: sm.approvals.waiting_over_15m, oldestApprovalAt: sm.approvals.oldest_at, severity24h: sm.alerts_24h })
+    : devices.data ? computePosture({ devices: devices.data, approvals: approvals.data ?? [], severity24h: null, now }) : null;
+  const first = summaryOk ? summary : devices;
+  const pendingApprovals = sm ? sm.approvals.pending : approvals.data?.length;
   const factorText = (f: Factor) => ct(`factor.${f.id}` as ConsoleKey, { count: f.count });
 
-  // the server has no aggregated dashboard route and a role without device access (an executive) cannot read the data a posture is computed from
-  if (!can(me, 'listDevices')) return <><PageHeader title={ct('home.title')} />{view === 'executive' && <p className="muted">{ct('home.exec_note')}</p>}<DeniedState role={requiredRole('listDevices')} /></>;
-  if (devices.loading && !devices.data) return <><PageHeader title={ct('home.title')} /><Skeleton rows={6} /></>;
-  if (devices.error) return <StateView state={failureState(devices.error, devices.reload, 'analyst')}>{null}</StateView>;
-  if (devices.data && devices.data.length === 0 && can(me, 'listEnrolmentTokens')) {
+  if (!summaryOk && !can(me, 'listDevices')) return <><PageHeader title={ct('home.title')} />{view === 'executive' && <p className="muted">{ct('home.exec_note')}</p>}<DeniedState role={requiredRole('getDashboardSummary')} /></>;
+  if (first.loading && !first.data) return <><PageHeader title={ct('home.title')} /><Skeleton rows={6} /></>;
+  if (first.error) return <StateView state={failureState(first.error, first.reload, 'analyst')}>{null}</StateView>;
+  if ((sm ? sm.devices.total === 0 : devices.data?.length === 0) && can(me, 'listEnrolmentTokens')) {
     return <><PageHeader title={ct('home.title')} /><StateView state={{ kind: 'empty', title: ct('home.empty.title'), cta: { label: ct('home.empty.cta'), onClick: () => navigate('/onboarding') } }}>{null}</StateView></>;
   }
   return (
@@ -89,12 +98,12 @@ export function Home() {
         {showFleet && p && <Stat label={ct('home.tile.online')} value={p.online} hint={ct('home.tile.online_hint', { total: p.active })} onClick={() => navigate('/devices')} />}
         {showFleet && p && <Stat label={ct('home.tile.silent')} value={p.silent} tone={p.silent ? 'HIGH' : undefined} hint={ct('home.tile.silent_hint')} onClick={() => navigate('/devices')} />}
         {view !== 'executive' && (approvals.error ? <TileError error={approvals.error} retry={approvals.reload} /> : can(me, 'listApprovals') && (
-          <Stat label={view === 'developer' ? ct('home.my_approvals') : ct('home.tile.approvals')} value={approvals.data?.length ?? '…'}
+          <Stat label={view === 'developer' ? ct('home.my_approvals') : ct('home.tile.approvals')} value={pendingApprovals ?? '…'}
             hint={p?.oldestApprovalAt ? ct('home.tile.oldest', { time: relTime(p.oldestApprovalAt, now) }) : ct('home.tile.none_waiting')} onClick={() => navigate('/approvals')} />
         ))}
         {view === 'analyst' && p && <Stat label={ct('home.tile.isolated')} value={p.isolated} onClick={() => navigate('/devices')} />}
       </div>
-      {view === 'analyst' && can(me, 'query') && (
+      {view === 'analyst' && summaryOk && (
         <Card title={ct('home.tile.alerts')} sub={ct('home.tile.sev_hint')}>
           {sev.error ? <TileError error={sev.error} retry={sev.reload} /> : sev.loading ? <Skeleton rows={1} /> : (
             <div className="sev-tiles">

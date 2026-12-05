@@ -271,6 +271,8 @@ export const approvalVerdictSchema = z.strictObject({
 // ---------- backups and legal holds (item 81) ----------
 export const backupRun = z.strictObject({ backup_id: id, type: z.enum(['postgres', 'clickhouse', 'audit_anchors', 'evidence', 'endpoint_logs']), started_at: ms, finished_at: ms.nullable(), size: z.number().int().nonnegative(), location: z.string(), status: z.enum(['running', 'ok', 'failed']), verified: z.boolean() });
 export const backupVerify = z.strictObject({ backup_id: id.optional() });
+/** WSC-36: the restore drill runs in process against an isolated database and answers with its result. */
+export const backupVerifyResult = z.strictObject({ backup_id: id, ok: z.boolean(), checked_entries: z.number().int().nonnegative(), head_seq: z.number().int().nonnegative(), head_hash: z.string(), restored: z.record(z.string(), z.number().int().nonnegative()), detail: z.string() });
 export const jobAccepted = z.strictObject({ job_id: id, status: z.literal('queued') });
 export const legalHoldCreate = z.strictObject({ scope: z.strictObject({ users: z.array(id).max(1000).optional(), devices: z.array(id).max(1000).optional(), incidents: z.array(id).max(1000).optional() }), reason });
 export const legalHold = legalHoldCreate.extend({ hold_id: id, created_by: z.string(), created_at: ms, released_at: ms.nullable() });
@@ -293,7 +295,9 @@ export const apiKeySchema = z.strictObject({
   /** only in the create response; stored as argon2id */
   secret: z.string().regex(/^ctk_[A-Za-z0-9_-]{32,128}$/).optional(),
 });
-export const roleBindingCreate = z.strictObject({ subject: z.string().min(1).max(200).regex(/^(user|group):.+$/), role: z.enum(ROLES), scope: z.strictObject({ type: z.enum(['tenant', 'device_group', 'business_unit']), id: id.nullable() }) });
+/** WSC-29: a binding names a built-in role or a custom role as `custom:<role_id>` (custom roles are created by POST /v2/roles). */
+export const bindableRole = z.union([z.enum(ROLES), z.string().regex(/^custom:[A-Za-z0-9._-]{1,120}$/)]);
+export const roleBindingCreate = z.strictObject({ subject: z.string().min(1).max(200).regex(/^(user|group):.+$/), role: bindableRole, scope: z.strictObject({ type: z.enum(['tenant', 'device_group', 'business_unit']), id: id.nullable() }) });
 export const roleBinding = roleBindingCreate.extend({ binding_id: id, created_by: z.string(), created_at: ms });
 
 // ---------- additive changes after the freeze (decisions WSC-17 to WSC-20) ----------
@@ -331,6 +335,24 @@ export const eventListQuery = pageQuery.extend({ from: z.coerce.number().int().o
 export const INTEGRATION_TYPES = ['slack', 'teams', 'jira', 'servicenow', 'pagerduty', 'canary'] as const;
 
 // ---------- WebSocket /v2/stream ----------
+/** WSC-31: the device's governance signing key (Ed25519), pinned once over the authenticated channel; consent records are verified against it. */
+export const governanceKeyRegister = z.strictObject({ public_key_pem: pem('PUBLIC KEY') });
+export const governanceKeyResult = z.strictObject({ fingerprint: sha256 });
+/** WSC-33: rotating the pinned key: the new key, signed (as `rotate-governance-key:<sha256 of the new key's DER SPKI>`) by the key being replaced. */
+export const governanceKeyRotate = z.strictObject({ new_public_key_pem: pem('PUBLIC KEY'), signature_by_old_key: b64 });
+/** WSC-32: an escalation as the device raised it (routing already applied); the server keeps it and owns acknowledgement and SLA from then on. */
+export const escalationShip = escalationSchema.extend({ caused_by: z.enum(['user', 'admin', 'system', 'unknown']), flags: z.array(z.string().max(64)).max(16), group_count: z.number().int().positive() });
+/** WSC-28: aggregate-only read for the executive view (item 58) and the home screen (item 52). No device names, no event content. */
+export const dashboardSummary = z.strictObject({
+  generated_at: ms,
+  devices: z.strictObject({ total: z.number().int().nonnegative(), active: z.number().int().nonnegative(), online: z.number().int().nonnegative(), silent: z.number().int().nonnegative(), isolated: z.number().int().nonnegative(),
+    at_risk: z.number().int().nonnegative(), no_bundle: z.number().int().nonnegative() }),
+  approvals: z.strictObject({ pending: z.number().int().nonnegative(), waiting_over_15m: z.number().int().nonnegative(), oldest_at: ms.nullable() }),
+  /** event counts in the last 24 hours by severity */
+  alerts_24h: z.partialRecord(z.enum(SEVERITIES), z.number().int().nonnegative()),
+});
+/** WSC-28: the live feed is served as Server-Sent Events (see the `stream` route); `topics` is a comma list of STREAM_TOPICS. */
+export const streamQuery = z.strictObject({ topics: z.string().max(200).optional() });
 export const STREAM_TOPICS = ['events', 'approvals', 'alerts', 'incidents', 'devices', 'commands', 'bundles', 'escalations', 'posture'] as const;
 export const streamClientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('subscribe'), id: z.string().max(64), topics: z.array(z.strictObject({ topic: z.enum(STREAM_TOPICS), filter: eventFilters.optional() })).min(1).max(STREAM_TOPICS.length) }),
@@ -454,6 +476,11 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/query', op: 'query', tag: 'query', summary: 'Structured query (no raw SQL), time-bounded, with a cost guard', items: [21], auth: human, roles: R.read, body: queryRequest, response: queryResponse, idempotency: 'optional' },
   // consent and escalation
   { method: 'post', path: '/v2/devices/self/consents', op: 'shipConsent', tag: 'device-channel', summary: 'Ship a consent record (append-only, linked into the audit chain)', items: [77, 78], auth: ['device'], roles: [], body: consentRecord, response: consentView, status: 201, ...write },
+  { method: 'post', path: '/v2/devices/self/governance-key', op: 'registerGovernanceKey', tag: 'device-channel', summary: 'Pin the device governance signing key (set once; a different key later is refused and audited)', items: [77, 81], auth: ['device'], roles: [], body: governanceKeyRegister, response: governanceKeyResult, ...write },
+  { method: 'post', path: '/v2/devices/self/governance-key/rotate', op: 'rotateGovernanceKey', tag: 'device-channel', summary: 'Replace the pinned governance key; the new key must be signed by the current one (refused and audited otherwise)', items: [77, 81], auth: ['device'], roles: [], body: governanceKeyRotate, response: governanceKeyResult, ...write },
+  { method: 'post', path: '/v2/devices/self/legal-holds', op: 'shipLegalHold', tag: 'device-channel', summary: 'Ship a legal hold created or released on the device (the device is the only scope it can name; held data is kept on the server too)', items: [81], auth: ['device'], roles: [], body: legalHold, response: legalHold, status: 201, ...write },
+  { method: 'post', path: '/v2/devices/self/escalations', op: 'shipEscalation', tag: 'device-channel', summary: 'Ship an escalation record raised on the device', items: [79], auth: ['device'], roles: [], body: escalationShip, response: escalationSchema, status: 201, ...write },
+  { method: 'post', path: '/v2/devices/self/backups', op: 'shipBackupRun', tag: 'device-channel', summary: 'Ship the result of an endpoint log backup', items: [81], auth: ['device'], roles: [], body: backupRun, response: backupRun, status: 201, ...write },
   { method: 'get', path: '/v2/consents', op: 'listConsents', tag: 'consent', summary: 'Consent records (read-only for every role)', items: [77], auth: human, roles: ['owner', 'admin', 'auditor'], query: consentListQuery, response: page(consentView) },
   { method: 'get', path: '/v2/escalations', op: 'listEscalations', tag: 'consent', summary: 'Escalation queue', items: [79], auth: human, roles: ['owner', 'admin', 'responder', 'auditor'], query: pageQuery.extend({ status: z.enum(['open', 'acknowledged', 'resolved']).optional() }), response: page(escalationSchema) },
   { method: 'post', path: '/v2/escalations/{id}/acknowledge', op: 'acknowledgeEscalation', tag: 'consent', summary: 'Acknowledge (within the SLA, default 24 h)', items: [79], auth: ['user'], roles: ['owner', 'admin', 'responder'], body: escalationAck, response: escalationSchema, ...write },
@@ -473,7 +500,7 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/integrations/{type}/callback', op: 'integrationCallback', tag: 'integrations', summary: 'Inbound provider callback (Slack, Teams, ticketing, canary service)', items: [3, 26, 38], auth: ['signed_callback'], roles: [], body: z.record(z.string(), z.unknown()), response: z.record(z.string(), z.unknown()), idempotency: 'optional', description: 'Verified with the provider signature (Slack v0 HMAC with a 5-minute replay window, Teams/Bot Framework JWT, HMAC for the others) and, for approvals, a single-use token bound to the approver identity. See src/contracts/connectors.ts.' },
   // backups and legal holds
   { method: 'get', path: '/v2/backups', op: 'listBackups', tag: 'backups', summary: 'Backup runs', items: [81], auth: human, roles: R.audit, query: pageQuery, response: page(backupRun) },
-  { method: 'post', path: '/v2/backups/verify', op: 'verifyBackup', tag: 'backups', summary: 'Restore into isolation and verify the audit chain', items: [81], auth: human, roles: R.audit, body: backupVerify, response: jobAccepted, status: 202, ...write },
+  { method: 'post', path: '/v2/backups/verify', op: 'verifyBackup', tag: 'backups', summary: 'Restore the latest server backup into an isolated database and verify the audit chain and row counts (404 when there is no backup)', items: [81], auth: human, roles: R.audit, body: backupVerify, response: backupVerifyResult, ...write },
   { method: 'get', path: '/v2/legal-holds', op: 'listLegalHolds', tag: 'backups', summary: 'Legal holds', items: [81], auth: human, roles: R.audit, query: pageQuery, response: page(legalHold) },
   { method: 'post', path: '/v2/legal-holds', op: 'createLegalHold', tag: 'backups', summary: 'Pause deletion for named subjects or incidents', items: [81], auth: ['user'], roles: R.audit, body: legalHoldCreate, response: legalHold, status: 201, ...write },
   { method: 'post', path: '/v2/legal-holds/{id}/release', op: 'releaseLegalHold', tag: 'backups', summary: 'Release a hold', items: [81], auth: ['user'], roles: R.admin, body: legalHoldRelease, response: legalHold, ...write },
@@ -498,6 +525,7 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'put', path: '/v2/roles/{id}', op: 'updateRole', tag: 'auth', summary: 'Change a custom role (refused when it would leave the tenant without an administrator)', items: [19], auth: ['user'], roles: R.admin, body: customRoleUpdate, response: customRoleSchema, step_up: true, ...write },
   { method: 'delete', path: '/v2/roles/{id}', op: 'deleteRole', tag: 'auth', summary: 'Delete a custom role; its bindings go with it', items: [19], auth: ['user'], roles: R.admin, response: null, step_up: true, ...write },
 
-  { method: 'get', path: '/v2/stream', op: 'stream', tag: 'stream', summary: 'WebSocket upgrade; messages are streamClientMessage / streamServerMessage', items: [3, 53, 56], auth: human, roles: ROLES.slice(), response: null, description: `Topics: ${STREAM_TOPICS.join(', ')}. Server-side filtering per topic; role scoping applies to every message.` },
+  { method: 'get', path: '/v2/dashboard/summary', op: 'getDashboardSummary', tag: 'dashboard', summary: 'Fleet counts, pending approvals and alerts by severity (aggregates only; includes the executive role)', items: [52, 58], auth: human, roles: [...R.read, 'executive'], response: dashboardSummary },
+  { method: 'get', path: '/v2/stream', op: 'stream', tag: 'stream', summary: 'Live feed: Server-Sent Events (text/event-stream); each message is a streamServerMessage', items: [3, 53, 56], auth: human, roles: [...new Set([...R.read, ...R.approve])], query: streamQuery, response: null, description: `Topics served: events, alerts (events at MEDIUM and above), approvals; the others in ${STREAM_TOPICS.join(', ')} answer 422 until they have a producer. ?topics=a,b picks topics (default: every served topic the caller may read). Roles: those that may read events or approvals (an executive and a developer get 403); custom roles cannot hold this route and poll instead. Device scoping applies to every message. seq is per connection and gap-free; the connection closes after 10 minutes and the client reconnects (the session is checked again). Clients that cannot stream poll the list routes.` },
 ];
 

@@ -20,6 +20,12 @@ import { sensorHandlers } from './routes/sensor.ts';
 import { syncKev, syncAdvisoryFeeds } from './feeds.ts';
 import { ingest } from './routes/ingest.ts';
 import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
+import { dashboardHandlers } from './routes/dashboard.ts';
+import { governanceHandlers, escalationTick, activeHolds, notHeld } from './routes/governance.ts';
+import { consentHandlers } from './routes/consent.ts';
+import { backupTenant, restoreDrill, SERVER_BACKUP_DEVICE } from './backup.ts';
+import { pgConfigStore } from './storage/pg-config-store.ts';
+import { registerStream } from './stream.ts';
 import { tickAll } from './rollout.ts';
 import { reseal } from './break-glass.ts';
 import { archiveExpiredEvents, sweepArchive } from './archive.ts';
@@ -73,6 +79,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
   const tenancy = new Tenancy(o.kek, { signing: o.config.signing, fetch: o.fetch, now: o.now });
   const app = new FleetApp({ db: o.db, config: o.config, now: o.now, log: o.log });
   app.services.tenancy = tenancy;
+  app.services.blobs = blobs;
   app.services.clickhouse = chFor;
   const pkiInfo: Pki = { ca: pki.issuing, chain_pem: `${pki.issuing.pem}${pki.root.pem}` };
   app.register({
@@ -89,11 +96,15 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     ...commandHandlers(),
     ...sensorHandlers(),
     ...ingest,
+    ...dashboardHandlers,
+    ...consentHandlers,
+    ...governanceHandlers,
     ...auditHandlers({ tenancy }),
     ...approvalHandlers({ tenancy }),
   });
 
   registerBundleLongPoll(app);
+  registerStream(app);
 
   const maintain = async (now: number) => {
     await tickAll(o.db, tenancy, now, (t) => app.services.notifyBundles?.(t), chFor);
@@ -126,16 +137,35 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         if (o.config.vulnerability_feeds.kev.enabled) await syncKev(q, { fetch: o.fetch ?? fetch, url: o.config.vulnerability_feeds.kev.url, now }).catch((e) => app.log('warn', 'KEV sync failed', { tenant_id: t, error: String(e.message).slice(0, 200) }));
         await q('DELETE FROM device_messages WHERE expires_at <= $1', [now]);
         await q('DELETE FROM idempotency WHERE created_at < $1', [now - o.config.retention.idempotency_hours * 3600_000]);
-        // with ClickHouse the table's TTL expires events (no export step); the Postgres events table is not used
-        if (!chCfg && !o.config.retention.archive_events) await q('DELETE FROM events WHERE ts < $1', [now - o.config.retention.events_days * 86_400_000]);
+        // with ClickHouse retention runs below (deleteExpired, no export step); the Postgres events table is not used
+        // legal holds (item 81) pause deletion for the held users and devices; a hold on an incident pauses all of it
+        const hold = await activeHolds(q);
+        if (!chCfg && !o.config.retention.archive_events && !hold.all) await q(`DELETE FROM events WHERE ts < $1 AND ${notHeld(2, 3)}`, [now - o.config.retention.events_days * 86_400_000, hold.users, hold.devices]);
+        // escalation clock (item 79): SLA breach adds the IT manager once; an expired exception reopens
+        await escalationTick(q, now, async (a) => { await store.appendAudit({ actor: sys, action: a.action, category: 'protection', target: a.target, subject: a.subject, tenant_id: t, after: a.after as never, links: { escalation_id: a.target } }); }, (title, detail) => app.alert({ severity: 'MEDIUM', title, detail, tenant_id: t }));
       });
-      if (o.config.retention.archive_events && !chCfg) {
+      // item 81: a daily backup of the audit chain and governance records (a failed one is tried again after an hour), and a monthly restore drill
+      const last = (await o.db.tx(t, (q) => q<{ ok: number | null; any: number | null }>(`SELECT max(started_at) FILTER (WHERE status = 'ok') AS ok, max(started_at) AS any FROM backup_runs WHERE device_id = $1 AND type = 'audit_anchors'`, [SERVER_BACKUP_DEVICE])))[0];
+      let made = false;
+      if ((last?.ok == null || now - Number(last.ok) >= 86_400_000) && (last?.any == null || now - Number(last.any) >= 3_600_000 || last.any === last.ok)) {
+        made = await backupTenant({ db: o.db, tenancy, blobs: blobs(), tenantId: t, now }).then(() => true, (e) => { app.metrics.errors++; app.alert({ severity: 'HIGH', title: 'Server backup failed', detail: String(e.message).slice(0, 200), tenant_id: t }); return false; });
+      }
+      const drillAt = await o.db.tx(t, async (q) => pgConfigStore(q, t).kvGet('restore_drill_at'));
+      if ((last?.ok != null || made) && (drillAt == null || now - Number(drillAt) >= 30 * 86_400_000)) {
+        const r = await restoreDrill({ db: o.db, tenancy, blobs: blobs(), tenantId: t, now, alert: (title, detail) => app.alert({ severity: 'HIGH', title, detail, tenant_id: t }) }).catch(() => null);
+        // a failed drill is tried again tomorrow, a good one next month
+        await o.db.tx(t, async (q) => { await pgConfigStore(q, t).kvSet('restore_drill_at', String(r?.ok ? now : now - 29 * 86_400_000)); });
+      }
+      const held = await o.db.tx(t, (q) => activeHolds(q));
+      // ClickHouse has no table TTL (it would delete behind a hold): retention is this call, skipping what the holds protect
+      if (chCfg && !held.all) await chFor(t)!.deleteExpired(now - o.config.retention.events_days * 86_400_000, held).catch((e) => { app.metrics.errors++; app.log('error', 'ClickHouse retention failed', { tenant_id: t, error: String(e.message).slice(0, 200) }); });
+      if (o.config.retention.archive_events && !chCfg && !held.all) {
         // item 21: export, verify, then delete (never delete first)
-        const r = await archiveExpiredEvents({ db: o.db, tenancy, blobs: blobs(), tenantId: t, cutoff: now - o.config.retention.events_days * 86_400_000, now, archiveDays: o.config.retention.archive_days });
+        const r = await archiveExpiredEvents({ db: o.db, tenancy, blobs: blobs(), tenantId: t, held, cutoff: now - o.config.retention.events_days * 86_400_000, now, archiveDays: o.config.retention.archive_days });
         if (r.failed) { app.metrics.errors++; app.log('error', 'event archive failed; rows kept', { tenant_id: t }); }
       }
       // archives made while events were in Postgres still expire on their own schedule
-      if (o.config.retention.archive_events) await sweepArchive(blobs(), t, now);
+      if (o.config.retention.archive_events && !held.any) await sweepArchive(blobs(), t, now); // archives may hold a held person's events: nothing expires during a hold
     }
     await o.db.tx('', async (q) => { await q('DELETE FROM auth_states WHERE created_at < $1', [now - 600_000]); await q('DELETE FROM saml_replay WHERE expires_at < $1', [now]); });
   };
@@ -188,6 +218,13 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
           const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : v]));
           const r: Req = { method: req.method ?? 'GET', url: req.url ?? '/', headers, body: Buffer.concat(chunks), client_cert_fingerprint: peer?.raw ? certFingerprint(peer.raw) : null, client_cert_authorized: sock.authorized, remote: req.socket.remoteAddress ?? '' };
           const out = await app.handle(r);
+          if (out.stream) {
+            // live response: headers now, chunks as they are published, until the feed ends or the client leaves
+            res.writeHead(out.status, { 'strict-transport-security': 'max-age=63072000; includeSubDomains', 'x-content-type-options': 'nosniff', ...out.headers });
+            const stop = out.stream((c) => { res.write(c); }, () => { res.end(); });
+            res.on('close', stop);
+            return;
+          }
           res.writeHead(out.status, { 'strict-transport-security': 'max-age=63072000; includeSubDomains', 'x-content-type-options': 'nosniff', ...out.headers }).end(out.body);
         });
       });

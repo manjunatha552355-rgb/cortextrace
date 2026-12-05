@@ -111,6 +111,11 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
     const bind = await fx.api('POST', '/v2/role-bindings', { token: B.token, body: { subject: 'user:zed', role: 'analyst', scope: { type: 'tenant', id: null } } });
     const role = await fx.api('POST', '/v2/roles', { token: B.token, body: { name: 'B role', permissions: ['listDevices'] } });
     assert.equal(key.status, 201); assert.equal(bind.status, 201); assert.equal(role.status, 201);
+    // governance records of tenant B (items 79, 81)
+    const escB = await fx.api('POST', '/v2/devices/self/escalations', { device: bDev, body: { escalation_id: 'esc_b', trigger: 'tamper', user_id: null, device_id: bDev.device_id, notified: ['it_security'], status: 'open', acknowledged_by: null, resolution: null, created_at: fx.clock.now, resolved_at: null, sla_due_at: fx.clock.now + 86_400_000, caused_by: 'system', flags: [], group_count: 1 } });
+    assert.equal(escB.status, 201, JSON.stringify(escB.body));
+    const holdB = await fx.api('POST', '/v2/legal-holds', { token: B.token, body: { scope: { users: ['u_b'] }, reason: 'case' } });
+    assert.equal(holdB.status, 201, JSON.stringify(holdB.body));
 
     // tenant B owns a rule, a quarantined file and an extension; tenant A must not reach them
     const appRule = await fx.api('POST', '/v2/app-rules', { token: B.token, body: { match_type: 'hash', value: 'a', action: 'block', mode: 'audit', scope: {}, expires_at: null, reason: 'r' } });
@@ -126,6 +131,7 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
       getCommand: { id: cmd.body.command_id }, listCommandResults: { id: cmd.body.command_id }, approveCommand: { id: cmd.body.command_id, body: { reason: 'ok' } }, cancelCommand: { id: cmd.body.command_id, body: { reason: 'r' } },
       getEvent: { id: ev.event_id }, getApproval: { id: 'ap1' }, approve: { id: 'ap1', body: { reason: 'ok' } }, deny: { id: 'ap1', body: { reason: 'no' } }, askInfo: { id: 'ap1', body: { question: 'why?' } },
       revokeApiKey: { id: key.body.key_id, body: { reason: 'r' } }, deleteRoleBinding: { id: bind.body.binding_id },
+      acknowledgeEscalation: { id: 'esc_b', body: {} }, resolveEscalation: { id: 'esc_b', body: { resolution: 'other', note: 'n' } }, releaseLegalHold: { id: holdB.body.hold_id, body: { reason: 'r' } },
       getDeviceSensor: { id: bDev.device_id }, listDeviceChecks: { id: bDev.device_id }, getDeviceProcesses: { id: bDev.device_id }, killDeviceProcess: { id: bDev.device_id, body: { reason: 'r' } },
       restoreDeviceFiles: { id: bDev.device_id, body: { scope: 'time_range', from: 1, to: 2, reason: 'r' } }, restoreQuarantine: { id: 'q1', body: { reason: 'r' } },
       updateAppRule: { id: appRule.body.rule_id, body: { ...rule, match_type: 'hash', value: 'a', action: 'block' } }, deleteAppRule: { id: appRule.body.rule_id, q: '?reason=r' },

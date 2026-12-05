@@ -94,6 +94,10 @@ export interface BackupDeps {
   userId: string;
   /** replica target: the fleet object store when enrolled (WS-C), else a FileBlobStore at backup.replica_location */
   replica?: () => BlobStore | null;
+  /** called with the result of an endpoint log backup (and again when a restore drill verifies it), to ship it to the fleet server */
+  /** called with a legal hold when it is created and when it is released, to ship it to the fleet server (WSC-33) */
+  shipHold?: (hold: LegalHold) => void;
+  ship?: (run: { backup_id: string; type: 'endpoint_logs'; started_at: number; finished_at: number | null; size: number; location: string; status: 'running' | 'ok' | 'failed'; verified: boolean }) => void;
 }
 
 const DAY = 86400_000;
@@ -130,6 +134,7 @@ export class Backups {
     const h: LegalHold = { hold_id: randomUUID(), scope, reason: reason.trim(), created_by: ctx.actor.id, created_at: Date.now(), released_at: null };
     this.d.store.db.prepare('INSERT INTO ws_d_legal_holds (hold_id, scope, reason, created_by, created_at) VALUES (?,?,?,?,?)').run(h.hold_id, JSON.stringify(scope), h.reason, h.created_by, h.created_at);
     this.d.appendAudit({ actor: ctx.actor, action: 'legal_hold.created', category: 'data_lifecycle', target: h.hold_id, after: { scope }, reason: h.reason });
+    this.d.shipHold?.(h);
     return h;
   }
   releaseHold(id: string, reason: string, ctx: ChangeContext) {
@@ -138,9 +143,15 @@ export class Backups {
     const n = this.d.store.db.prepare('UPDATE ws_d_legal_holds SET released_at = ? WHERE hold_id = ? AND released_at IS NULL').run(Date.now(), id).changes;
     if (!n) throw new Error('legal hold not found or already released');
     this.d.appendAudit({ actor: ctx.actor, action: 'legal_hold.released', category: 'data_lifecycle', target: id, reason: reason.trim() });
+    const h = this.holds(true).find((x) => x.hold_id === id);
+    if (h) this.d.shipHold?.(h);
   }
 
   // ---------- runs ----------
+  private shipRun(backupId: string) {
+    const r = this.d.store.db.prepare(`SELECT * FROM ws_d_backup_runs WHERE backup_id = ? AND type = 'endpoint_logs'`).get(backupId) as Row | undefined;
+    if (r) this.d.ship?.({ backup_id: r.backup_id, type: 'endpoint_logs', started_at: r.started_at, finished_at: r.finished_at, size: r.size, location: r.location, status: r.status, verified: !!r.verified });
+  }
   runs(limit = 100) {
     return (this.d.store.db.prepare('SELECT * FROM ws_d_backup_runs ORDER BY started_at DESC LIMIT ?').all(limit) as Row[]).map((r) => ({ ...r, verified: !!r.verified }));
   }
@@ -186,11 +197,13 @@ export class Backups {
       }
       this.d.store.db.prepare(`UPDATE ws_d_backup_runs SET finished_at = ?, size = ?, location = ?, status = 'ok' WHERE backup_id = ?`).run(Date.now(), blob.length, locations.join(' '), id);
       this.d.appendAudit({ actor: ctx.actor, action: 'backup.completed', category: 'data_lifecycle', target: id, after: { size: blob.length, locations, parts: Object.keys(parts), replica: !!rep } });
+      this.shipRun(id);
       return { backup_id: id, status: 'ok', size: blob.length, locations };
     } catch (e) {
       const msg = (e as Error).message.slice(0, 500);
       this.d.store.db.prepare(`UPDATE ws_d_backup_runs SET finished_at = ?, status = 'failed', detail = ? WHERE backup_id = ?`).run(Date.now(), msg, id);
       this.d.appendAudit({ actor: ctx.actor, action: 'backup.failed', category: 'data_lifecycle', target: id, after: { error: msg } });
+      this.shipRun(id);
       this.d.alert('backup.failed', 'Log backup failed', `The encrypted backup of Cortextrace's logs did not complete: ${msg}. What to do: free disk space or check the replica location in Settings › Backups.`);
       return { backup_id: id, status: 'failed', size: 0, locations };
     } finally {
@@ -224,6 +237,7 @@ export class Backups {
       try {
         const log = new AuditLog(s, join(tmp, 'audit-anchors.jsonl'));
         log.cutKeyPem = () => this.d.keys.publicKeyPem();
+        log.cutKeyPems = () => this.d.keys.publicKeyPems();
         log.verifySig = verifySignature;
         verify = log.verify();
       } finally { s.close(); }
@@ -233,7 +247,10 @@ export class Backups {
     } finally { rmSync(tmp, { recursive: true, force: true }); }
     const ok = !!verify?.ok;
     this.d.store.db.prepare(`UPDATE ws_d_backup_runs SET finished_at = ?, status = ?, verified = ?, detail = ?, location = ? WHERE backup_id = ?`).run(Date.now(), ok ? 'ok' : 'failed', ok ? 1 : 0, detail, latest?.key ?? 'none', id);
-    if (ok && latest) this.d.store.db.prepare(`UPDATE ws_d_backup_runs SET verified = 1 WHERE type = 'endpoint_logs' AND location LIKE ?`).run(`%${latest.key}%`);
+    if (ok && latest) {
+      this.d.store.db.prepare(`UPDATE ws_d_backup_runs SET verified = 1 WHERE type = 'endpoint_logs' AND location LIKE ?`).run(`%${latest.key}%`);
+      for (const r of this.d.store.db.prepare(`SELECT backup_id FROM ws_d_backup_runs WHERE type = 'endpoint_logs' AND location LIKE ?`).all(`%${latest.key}%`) as Row[]) this.shipRun(r.backup_id);
+    }
     this.d.appendAudit({ actor: ctx.actor, action: ok ? 'backup.restore_verified' : 'backup.restore_failed', category: 'data_lifecycle', target: latest?.key ?? 'none', after: { ok, detail } });
     if (!ok) this.d.alert('backup.restore_failed', 'Backup restore drill failed', `${detail}. What to do: run Verify now in Settings › Backups; keep the device and its backups for investigation.`);
     return { ok, backup_key: latest?.key ?? null, verify, detail };
