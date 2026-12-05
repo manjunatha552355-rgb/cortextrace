@@ -200,14 +200,16 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   // Window and session state, logged when a page is slow or a capture fails: names occlusion, a hidden page or a locked screen.
   const env = async () => {
     let vis = '?'; try { vis = String(await Promise.race([w.webContents.executeJavaScript('document.visibilityState'), wait(2000).then(() => 'no-answer')])); } catch { vis = 'error'; }
-    return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)}`;
+    app.getAppMetrics(); await wait(1000);
+    const m = app.getAppMetrics(); const rpid = w.webContents.getOSProcessId();
+    const cpu = (pred: (x: Electron.ProcessMetric) => boolean) => m.filter(pred).map((x) => Math.round(x.cpu.percentCPUUsage)).join('/') || '?';
+    return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)} cpu% renderer=${cpu((x) => x.pid === rpid)} gpu=${cpu((x) => x.type === 'GPU')} main=${cpu((x) => x.type === 'Browser')}`;
   };
   // Every renderer call here is bounded: a call that never answers fails the run at once, naming the step and the window state.
-  // Where a hung renderer is stuck: the debugger is enabled while the renderer is idle, so a pause can interrupt a busy loop later.
+  // Where a hung renderer is stuck: pause it through the DevTools debugger and log the top call frames.
   const dbg = w.webContents.debugger;
-  try { dbg.attach('1.3'); await dbg.sendCommand('Debugger.enable'); } catch (e) { progress(`debugger unavailable: ${(e as Error).message}`); }
   const rendererStack = async (): Promise<string> => {
-    if (!dbg.isAttached()) return 'debugger not attached';
+    try { if (!dbg.isAttached()) dbg.attach('1.3'); const en = await Promise.race([dbg.sendCommand('Debugger.enable').then(() => 'ok'), wait(5000).then(() => 'timeout')]); if (en !== 'ok') return 'Debugger.enable did not answer (renderer main thread blocked)'; } catch (e) { return `debugger unavailable: ${(e as Error).message}`; }
     const got = new Promise<string>((res) => {
       const on = (_e: unknown, method: string, params: { callFrames: { functionName: string; url: string; location: { lineNumber: number; columnNumber: number } }[] }) => {
         if (method !== 'Debugger.paused') return;
