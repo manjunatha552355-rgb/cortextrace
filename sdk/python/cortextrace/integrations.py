@@ -71,3 +71,25 @@ class GuardedLangChainTool:
 
     def __getattr__(self, item: str) -> Any:
         return getattr(self._tool, item)
+
+
+class GuardedMCPSession:
+    """Client side of the MCP Python SDK: wraps a ``mcp.ClientSession`` (async ``call_tool(name, arguments)``) so every tool call
+    is guarded first (kind ``mcp_call``, target ``<server>/<tool>``). A denial raises ActionDenied; other attributes pass through."""
+
+    def __init__(self, client: Cortextrace, session: Any, server: str = "mcp"):
+        self._client, self._session, self._server = client, session, server
+
+    async def call_tool(self, name: str, arguments: Mapping[str, Any] | None = None, *args: Any, **kwargs: Any) -> Any:
+        await self._client.aguard({"kind": "mcp_call", "target": f"{self._server}/{name}", "tool_name": name, "arguments": dict(arguments or {})})
+        self._client.event("tool_call", {"tool_name": name, "gate_action": "mcp_call"})
+        try:
+            r = await self._session.call_tool(name, arguments, *args, **kwargs)
+        except BaseException:
+            self._client.event("tool_result", {"tool_name": name, "success": False})
+            raise
+        self._client.event("tool_result", {"tool_name": name, "success": not _get(r, "isError", False)})
+        return r
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self._session, item)

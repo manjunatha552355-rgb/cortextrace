@@ -6,7 +6,7 @@ import { ct } from '../strings.ts';
 import { allPages, pageOf, post } from '../api.ts';
 import { useApp } from '../app-context.tsx';
 import { useAsync, useInterval } from '../hooks.ts';
-import { navigate } from '../router.ts';
+import { navigate, useParam } from '../router.ts';
 import { byUrgency, inboxKey, isMine, reasonRequired } from '../vm/approvals.ts';
 import { ApiFailure } from '../vm/errors.ts';
 import { absTime, relTime } from '../vm/format.ts';
@@ -77,9 +77,11 @@ function Detail({ a, onAsk }: { a: Approval; onAsk: () => void }) {
 
 export function Approvals() {
   const { me } = useApp();
-  const [status, setStatus] = useState<'pending' | 'decided'>('pending');
-  const [who, setWho] = useState<'mine' | 'all'>('all');
-  const [sev, setSev] = useState('');
+  const [statusP, setStatus] = useParam('status', 'pending');
+  const status: 'pending' | 'decided' = statusP === 'decided' ? 'decided' : 'pending';
+  const [whoP, setWho] = useParam('who', 'all');
+  const who: 'mine' | 'all' = whoP === 'mine' ? 'mine' : 'all';
+  const [sev, setSev] = useParam('sev');
   const q = useAsync(() => allPages(pageOf<Approval>('/v2/approvals', status === 'pending' ? { status: 'pending', ...(sev ? { severity: sev } : {}) } : { ...(sev ? { severity: sev } : {}) }), 10), [status, sev]);
   useInterval(q.reload, 30_000);
   const [sel, setSel] = useState<string | null>(null);

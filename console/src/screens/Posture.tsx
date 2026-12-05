@@ -6,7 +6,7 @@ import { ct, type ConsoleKey } from '../strings.ts';
 import { get, pageOf, post, allPages } from '../api.ts';
 import { useApp } from '../app-context.tsx';
 import { useAsync } from '../hooks.ts';
-import { navigate } from '../router.ts';
+import { navigate, useParam } from '../router.ts';
 import { can } from '../vm/permissions.ts';
 import { ApiFailure } from '../vm/errors.ts';
 import type { BrowserExtension, ChecksSummary, Vuln } from '../types.ts';
@@ -55,8 +55,9 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: (msg: 
 
 export function Vulnerabilities() {
   const { me } = useApp();
-  const [kev, setKev] = useState('');
-  const [by, setBy] = useState<'none' | 'cve' | 'device'>('none');
+  const [kev, setKev] = useParam('kev');
+  const [byP, setBy] = useParam('by', 'none');
+  const by: 'none' | 'cve' | 'device' = byP === 'cve' || byP === 'device' ? byP : 'none';
   const [importing, setImporting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [rev, setRev] = useState(0);

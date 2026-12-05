@@ -75,6 +75,25 @@ export function IncidentPage({ route, nav }: PageProps) {
     try { await invoke('session.kill', { session_id: sessionId, reason, confirm: true }); setActions((x) => [...x, { ts: Date.now(), action: 'session.kill', by: 'you', reason }]); setMsg(t('incident.killed')); }
     catch (e) { setMsg(ipcMessage(e)); }
   };
+  // Response actions the desktop can perform (item 57): block the destination and create a scoped exception, both audited with the reason.
+  // the destination is in the exfiltration detection's event payload (the detections table keeps no typed details)
+  const exfil = events.find((e) => e.event_type === 'security_detection' && typeof (e.payload as any)?.details?.destination === 'string');
+  const exfilPayload = exfil?.payload as { details: { destination: string }; evidence?: string[]; detection_id?: string } | undefined;
+  const destination = exfilPayload?.details.destination ?? null;
+  const blockDestination = async () => {
+    if (!destination) return;
+    const reason = await confirm.ask({ title: t('incident.block_title'), impact: [t('incident.block_impact', { host: destination })], reasonRequired: true, confirmLabel: t('incident.block_dest'), destructive: true });
+    if (reason == null) return;
+    try { await invoke('destination.block', { host: destination, reason }); setActions((x) => [...x, { ts: Date.now(), action: 'destination.block', by: 'you', reason }]); setMsg(t('incident.blocked', { host: destination })); }
+    catch (e) { setMsg(ipcMessage(e)); }
+  };
+  const createException = async () => {
+    if (!destination || !exfil || !exfilPayload) return;
+    const reason = await confirm.ask({ title: t('incident.exception_title'), impact: [t('incident.exception_impact', { host: destination })], reasonRequired: true, confirmLabel: t('incident.create_exception'), destructive: false });
+    if (reason == null) return;
+    try { await invoke('detection.mark_expected', { secret: exfilPayload.evidence?.[0]?.split(' ')[0] ?? 'secret', host: destination, agent_type: exfil.agent_type, detection_id: exfilPayload.detection_id ?? null, reason }); setActions((x) => [...x, { ts: Date.now(), action: 'detection.mark_expected', by: 'you', reason }]); setMsg(t('incident.excepted', { host: destination })); }
+    catch (e) { setMsg(ipcMessage(e)); }
+  };
   const addNote = () => { if (!draft.trim()) return; const n = [...notes, { ts: Date.now(), text: draft.trim() }]; setNotes(n); saveNotes(id, n); setDraft(''); };
   const exportMd = () => void saveFile(`incident-${id.slice(0, 8)}-${stamp()}.md`, incidentMarkdown({
     id, title: top.title, severity: top.severity, status, first_ts: first, last_ts: last,
@@ -123,7 +142,10 @@ export function IncidentPage({ route, nav }: PageProps) {
         <div className="grid" style={{ gap: 14, minWidth: 0 }}>
           <Card title={t('incident.response')}>
             <div className="grid" style={{ gap: 8 }}>
-              {sessionId && <button className="btn danger" onClick={() => void kill()}>{t('incident.kill')}</button>}
+              {sessionId && <button className="btn danger" data-testid="incident-kill" onClick={() => void kill()}>{t('incident.kill')}</button>}
+              {destination && <button className="btn danger" data-testid="incident-block-destination" onClick={() => void blockDestination()}>{t('incident.block_dest')}</button>}
+              {destination && <button className="btn" data-testid="incident-create-exception" onClick={() => void createException()}>{t('incident.create_exception')}</button>}
+              {sessionId && <button className="btn" data-testid="incident-open-replay" onClick={() => setTab('replay')}>{t('incident.open_replay')}</button>}
               <label className="dim" htmlFor="inc-status">{t('incident.status')}</label>
               <select id="inc-status" className="input" value={pick} onChange={(e) => setPick(e.target.value as IncidentStatus | '')}>
                 <option value="">{t('incident.change_status')}</option>{LOCAL_STATUSES.filter((s) => s !== status).map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
@@ -131,10 +153,10 @@ export function IncidentPage({ route, nav }: PageProps) {
               {pick && <>
                 <label className="dim" htmlFor="inc-res">{t('incident.resolution_note')}</label>
                 <textarea id="inc-res" className="input" rows={2} maxLength={2000} value={resolution} onChange={(e) => setResolution(e.target.value)} />
-                <button className="btn primary" disabled={!resolution.trim()} onClick={() => void changeStatus()}>{t('incident.save_status')}</button>
+                <button className="btn primary" data-testid="incident-save-status" disabled={!resolution.trim()} onClick={() => void changeStatus()}>{t('incident.save_status')}</button>
               </>}
               <div className="section-title" style={{ margin: '8px 0 0' }}>{t('incident.na_title')}</div>
-              <ul className="tight">{UNAVAILABLE.map(([n, why]) => <li key={n}><span className="dim">{t(n)}</span>: <span className="muted">{t(why)}</span></li>)}</ul>
+              <ul className="tight" data-testid="incident-unavailable">{UNAVAILABLE.map(([n, why]) => <li key={n}><span className="dim">{t(n)}</span>: <span className="muted">{t(why)}</span></li>)}</ul>
               <div className="toolbar" style={{ marginBottom: 0 }}><button className="btn sm" onClick={exportMd}>{t('incident.export_md')}</button><button className="btn sm" onClick={() => window.print()}>{t('incident.export_pdf')}</button></div>
             </div>
           </Card>

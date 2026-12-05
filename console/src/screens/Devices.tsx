@@ -7,7 +7,7 @@ import { ct, type ConsoleKey } from '../strings.ts';
 import { get, pageOf, post, allPages } from '../api.ts';
 import { useApp } from '../app-context.tsx';
 import { useAsync } from '../hooks.ts';
-import { navigate, params, useLocation } from '../router.ts';
+import { navigate, params, useLocation, useParam } from '../router.ts';
 import { can } from '../vm/permissions.ts';
 import { healthOf } from '../vm/posture.ts';
 import { ACTIONS, pathFor, typedPhrase, type ActionPlan } from '../vm/device-actions.ts';
@@ -39,9 +39,9 @@ const cols: Col<Device>[] = [
 ];
 
 export function Devices() {
-  const [status, setStatus] = useState('');
-  const [os, setOs] = useState('');
-  const [health, setHealth] = useState('');
+  const [status, setStatus] = useParam('status');
+  const [os, setOs] = useParam('os');
+  const [health, setHealth] = useParam('health');
   const loc = useLocation();
   void loc;
   return (

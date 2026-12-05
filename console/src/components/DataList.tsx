@@ -5,6 +5,8 @@ import { SearchInput } from '../../../src/renderer/ui/components.tsx';
 import { ct, type ConsoleKey } from '../strings.ts';
 import { allPages } from '../api.ts';
 import { usePaged } from '../hooks.ts';
+import { setParams, useLocation } from '../router.ts';
+import { decodeFacets, decodeSort, encodeFacets, encodeSort, readParam } from '../../../src/renderer/ui/filter-url.ts';
 import { filterRows, nextSort, searchRows, sortRows, type Facet, type Sort } from '../vm/list.ts';
 import { fileStamp, toCsv, toJson, type ExportColumn } from '../vm/format.ts';
 import type { Page, Role } from '../types.ts';
@@ -54,9 +56,15 @@ function download(name: string, mime: string, text: string) {
 
 export function DataList<T>(p: DataListProps<T>) {
   const paged = usePaged(p.load, p.getKey, p.deps);
-  const [q, setQ] = useState('');
-  const [sort, setSort] = useState<Sort | null>(null);
-  const [chosen, setChosen] = useState<Record<string, string>>({});
+  // search, sort and facet choices live in the URL (`<name>.q`, `<name>.sort`, `<name>.f.<facet>`): deep links restore them
+  const { search } = useLocation();
+  const q = readParam(search, `${p.name}.q`);
+  const sort = decodeSort(readParam(search, `${p.name}.sort`)) as Sort | null;
+  const chosen = useMemo(() => decodeFacets(search, p.name), [search, p.name]);
+  const setQ = (v: string) => setParams({ [`${p.name}.q`]: v });
+  const setSort = (f: (s: Sort | null) => Sort | null) => setParams({ [`${p.name}.sort`]: encodeSort(f(sort)) });
+  const setFacet = (id: string, v: string) => setParams(encodeFacets(p.name, { [id]: v }));
+  const clearAll = () => setParams({ [`${p.name}.q`]: null, ...Object.fromEntries(Object.keys(chosen).map((id) => [`${p.name}.f.${id}`, null])) });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<unknown>(null);
   const defs = useMemo(() => p.columns.map((c) => ({ id: c.id, sortValue: c.sort, searchValue: c.search ?? ((r: T) => String(c.exp?.(r) ?? c.sort?.(r) ?? '')) })), [p.columns]);
@@ -86,13 +94,13 @@ export function DataList<T>(p: DataListProps<T>) {
         {p.facets?.map((f) => (
           <label key={f.id} className="facet">
             <span className="facet-l">{f.label}</span>
-            <select className="input" value={chosen[f.id] ?? ''} onChange={(e) => setChosen((c) => ({ ...c, [f.id]: e.target.value }))}>
+            <select className="input" value={chosen[f.id] ?? ''} onChange={(e) => setFacet(f.id, e.target.value)}>
               <option value="">{ct('list.filter_all')}</option>
               {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
           </label>
         ))}
-        {filtered && <button className="btn ghost sm" onClick={() => { setQ(''); setChosen({}); }}>{ct('list.clear')}</button>}
+        {filtered && <button className="btn ghost sm" onClick={clearAll}>{ct('list.clear')}</button>}
         <span className="grow" />
         {p.toolbar}
         <button className="btn sm" disabled={exporting || loadingFirst} onClick={() => void doExport('csv')}>{ct('list.export_csv')}</button>
@@ -127,7 +135,7 @@ export function DataList<T>(p: DataListProps<T>) {
                 })}
               </tbody>
             </table>
-            {!shown.length && <StateView state={{ kind: 'empty', title: ct('list.no_match'), cta: { label: ct('list.clear'), onClick: () => { setQ(''); setChosen({}); } } }}>{null}</StateView>}
+            {!shown.length && <StateView state={{ kind: 'empty', title: ct('list.no_match'), cta: { label: ct('list.clear'), onClick: clearAll } }}>{null}</StateView>}
           </div>
           <div className="list-foot">
             <span className="muted" role="status">{paged.more ? ct('list.loaded', { count: paged.rows.length }) : ct('list.all_loaded', { count: paged.rows.length })}</span>

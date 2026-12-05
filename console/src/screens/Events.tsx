@@ -6,7 +6,7 @@ import { Drawer, SeverityLabel } from '../../../src/renderer/ui/components.tsx';
 import { ct } from '../strings.ts';
 import { get, pageOf, post } from '../api.ts';
 import { useAsync } from '../hooks.ts';
-import { navigate, params, useLocation } from '../router.ts';
+import { navigate, params, useLocation, useParam } from '../router.ts';
 import { RANGES, SEV_ORDER, alertLines, sevRank, summarize, type RangeId } from '../vm/events.ts';
 import { ApiFailure, classify } from '../vm/errors.ts';
 import type { AgentEvent, Page, QueryResponse, Severity } from '../types.ts';
@@ -60,13 +60,15 @@ function LiveChip() {
 export function Events() {
   const loc = useLocation();
   const sp = params(loc.search);
-  const [range, setRange] = useState<RangeId>('24h');
-  const [sev, setSev] = useState('');
-  const [agent, setAgent] = useState('');
-  const [device, setDevice] = useState('');
-  const [user, setUser] = useState('');
-  const [type, setType] = useState('');
-  const [text, setText] = useState('');
+  // every filter is a URL parameter (item 53): the page URL is the shareable view
+  const [rangeP, setRange] = useParam('range', '24h');
+  const range: RangeId = rangeP in RANGES ? (rangeP as RangeId) : '24h';
+  const [sev, setSev] = useParam('sev');
+  const [agent, setAgent] = useParam('agent');
+  const [device, setDevice] = useParam('device');
+  const [user, setUser] = useParam('user');
+  const [type, setType] = useParam('type');
+  const [text, setText] = useParam('q');
   const session = sp.get('session') ?? '';
   const [confirmLarge, setConfirmLarge] = useState(false);
   const [tooLarge, setTooLarge] = useState(false);
@@ -107,7 +109,7 @@ export function Events() {
       {tooLarge && <div className="notice notice-warn" role="alert"><p>{ct('events.too_large')}</p><button className="btn" onClick={() => setConfirmLarge(true)}>{ct('events.run_anyway')}</button></div>}
       <DataList<AgentEvent> name="events" label={ct('events.title')} columns={eventCols()} getKey={(e) => e.event_id} role="analyst"
         deps={[range, sev, agent, device, user, type, text, session, confirmLarge]} load={load} onOpen={setOpen}
-        empty={{ title: ct('events.empty.title'), cta: { label: ct('events.empty.cta'), onClick: () => { setSev(''); setAgent(''); setDevice(''); setUser(''); setType(''); setText(''); navigate('/events', true); } } }} />
+        empty={{ title: ct('events.empty.title'), cta: { label: ct('events.empty.cta'), onClick: () => navigate('/events', true) } }} />
       {detail && <EventDrawer e={detail} onClose={() => { setOpen(null); if (eventId) navigate('/events', true); }} />}
     </>
   );
@@ -117,7 +119,8 @@ export function Alerts() {
   const loc = useLocation();
   const sp = params(loc.search);
   const tab = sp.get('tab') === 'incidents' ? 'incidents' : 'alerts';
-  const [sev, setSev] = useState<Severity>(['MEDIUM', 'HIGH', 'CRITICAL'].includes(sp.get('sev') ?? '') ? (sp.get('sev') as Severity) : 'HIGH');
+  const [sevP, setSev] = useParam('sev', 'HIGH');
+  const sev = (['MEDIUM', 'HIGH', 'CRITICAL'].includes(sevP) ? sevP : 'HIGH') as Severity;
   const [open, setOpen] = useState<AgentEvent | null>(null);
   const tabs = [{ id: 'alerts' as const, label: ct('alerts.tab.alerts') }, { id: 'incidents' as const, label: ct('alerts.tab.incidents') }];
   const cols: Col<AgentEvent>[] = [
@@ -134,7 +137,7 @@ export function Alerts() {
       <TabPanel id={tab}>
         {tab === 'incidents' ? <StateView state={{ kind: 'unavailable', what: 'unavail.incidents' }}>{null}</StateView> : (
           <>
-            <Field label={ct('events.f.severity')}>{(id) => <select id={id} className="input" value={sev} onChange={(e) => setSev(e.target.value as Severity)}>{(['MEDIUM', 'HIGH', 'CRITICAL'] as const).map((s) => <option key={s} value={s}>{ct(`severity.${s}`)}</option>)}</select>}</Field>
+            <Field label={ct('events.f.severity')}>{(id) => <select id={id} className="input" value={sev} onChange={(e) => setSev(e.target.value)}>{(['MEDIUM', 'HIGH', 'CRITICAL'] as const).map((s) => <option key={s} value={s}>{ct(`severity.${s}`)}</option>)}</select>}</Field>
             <DataList<AgentEvent> name="alerts" label={ct('alerts.tab.alerts')} columns={cols} getKey={(e) => e.event_id} role="analyst" deps={[sev]}
               load={pageOf<AgentEvent>('/v2/events', { min_severity: sev, from: Date.now() - 7 * 86_400_000, limit: 100 })} onOpen={setOpen}
               empty={{ title: ct('alerts.empty.title'), cta: { label: ct('alerts.empty.cta'), onClick: () => navigate('/events') } }} />
