@@ -86,6 +86,7 @@ test('retention: with archiving off the old behaviour (delete) applies', async (
     await seed(fx, fx.tenants.a, 6, 100);
     await fx.srv.tick(fx.clock.now);
     assert.equal(await count(fx, fx.tenants.a), 0);
-    assert.equal(fx.blobs.m.size, 0);
+    // nothing is archived; the only blobs are the server's own daily backup (item 81), which has its own prefix
+    assert.deepEqual([...fx.blobs.m.keys()].filter((k) => !k.startsWith('backup/')), []);
   } finally { await fx.close(); }
 });

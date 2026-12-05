@@ -10,6 +10,7 @@ import type { BlobStore } from '../src/contracts/storage.ts';
 import type { Db } from './db.ts';
 import type { Tenancy } from './tenancy.ts';
 import { pgConfigStore } from './storage/pg-config-store.ts';
+import { notHeld } from './routes/governance.ts';
 
 const CHUNK = 5000;
 const DAY = 86_400_000;
@@ -26,10 +27,10 @@ export async function readArchive(db: Db, tenancy: Tenancy, blobs: BlobStore, te
   return gunzipSync(plain).toString('utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
-export async function archiveExpiredEvents(o: { db: Db; tenancy: Tenancy; blobs: BlobStore; tenantId: string; cutoff: number; now: number; archiveDays: number; maxChunks?: number }): Promise<ArchiveResult> {
+export async function archiveExpiredEvents(o: { db: Db; tenancy: Tenancy; blobs: BlobStore; tenantId: string; cutoff: number; now: number; archiveDays: number; maxChunks?: number; held?: { users: string[]; devices: string[] } }): Promise<ArchiveResult> {
   const out: ArchiveResult = { archived: 0, deleted: 0, failed: false, keys: [] };
   for (let i = 0; i < (o.maxChunks ?? 20); i++) {
-    const rows = await o.db.tx(o.tenantId, (q) => q<{ event_id: string; ts: number; doc: unknown }>('SELECT event_id, ts, doc FROM events WHERE ts < $1 ORDER BY ts, event_id LIMIT $2', [o.cutoff, CHUNK]));
+    const rows = await o.db.tx(o.tenantId, (q) => q<{ event_id: string; ts: number; doc: unknown }>(`SELECT event_id, ts, doc FROM events WHERE ts < $1 AND ${notHeld(3, 4)} ORDER BY ts, event_id LIMIT $2`, [o.cutoff, CHUNK, o.held?.users ?? [], o.held?.devices ?? []]));
     if (!rows.length) break;
     const first = Number(rows[0]!.ts);
     const plain = gzipSync(Buffer.from(rows.map((r) => JSON.stringify(r.doc)).join('\n') + '\n'));

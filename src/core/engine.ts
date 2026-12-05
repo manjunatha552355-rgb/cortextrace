@@ -264,6 +264,14 @@ export class Engine extends EventEmitter {
       ...opts.governance, store: this.store, cfg: () => this.cfg(), audit: this.audit, dataDir: opts.dataDir, deviceId: this.deviceId, appVersion: VERSION,
       emit: (e) => this.enqueue({ ...e, adapter_id: 'cortextrace' }),
       alert: (id, title, reason, sev) => this.raiseSystemAlert(id, title, reason, sev),
+      // item 79: the reporting manager and the managers above come from the identity connector (item 25); none known routes to IT only and flags it
+      managerOf: (userId) => {
+        const idn = this.connectors?.identity;
+        const chain: string[] = [];
+        let key = userId;
+        for (let i = 0; i < 3 && key; i++) { const m = idn?.managerOf(key); if (!m || chain.includes(m.email)) break; chain.push(m.email); key = m.email; }
+        return { manager: chain[0] ?? null, chain: chain.slice(1) };
+      },
       log: (m, d) => this.log.warn('governance', m, d), stopped: () => this.stopped,
       onStateChange: () => { if (this.stopped) return; try { this.refreshHooks(); } catch (e) { this.log.warn('integrations', 'hook refresh after consent change failed', { error: (e as Error).message }); } this.emit('consent', this.gov.consent.state()); this.refreshSensor(); },
     });

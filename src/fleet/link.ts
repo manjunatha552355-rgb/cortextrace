@@ -8,7 +8,47 @@ import type { Engine } from '../core/engine.ts';
 import { FleetClient } from './client.ts';
 import { FleetAgent } from './agent.ts';
 import type { PolicyBundle, SignedEnvelope } from '../contracts/policy.ts';
-import type { FleetCommand } from '../contracts/fleet.ts';
+import { FLEET_ROUTES, type FleetCommand } from '../contracts/fleet.ts';
+import type { FleetTransport } from '../governance/outbox.ts';
+import type { KeyVault } from '../governance/keys.ts';
+
+/**
+ * Delivery of governance records (consents, escalations, backup runs) over the mTLS channel. Before the first record the
+ * device pins its governance signing key (set once on the server; consent signatures are verified against it). A 4xx
+ * answer is permanent for that record, anything else (network, 5xx, 429) is retried by the outbox.
+ */
+export function fleetTransport(client: FleetClient, keys: Pick<KeyVault, 'publicKeyPem' | 'fingerprint' | 'pendingRotation' | 'clearRotation'>): FleetTransport {
+  const call = (op: string) => { const r = FLEET_ROUTES.find((x) => x.op === op); if (!r) throw new Error(`no such route ${op}`); return r; };
+  const fail = (op: string, status: number, body: any) => Object.assign(new Error(`${op} refused (${status}): ${body?.error?.message ?? 'unknown error'}`), { permanent: status >= 400 && status < 500 && status !== 408 && status !== 429 });
+  let pinnedFp: string | null = null;
+  const send = async (op: string, body: unknown, idem: string) => {
+    const route = FLEET_ROUTES.find((r) => r.op === op);
+    if (!route || route.path.includes('{')) throw Object.assign(new Error(`${op} is not a device route`), { permanent: true });
+    const r = await client.call(route.method.toUpperCase(), route.path, body, { idem });
+    if (r.status >= 300) throw fail(op, r.status, r.body);
+    return r.body;
+  };
+  return {
+    async call(op, body, key) {
+      const fp = keys.fingerprint();
+      if (pinnedFp !== fp) {
+        const reg = call('registerGovernanceKey');
+        const r = await client.call('POST', reg.path, { public_key_pem: keys.publicKeyPem() }, { idem: `govkey-${fp.slice(0, 32)}` });
+        if (r.status === 409) {
+          // a different key is pinned: only a rotation signed by that key replaces it (WSC-33); without the proof this stays refused
+          const proof = keys.pendingRotation();
+          if (!proof) throw fail('registerGovernanceKey', 409, r.body);
+          const rot = call('rotateGovernanceKey');
+          const rr = await client.call('POST', rot.path, proof, { idem: `govrot-${fp.slice(0, 32)}` });
+          if (rr.status >= 300) throw fail('rotateGovernanceKey', rr.status, rr.body);
+          keys.clearRotation();
+        } else if (r.status >= 300) throw fail('registerGovernanceKey', r.status, r.body);
+        pinnedFp = fp;
+      }
+      return send(op, body, key);
+    },
+  };
+}
 
 export const fleetDir = (dataDir: string) => join(dataDir, 'fleet');
 const POLL_MS = 10_000;
@@ -55,6 +95,8 @@ export function startFleetLink(engine: Engine, opts: { dir: string; version: str
     sensorState: () => engine.sensorReport(),
     readEvents: (fromTs, limit) => engine.store.queryEvents({ from: fromTs, order: 'asc', limit } as never),
   });
+  engine.gov.fleet = fleetTransport(client, engine.gov.keys);
+  engine.gov.shipExistingHolds();
   const t = setInterval(() => { if (!engine.stopped) void agent.tick().catch(() => {}); }, opts.poll_ms ?? POLL_MS);
   t.unref();
   return { agent, stop: () => clearInterval(t) };

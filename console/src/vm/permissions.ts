@@ -20,7 +20,7 @@ export const OP_ROLE: Record<string, Role> = {
   listDlpRules: 'analyst', createDlpRule: 'policy_admin', updateDlpRule: 'policy_admin', deleteDlpRule: 'policy_admin', getAppAudit: 'analyst', listDlpEvents: 'analyst', listVulnerabilities: 'analyst', importAdvisories: 'admin', getFeedStatus: 'analyst',
   listBrowserExtensions: 'analyst', setExtensionStatus: 'policy_admin', listMailVerdicts: 'analyst', getMailSummary: 'analyst', listPrivilegedMode: 'analyst', setPrivilegedMode: 'admin',
   listTenants: 'owner', createTenant: 'owner', listApiKeys: 'admin',
-  getMe: 'developer', switchTenant: 'developer',
+  verifyBackup: 'auditor', acknowledgeEscalation: 'responder', resolveEscalation: 'responder', createLegalHold: 'auditor', releaseLegalHold: 'admin', getDashboardSummary: 'executive', getMe: 'developer', switchTenant: 'developer',
 };
 export const requiredRole = (op: string): Role => OP_ROLE[op] ?? 'admin';
 /** `permissions` of GET /v2/me are operation ids; a person may call an op when it is listed. */

@@ -103,6 +103,7 @@ const policyEventId = cmdEvent.event_id;
 
   // ---- serve ----
   const listener = await fx.srv.listen();
+  await fx.srv.tick(); // the maintenance pass makes the server's daily backup and drills it (item 81), so the Backups page has a real run
   const base = `https://127.0.0.1:${listener.port}`;
   const owned = [
     { path: '/', expect: 'Posture score', label: 'home' }, { path: '/devices', expect: 'alpha-laptop', label: 'devices' },
@@ -112,7 +113,7 @@ const policyEventId = cmdEvent.event_id;
     { path: '/alerts?tab=incidents', expect: 'Not available on this server yet', label: 'incidents' },
     ...['users', 'groups', 'roles', 'bindings'].map((t) => ({ path: `/access?tab=${t}`, expect: 'Users and roles', label: `access-${t}` })),
     { path: '/tenants', expect: 'Tenants', label: 'tenants' }, { path: '/audit', expect: 'Audit log', label: 'audit' }, { path: '/onboarding', expect: 'Setup checklist', label: 'onboarding' },
-    { path: '/consent', expect: 'Not available on this server yet', label: 'consent' }, { path: '/escalations', expect: 'Not available on this server yet', label: 'escalations' }, { path: '/backups', expect: 'Not available on this server yet', label: 'backups' },
+    { path: '/consent', expect: 'No consent records', label: 'consent' }, { path: '/escalations', expect: 'Nothing escalated', label: 'escalations' }, { path: '/backups', expect: 'audit_anchors', label: 'backups' },
     { path: '/hunt', expect: 'Hunt', label: 'hunt' }, { path: '/quarantine', expect: 'bad.exe', label: 'quarantine' }, { path: '/ransomware', expect: 'evil.exe', label: 'ransomware' },
     { path: '/applications', expect: 'Applications', label: 'applications' }, { path: '/device-control', expect: 'USB storage', label: 'device-control' }, { path: '/dlp', expect: 'Data loss prevention', label: 'dlp' }, { path: '/dlp?tab=events', expect: 'Data loss prevention', label: 'dlp-events' },
     { path: '/vulnerabilities', expect: 'CVE-2024-0001', label: 'vulnerabilities' }, { path: '/extensions', expect: 'Page Reader AI', label: 'extensions' }, { path: '/checks', expect: 'Disk encryption', label: 'checks' },
@@ -120,7 +121,7 @@ const policyEventId = cmdEvent.event_id;
     ...['health', 'software', 'processes', 'network'].map((t) => ({ path: `/devices/${dev1.device_id}?tab=${t}`, expect: 'alpha-laptop', label: `device-${t}` })),
     { path: '/search?q=alpha', expect: 'Search results', label: 'search' }, { path: '/devices/nope', expect: 'not found|Something went wrong', label: 'device-missing' },
   ];
-  const owner503 = [{ status: 503, path: '/v2/(consents|escalations|backups|legal-holds|stream)' }, { status: 404, path: '/v2/devices/nope' }];
+  const owner503 = [{ status: 404, path: '/v2/devices/nope' }];
   const short = [{ path: '/', expect: 'Posture score', label: 'home' }, { path: '/devices', expect: 'alpha-laptop', label: 'devices' }, { path: '/approvals', expect: 'Agent wants to run', label: 'approvals' }, { path: '/events', expect: 'Events', label: 'events' }];
   const plan = {
     base, out, tenantA: A, tenantB: B, events: events.length, firstEventId, policyEventId, device: { id: dev1.device_id, hostname: 'alpha-laptop' },

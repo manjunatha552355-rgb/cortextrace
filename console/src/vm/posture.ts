@@ -29,17 +29,28 @@ export const healthOf = (score: number | null): 'healthy' | 'needs_attention' | 
 export const isSilent = (d: Pick<Device, 'status' | 'last_seen'>, now: number) => d.status === 'active' && (d.last_seen == null || now - d.last_seen > SILENT_AFTER_MS);
 export const isOnline = (d: Pick<Device, 'status' | 'last_seen'>, now: number) => d.status === 'active' && d.last_seen != null && now - d.last_seen <= SILENT_AFTER_MS;
 
-/** Each factor costs points up to a cap, scaled by how much of the fleet it touches; the score is 100 minus the costs. */
+/** The counts a score is made of: from the device list (computePosture) or from GET /v2/dashboard/summary (an executive cannot read the list). */
+export interface PostureCounts {
+  active: number; online: number; silent: number; isolated: number; risky: number; noBundle: number; mdmBad: number;
+  approvalsPending: number; approvalsWaiting: number; oldestApprovalAt: number | null;
+  severity24h: PostureInput['severity24h'];
+}
+
 export function computePosture(i: PostureInput): Posture {
   const active = i.devices.filter((d) => d.status === 'active');
-  const n = active.length;
-  const silent = active.filter((d) => isSilent(d, i.now)).length;
-  const online = active.filter((d) => isOnline(d, i.now)).length;
-  const risky = active.filter((d) => d.health_score != null && d.health_score < 80).length;
-  const noBundle = active.filter((d) => d.bundle_sha256 == null).length;
-  const mdmBad = active.filter((d) => d.mdm_compliant === false).length;
-  const waiting = i.approvals.filter((a) => i.now - a.created_at > WAIT_FLAG_MS).length;
-  const sev = i.severity24h ?? {};
+  return scorePosture({
+    active: active.length, silent: active.filter((d) => isSilent(d, i.now)).length, online: active.filter((d) => isOnline(d, i.now)).length,
+    isolated: i.devices.filter((d) => d.isolation_state === 'isolated').length,
+    risky: active.filter((d) => d.health_score != null && d.health_score < 80).length, noBundle: active.filter((d) => d.bundle_sha256 == null).length, mdmBad: active.filter((d) => d.mdm_compliant === false).length,
+    approvalsPending: i.approvals.length, approvalsWaiting: i.approvals.filter((a) => i.now - a.created_at > WAIT_FLAG_MS).length,
+    oldestApprovalAt: i.approvals.length ? Math.min(...i.approvals.map((a) => a.created_at)) : null, severity24h: i.severity24h,
+  });
+}
+
+/** Each factor costs points up to a cap, scaled by how much of the fleet it touches; the score is 100 minus the costs. */
+export function scorePosture(c: PostureCounts): Posture {
+  const { active: n, silent, online, risky, noBundle, mdmBad, approvalsWaiting: waiting } = c;
+  const sev = c.severity24h ?? {};
   const share = (c: number, cap: number) => (n ? Math.round(cap * (c / n) * 10) / 10 : 0);
   const all: Factor[] = [
     { id: 'silent', count: silent, cost: share(silent, 30), route: '/devices' },
@@ -53,7 +64,7 @@ export function computePosture(i: PostureInput): Posture {
   const factors = all.filter((f) => f.count > 0 && f.cost > 0).sort((a, b) => b.cost - a.cost);
   const score = n === 0 ? null : Math.max(0, Math.round(100 - factors.reduce((s, f) => s + f.cost, 0)));
   return {
-    score, band: score == null ? null : bandOf(score), factors, online, silent, active: n, isolated: i.devices.filter((d) => d.isolation_state === 'isolated').length,
-    approvalsWaiting: i.approvals.length, oldestApprovalAt: i.approvals.length ? Math.min(...i.approvals.map((a) => a.created_at)) : null,
+    score, band: score == null ? null : bandOf(score), factors, online, silent, active: n, isolated: c.isolated,
+    approvalsWaiting: c.approvalsPending, oldestApprovalAt: c.oldestApprovalAt,
   };
 }

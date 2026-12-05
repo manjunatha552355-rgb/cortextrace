@@ -15,7 +15,7 @@ import { verifySignature } from '../src/governance/keys.ts';
 import { routeEscalation, escalationMessage, wireEscalation } from '../src/governance/escalation.ts';
 import { decryptBackup } from '../src/governance/backup.ts';
 import { FileBlobStore } from '../src/storage/blobs.ts';
-import { FLEET_ROUTES, consentRecord, consentView } from '../src/contracts/fleet.ts';
+import { FLEET_ROUTES, consentRecord, consentView, escalationSchema, escalationShip, backupRun } from '../src/contracts/fleet.ts';
 import { alertMessageSchema, type AlertMessage, type NotificationChannel } from '../src/contracts/connectors.ts';
 import type { FleetTransport } from '../src/governance/outbox.ts';
 
@@ -119,10 +119,25 @@ test('item 77: every consent event creates exactly one record linked into the ch
   });
 });
 
+test('item 79: no manager known for the person routes to IT only and flags the missing data', async () => {
+  await withEngine(async (e) => {
+    managed(e);
+    e.gov.consent.give({ baseline: true }, desk());
+    const w = e.gov.consent.withdraw(['baseline'], desk());
+    const esc = e.gov.escalations.get(w.escalation_id!)!;
+    assert.deepEqual(esc.notified, ['it_security']);
+    assert.ok(esc.flags.includes('manager_missing'));
+  });
+});
+
 test('item 78: withdrawal only from the app window, rate limited, restricted mode, collection stops, escalation raised', async () => {
   const ch = stubChannel();
   await withEngine(async (e) => {
     managed(e);
+    // the reporting manager comes from the identity connector (item 25), keyed by the person's identity
+    const idn = e.store.db.prepare('INSERT INTO wse_identity_users (provider_id,idp_id,email,display_name,manager_id,groups,active,account_kind,risk_level,last_sync) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    idn.run('okta', e.gov.userId, 'alice@example.test', 'Alice', 'mgr-1', '[]', 1, 'person', null, Date.now());
+    idn.run('okta', 'mgr-1', 'bob@example.test', 'Bob', null, '[]', 1, 'person', null, Date.now());
     e.gov.consent.give({ baseline: true }, desk());
     assert.throws(() => e.gov.consent.withdraw(['baseline'], cli), /only in the desktop app/, 'a script cannot withdraw');
     const w = e.gov.consent.withdraw(['baseline'], desk(), { comment: 'private reason' });
@@ -133,7 +148,7 @@ test('item 78: withdrawal only from the app window, rate limited, restricted mod
     assert.equal((await events(e)).filter((x) => x.event_type === 'tool_call').length, 0, 'stopped at once');
     assert.equal((await e.decideAction({ kind: 'command', target: 'make', agent_type: 'sdk-agent' })).decision, 'deny', 'restricted: observe-only agents');
     const esc = e.gov.escalations.get(w.escalation_id!)!;
-    assert.deepEqual(esc.notified, ['it_security', 'reporting_manager']);
+    assert.deepEqual(esc.notified, ['it_security', 'bob@example.test']);
     await new Promise((r) => setImmediate(r));
     assert.equal(ch.sent.length, 1);
     assert.ok(!JSON.stringify(ch.sent[0]).includes('private reason'), 'the comment is never sent unless shared');
@@ -242,6 +257,12 @@ test('items 77-79: consent records ship to the fleet endpoint (stub server); off
       if (!online) { res.writeHead(503).end(); return; }
       const body = JSON.parse(s);
       got.push({ path: req.url!, key: req.headers['idempotency-key'] as string | undefined, body });
+      if (req.url === '/v2/devices/self/escalations') {
+        const { caused_by: _c, flags: _f, group_count: _g, ...wire } = escalationShip.parse(body); // what the engine ships must satisfy the contract
+        res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify(escalationSchema.parse(wire)));
+        return;
+      }
+      if (req.url === '/v2/devices/self/backups') { res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify(backupRun.parse(body))); return; }
       const rec = consentRecord.parse(body);
       res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify(consentView.parse({ ...rec, device_id: 'dev-1', audit_seq: got.length, received_at: Date.now() })));
     });
@@ -264,11 +285,14 @@ test('items 77-79: consent records ship to the fleet endpoint (stub server); off
       assert.equal(e.gov.consent.state(), 'restricted', 'applies locally at once while offline');
       await e.gov.tick();
       assert.equal(got.length, 0);
-      assert.equal(e.gov.outbox.pending(), 2);
+      assert.equal(e.gov.outbox.pending(), 4, 'two consent records, the escalation the withdrawal raised, and the backup it triggered');
       online = true;
       e.store.db.prepare('UPDATE ws_d_outbox SET next_at = 0').run();
       await e.gov.tick();
-      assert.deepEqual(got.map((g) => [g.path, g.body.status]), [['/v2/devices/self/consents', 'given'], ['/v2/devices/self/consents', 'withdrawn']]);
+      assert.deepEqual(got.filter((g) => g.path === '/v2/devices/self/consents').map((g) => [g.path, g.body.status]), [['/v2/devices/self/consents', 'given'], ['/v2/devices/self/consents', 'withdrawn']]);
+      // exactly: the escalation, the backup run, and the same run again once the next tick's restore drill verified it
+      assert.deepEqual(got.map((g) => g.path).sort(), ['/v2/devices/self/backups', '/v2/devices/self/backups', '/v2/devices/self/consents', '/v2/devices/self/consents', '/v2/devices/self/escalations']);
+      assert.deepEqual(got.filter((g) => g.path === '/v2/devices/self/backups').map((g) => g.body.verified), [false, true]);
       assert.ok(got.every((g) => /^[A-Za-z0-9_-]{16,128}$/.test(g.key ?? '')), 'Idempotency-Key per contract');
       assert.equal(e.gov.outbox.pending(), 0);
     }, { governance: { fleet: transport } });

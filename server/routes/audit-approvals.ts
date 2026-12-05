@@ -96,7 +96,7 @@ export async function escalateDue(q: Q, store: { appendAudit: (e: any) => unknow
     const won = (await q(`UPDATE approvals SET escalation_level = $2 WHERE approval_id = $1 AND status = 'pending' AND escalation_level < $2 RETURNING approval_id`, [r.approval_id, rt.level]))[0];
     if (!won) continue;
     await store.appendAudit({ actor: { type: 'system', id: 'maintenance', role: null, via: 'fleet' }, action: 'approval.escalated', category: 'protection', target: r.approval_id, subject: r.device_id, tenant_id: tenant, after: { severity: r.severity, escalation_level: rt.level, notified: rt.approvers_now } });
-    publish?.(tenant, 'approvals', { approval_id: r.approval_id, status: 'pending', escalation_level: rt.level });
+    publish?.(tenant, 'approvals', { approval_id: r.approval_id, device_id: r.device_id, status: 'pending', escalation_level: rt.level });
   }
 }
 
@@ -143,7 +143,7 @@ export function approvalHandlers(d: { tenancy: Tenancy }): Record<string, Handle
         [b.approval_id, p.device_id, doc, b.severity, now, b.expires_at]);
       const row = (await ctx.q('SELECT * FROM approvals WHERE approval_id = $1', [b.approval_id]))[0]!;
       if (row.device_id !== p.device_id) throw new ApiError(409, 'conflict', 'approval id belongs to another device');
-      ctx.app.services.publish?.(p.tenant_id, 'approvals', { approval_id: b.approval_id, severity: b.severity, status: 'pending' });
+      ctx.afterCommit(() => ctx.app.services.publish?.(p.tenant_id, 'approvals', { approval_id: b.approval_id, device_id: p.device_id, severity: b.severity, status: 'pending' }));
       return reply(202, approvalView(row, now, (await ctx.store.getSettings()).approvals));
     },
     async listApprovals(ctx) {
@@ -184,7 +184,7 @@ export function approvalHandlers(d: { tenancy: Tenancy }): Record<string, Handle
       const r = (await ctx.q('UPDATE approvals SET asked_info = $2, expires_at = expires_at + $3, paused_ms = paused_ms + $3 WHERE approval_id = $1 AND status = $4 RETURNING *', [row.approval_id, JSON.stringify(asked), ext, 'pending']))[0];
       if (!r) throw new ApiError(409, 'conflict', 'already decided');
       await ctx.audit({ action: 'approval.info_requested', category: 'protection', target: row.approval_id, subject: row.device_id });
-      ctx.app.services.publish?.(p.tenant_id, 'approvals', { approval_id: row.approval_id, status: 'pending', asked_info: true });
+      ctx.afterCommit(() => ctx.app.services.publish?.(p.tenant_id, 'approvals', { approval_id: row.approval_id, device_id: row.device_id, status: 'pending', asked_info: true }));
       return approvalView(r, now, acfg);
     },
     async delegateApproval(ctx) {
@@ -201,7 +201,7 @@ export function approvalHandlers(d: { tenancy: Tenancy }): Record<string, Handle
       const r = (await ctx.q(`UPDATE approvals SET delegated_to = $2 WHERE approval_id = $1 AND status = 'pending' RETURNING *`, [row.approval_id, JSON.stringify([...new Set([...have, to])])]))[0];
       if (!r) throw new ApiError(409, 'conflict', 'already decided');
       await ctx.audit({ action: 'approval.delegated', category: 'protection', target: row.approval_id, subject: row.device_id, reason: ctx.body.reason, after: { to, by: p.user_id } });
-      ctx.app.services.publish?.(p.tenant_id, 'approvals', { approval_id: row.approval_id, status: 'pending', delegated_to: to });
+      ctx.afterCommit(() => ctx.app.services.publish?.(p.tenant_id, 'approvals', { approval_id: row.approval_id, device_id: row.device_id, status: 'pending', delegated_to: to }));
       return approvalView(r, now, acfg);
     },
     async approvalMetrics(ctx) {

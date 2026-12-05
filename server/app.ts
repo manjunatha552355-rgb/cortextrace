@@ -26,7 +26,9 @@ export class ApiError extends Error {
 export const notFound = (what = 'not found') => new ApiError(404, 'not_found', what);
 
 export interface Req { method: string; url: string; headers: Record<string, string | undefined>; body: Buffer; client_cert_fingerprint: string | null; client_cert_authorized: boolean; remote: string }
-export interface Res { status: number; headers: Record<string, string>; body: string }
+/** `stream`: a live response (SSE). The listener writes the headers, calls it with `push` and `end`, and runs the returned function when the client goes away. */
+export type LiveStream = (push: (chunk: string) => void, end: () => void) => () => void;
+export interface Res { status: number; headers: Record<string, string>; body: string; stream?: LiveStream }
 
 export type Principal =
   | { kind: 'device'; tenant_id: string; device_id: string; fingerprint: string; id: string }
@@ -46,7 +48,9 @@ export interface Ctx {
   /** for unauthenticated routes that discover their tenant (enrolment) */
   tx<T>(tenantId: string, fn: (q: Q, store: ConfigStore) => Promise<T>): Promise<T>;
   /** set by handlers that return a non-JSON body (ndjson, redirect) */
-  raw?: { status: number; headers: Record<string, string>; body: string };
+  raw?: { status: number; headers: Record<string, string>; body: string; stream?: LiveStream };
+  /** run once the request's transaction has committed (live-feed publishes; never on rollback or idempotent replay) */
+  afterCommit(fn: () => void): void;
 }
 const REPLY = Symbol('reply');
 /** A handler result with an explicit status (otherwise the route's status applies). */
@@ -163,10 +167,11 @@ export class FleetApp {
       if (!handler) throw new ApiError(503, 'unavailable', `${route.op} is not available in this build`);
 
       await this.preflight[route.op]?.({ principal, query });
+      const committed: (() => void)[] = [];
       const run = (q: Q, tenant: string) => {
         const store = pgConfigStore(q, tenant);
         const ctx: Ctx = {
-          route, params, query, body, principal, request_id: rid, req, q, store, app: this,
+          route, params, query, body, principal, request_id: rid, req, q, store, app: this, afterCommit: (fn) => { committed.push(fn); },
           audit: async (i) => { await store.appendAudit({ actor: i.actor ?? actorOf(principal), request_id: rid, tenant_id: tenant, ...i }); },
           tx: (t, fn) => this.db.tx(t, (qq) => fn(qq, pgConfigStore(qq, t))),
         };
@@ -198,6 +203,7 @@ export class FleetApp {
         }
         return { ...shaped, replay: false, raw: ctx.raw };
       });
+      for (const fn of committed) { try { fn(); } catch { /* a broken subscriber must not fail a committed request */ } }
       if (out.raw) return { ...out.raw, headers: { 'x-request-id': rid, ...out.raw.headers } };
       return json(out.status, out.status === 204 ? null : out.body, rid, out.replay ? { 'idempotent-replay': 'true' } : {});
     } catch (e) {
