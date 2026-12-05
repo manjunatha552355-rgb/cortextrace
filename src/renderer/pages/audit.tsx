@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import type { AuditEntry, VerifyResult } from '../../core/schema.ts';
 import { invoke, useQuery, fmtDateTime, fmtAgo } from '../lib.ts';
+import { useUrlChoice, useUrlParam } from '../ui/use-url-param.ts';
 import { Card, Drawer, Empty, ipcMessage, t } from '../ui.tsx';
 
 const CATEGORIES = ['consent', 'policy', 'protection', 'privilege', 'identity', 'data_lifecycle', 'system'] as const;
@@ -30,9 +31,9 @@ export function VerifyBadge({ v }: { v: VerifyResult | null }) {
 }
 
 export function AuditPage({ route, nav }: PageProps) {
-  const [category, setCategory] = useState(route.params.category ?? '');
-  const [subject, setSubject] = useState(route.params.subject ?? '');
-  const [actor, setActor] = useState('');
+  const [category, setCategory] = useUrlParam('category');
+  const [subject, setSubject] = useUrlParam('subject');
+  const [actor, setActor] = useUrlParam('actor');
   const [pages, setPages] = useState<AuditEntry[][]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [selected, setSelected] = useState<AuditEntry | null>(null);
@@ -109,7 +110,7 @@ export function AuditPage({ route, nav }: PageProps) {
                     {entries.map((e) => (
                       <tr key={e.seq} className="clickable" tabIndex={0} aria-selected={selected?.seq === e.seq} onClick={() => setSelected(e)} onKeyDown={(k) => { if (k.key === 'Enter') setSelected(e); }}>
                         <td className="mono dim">{e.seq}</td>
-                        <td title={new Date(e.ts).toISOString()}>{fmtDateTime(e.ts)}</td>
+                        <td data-volatile="time" title={new Date(e.ts).toISOString()}>{fmtDateTime(e.ts)}</td>
                         <td>{e.actor.id}<span className="dim"> · {e.actor.type}{e.actor.via !== 'engine' ? `/${e.actor.via}` : ''}</span></td>
                         <td className="mono">{e.action}</td>
                         <td><span className="badge">{CATEGORY_LABEL[e.category] ?? e.category}</span></td>

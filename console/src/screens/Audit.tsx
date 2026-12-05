@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ct } from '../strings.ts';
 import { apiText, pageOf, post } from '../api.ts';
-import { navigate } from '../router.ts';
+import { navigate, useParam } from '../router.ts';
 import { AUDIT_CATEGORY_IDS } from '../vm/audit.ts';
 import type { AuditEntry, AuditVerify } from '../types.ts';
 import { FailureNotice, PageHeader, Time, Mono } from '../components/common.tsx';
@@ -23,10 +23,10 @@ export function auditCols(): Col<AuditEntry>[] {
 }
 
 export function Audit() {
-  const [actor, setActor] = useState('');
-  const [action, setAction] = useState('');
-  const [subject, setSubject] = useState('');
-  const [category, setCategory] = useState('');
+  const [actor, setActor] = useParam('actor');
+  const [action, setAction] = useParam('action');
+  const [subject, setSubject] = useParam('subject');
+  const [category, setCategory] = useParam('category');
   const [verify, setVerify] = useState<{ busy: boolean; result: AuditVerify | null; error: unknown }>({ busy: false, result: null, error: null });
   const [open, setOpen] = useState<AuditEntry | null>(null);
   const [exportError, setExportError] = useState<unknown>(null);

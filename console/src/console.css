@@ -194,3 +194,4 @@ fieldset.field { border: 0; padding: 0; margin: 0 0 10px; }
 fieldset.field legend { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
 @media (prefers-reduced-motion: reduce) { .skel-row { animation: none; } .sidebar { transition: none; } }
 @media print { .sidebar, .topbar { display: none; } body { overflow: visible; } }
+.metrics > summary { display: flex; align-items: center; min-height: 32px; cursor: pointer; } /* a pointer target of at least 24 px (WCAG 2.2 target size) */

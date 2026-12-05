@@ -36,7 +36,7 @@ function allowed(run, message, source) {
 async function openRun(run) {
   const ses = session.fromPartition(`e2e-${run.name}`);
   // a frameless window with a content size lets the page see a real 375 px viewport (device emulation crashes a hidden window)
-  const win = new BrowserWindow({ show: false, frame: false, useContentSize: true, minWidth: 0, minHeight: 0, width: run.width || 1280, height: run.height || 800, webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  const win = new BrowserWindow({ show: false, frame: false, useContentSize: true, minWidth: 0, minHeight: 0, width: run.width || 1280, height: run.height || 800, webPreferences: { session: ses, ...(run.freeze ? { preload: path.join(__dirname, 'e2e-console-freeze.cjs'), additionalArguments: [`--ct-fixed-now=${run.freeze}`] } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   const wc = win.webContents;
   const onConsole = (...a) => {
     const d = a[0] && a[0].message !== undefined ? a[0] : { level: a[1], message: a[2], sourceId: a[4] };
@@ -125,6 +125,23 @@ async function ownerRun() {
   await js(wc, `document.querySelector('.datalist tbody .link-btn').click()`);
   check('row opens the three-line event drawer', await waitFor(wc, `document.querySelector('.drawer') && /What happened/.test(document.querySelector('.drawer').innerText) && /Why it is risky/.test(document.querySelector('.drawer').innerText) && /What to do next/.test(document.querySelector('.drawer').innerText)`));
   await audit(run, wc, '/events?id=' + plan.firstEventId, 'What happened', 'event-drawer');
+
+  // item 53: the filters are the page URL. A deep link restores them all, typing rewrites the URL (replaceState, no history entry), and a reload keeps them.
+  await go(wc, '/events?range=7d&sev=HIGH&agent=claude-code&user=u_dev&type=gate_decision&q=curl&events.q=evil&events.sort=risk.desc');
+  const fieldVals = `JSON.stringify(['Time range', 'Minimum severity', 'Agent', 'User ID', 'Event type', 'Search text'].map((l) => __t.field(l) && __t.field(l).value))`;
+  check('events deep link restores range, severity, agent, user, type and text into the filter bar', await waitFor(wc, `${fieldVals} === JSON.stringify(['7d', 'HIGH', 'claude-code', 'u_dev', 'gate_decision', 'curl'])`, 10000), await js(wc, fieldVals));
+  await go(wc, '/events?range=7d&sev=HIGH&agent=claude-code&user=u_dev&type=gate_decision&events.q=evil&events.sort=risk.desc');
+  check('events deep link applies the filters to the rows and restores the column sort', await waitFor(wc, `document.querySelectorAll('.datalist tbody tr').length >= 1 && /curl evil/.test(document.querySelector('.datalist tbody').innerText) && document.querySelector('th[aria-sort=descending]')`, 15000), await js(wc, `document.querySelectorAll('.datalist tbody tr').length + ' rows; ' + document.getElementById('main').innerText.slice(0, 200)`));
+  const histLen = await js(wc, 'history.length');
+  await js(wc, `__t.set(__t.field('Agent'), 'codex')`);
+  check('changing a filter rewrites the URL without adding a history entry', await waitFor(wc, `new URLSearchParams(location.search).get('agent') === 'codex' && new URLSearchParams(location.search).get('sev') === 'HIGH' && history.length === ${histLen}`, 5000), await js(wc, 'location.search'));
+  await js(wc, `__t.set(__t.field('Agent'), '')`);
+  check('clearing a filter removes it from the URL and keeps the others', await waitFor(wc, `!new URLSearchParams(location.search).has('agent') && new URLSearchParams(location.search).get('events.q') === 'evil'`, 5000), await js(wc, 'location.search'));
+  await wc.reload();
+  await settle(wc);
+  check('a reload keeps the filters (the URL is the state)', await waitFor(wc, `__t.field('Minimum severity').value === 'HIGH' && document.querySelector('.datalist .search input').value === 'evil'`, 10000));
+  await go(wc, '/devices?devices.q=alpha&status=active');
+  check('a list screen restores its search and its server-side filter from the URL', await waitFor(wc, `document.querySelector('.datalist .search input').value === 'alpha' && [...document.querySelectorAll('.toolbar select')].some((s) => s.value === 'active')`, 10000));
 
   // device actions with impact dialog, mandatory reason, typed confirmation
   await go(wc, `/devices/${plan.device.id}`);
@@ -358,10 +375,51 @@ async function signInRuns() {
   o.win.destroy();
 }
 
+// Visual regression capture (item 52, started by scripts/e2e-console.mjs with CT_CONSOLE_VISUAL=1 and a fixed-clock fixture): the same screens
+// in light, dark and high contrast at 1280x800. The page clock is fixed before any page script runs, so every relative time is the same on every run.
+async function visualRuns() {
+  for (const theme of ['light', 'dark', 'high-contrast']) {
+    const run = { name: `visual-${theme}`, allowFailures: [], freeze: plan.fixedNow };
+    const { win, wc } = await openRun(run);
+    console.log(`visual run ${theme}: window open`);
+    win.show();
+    console.log(`visual run ${theme}: debugger ready`);
+    await wc.loadURL(`${plan.base}/console/#token=${plan.token}`);
+    console.log(`visual run ${theme}: loaded, settling`);
+    await settle(wc);
+    await js(wc, `localStorage.setItem('ct_console_theme', '${theme}')`);
+    for (const r of plan.routes) {
+      console.log(`visual run ${theme}: ${r.path}`);
+      if (!(await go(wc, r.path))) report.errors.push(`[${run.name}] ${r.path} never finished loading`);
+      const text = await js(wc, `document.getElementById('main').innerText`);
+      if (!new RegExp(r.expect, 'i').test(text)) report.errors.push(`[${run.name}] ${r.path}: expected /${r.expect}/ not found`);
+      await wc.insertCSS('*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }'); // insertCSS is not subject to the page's strict CSP
+      if (!(await waitFor(wc, `document.documentElement.getAttribute('data-theme') === '${theme}'`, 5000))) report.errors.push(`[${run.name}] theme ${theme} was not applied`);
+      // the page must have painted (window showing, fonts loaded, two frames drawn, the screen's content present) before the capture; a blank frame is a failed capture
+      // polled, never awaited inside the page: a window that is not drawing never runs requestAnimationFrame, and an awaited promise would hang the run
+      await js(wc, `(() => { window.__frames = 0; const tick = () => { window.__frames++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()`);
+      let painted = false;
+      for (const t0 = Date.now(); !painted && Date.now() - t0 < 20000; await sleep(100)) painted = await js(wc, `window.__frames >= 2 && document.fonts.status === 'loaded' && document.visibilityState === 'visible' && !!document.getElementById('main') && document.getElementById('main').innerText.trim().length > 0`);
+      if (!painted) report.errors.push(`[${run.name}] ${r.path} never painted`);
+      // capture only is retried (the compositor sometimes never answers); the page checks above are never retried
+      let img = null;
+      for (let attempt = 0; !img && attempt < 3; attempt++) {
+        wc.invalidate();
+        img = await Promise.race([wc.capturePage(), sleep(15000).then(() => null)]);
+        if (!img) console.warn(`visual run ${theme}: capture of ${r.path} did not settle in 15 s, retry ${attempt + 1} of 3`);
+      }
+      if (!img) { report.errors.push(`[${run.name}] ${r.path} could not be captured`); continue; }
+      fs.writeFileSync(path.join(plan.out, `${theme}-${r.label}.png`), img.toPNG());
+    }
+    win.destroy();
+  }
+}
+
 (async () => {
   try {
     fs.mkdirSync(plan.out, { recursive: true });
     await app.whenReady();
+    if (process.env.CT_CONSOLE_VISUAL) { try { await visualRuns(); } catch (e) { report.errors.push(`visual run failed: ${e && e.stack ? e.stack : e}`); } fs.writeFileSync(path.join(plan.out, 'report.json'), JSON.stringify(report, null, 2)); app.exit(0); return; }
     for (const [name, f] of [['owner', ownerRun], ['themes', themeRuns], ['tablet', () => widthRun('tablet', 820, 1100, false)], ['mobile', () => widthRun('mobile', 375, 812, true)], ['roles', roleRuns], ['signin', signInRuns]]) {
       console.log(`e2e run: ${name}`); try { await f(); } catch (e) { report.errors.push(`run ${name} failed: ${e && e.stack ? e.stack : e}`); }
     }

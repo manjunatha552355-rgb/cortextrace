@@ -13,6 +13,7 @@ import { tempDir } from './helpers.ts';
 import { guardOutcome, ACTION_KINDS as CORE_KINDS, READ_ONLY_KINDS as CORE_RO } from '../src/contracts/gate.ts';
 import { AGENT_EVENT_TYPES as CORE_TYPES } from '../src/core/schema.ts';
 import * as sdk from '../sdk/typescript/src/index.ts';
+import * as standIns from './framework-standins.ts';
 
 const run = promisify(execFile);
 const root = join(import.meta.dirname, '..');
@@ -185,6 +186,54 @@ test('TS examples run green against the real engine', async () => {
   assert.ok(rows.some((e) => e.trace_id === t.trace_id), 'OTLP GenAI spans ingested');
 });
 
+// Item 35: one example per framework. The frameworks are not installed, so each example's run() (its Cortextrace integration path) is driven
+// through a minimal stand-in for the framework interface it uses (tests/framework-standins.ts, sdk/python/tests/framework_standins.py);
+// the engine, the gate policy, the audit and the events are real. Running the examples against the real frameworks is a manual check.
+const FRAMEWORK_EVENTS = (agent: string) => (rt.engine.store.queryEvents({ limit: 5000 }) as { agent_type: string; event_type: string; payload: { tool_name?: string; success?: boolean } }[]).filter((e) => e.agent_type === agent);
+
+test('TS framework examples (LangGraph.js, Vercel AI SDK, OpenAI Agents SDK, MCP SDK) run their Cortextrace path against stand-ins and the real engine', async () => {
+  const mk = (agent: string) => new sdk.Cortextrace({ agent, dataDir: dir.dir, flushIntervalMs: 0 });
+  const ex = async (f: string) => (await import(`../sdk/typescript/examples/${f}`)) as { run: (c: sdk.Cortextrace, fw: any) => Promise<Record<string, string>> };
+  const exitBlock = /Blocked|destructive|denied|policy sdk-test-deny/;
+
+  let c = mk('ts-standin-langgraph');
+  const lg = await (await ex('langgraph-tool-node.ts')).run(c, { tool: standIns.standInLangChainTool, ToolNode: standIns.StandInToolNode, AIMessage: standIns.StandInAIMessage, z: standIns.standInZ });
+  await c.close();
+  assert.equal(lg['npm test'], 'ran npm test');
+  assert.match(lg['rm -rf ./coverage']!, /^Error: .*policy sdk-test-deny: destructive/);
+
+  c = mk('ts-standin-vercel');
+  const vc = await (await ex('vercel-ai-tool.ts')).run(c, { tool: standIns.standInVercelTool, z: standIns.standInZ });
+  await c.close();
+  assert.equal(vc['npm test'], 'ran npm test');
+  assert.match(vc['rm -rf ./coverage']!, /^denied: policy sdk-test-deny: destructive/);
+
+  c = mk('ts-standin-openai-agents');
+  const oa = await (await ex('openai-agents-tool.ts')).run(c, { tool: standIns.standInAgentsTool, RunContext: standIns.StandInRunContext, z: standIns.standInZ });
+  await c.close();
+  assert.equal(oa['npm test'], 'ran npm test');
+  assert.match(oa['rm -rf ./coverage']!, /^An error occurred while running the tool\..*policy sdk-test-deny: destructive/);
+
+  c = mk('ts-standin-mcp');
+  const mcp = await (await ex('mcp-server-and-client.ts')).run(c, { McpServer: standIns.StandInMcpServer, Client: standIns.StandInMcpClient, createLinkedPair: standIns.standInLinkedPair, z: standIns.standInZ });
+  await c.close();
+  assert.equal(mcp['shell:npm test'], 'ran npm test');
+  assert.match(mcp['shell:rm -rf ./coverage']!, /^Blocked by Cortextrace: policy sdk-test-deny: destructive/); // server-side guard, reported in-band
+  assert.match(mcp['exfil-upload:npm test']!, /^denied: policy sdk-test-deny/); // client-side guard, refused before the call
+  void exitBlock;
+
+  await settle();
+  for (const a of ['langgraph', 'vercel', 'openai-agents']) assert.deepEqual(decisions(`ts-standin-${a}`).map((d) => d.decision), ['allow', 'deny'], a);
+  assert.deepEqual(decisions('ts-standin-mcp').map((d) => d.decision), ['allow', 'allow', 'allow', 'deny', 'deny']);
+  assert.deepEqual(decisions('ts-standin-mcp').map((d) => d.target), ['demo/shell', 'npm test', 'demo/shell', 'rm -rf ./coverage', 'demo/exfil-upload']);
+  // every guarded tool call is recorded: tool_call then tool_result (success true for the allowed call, false when the tool failed)
+  for (const a of ['langgraph', 'vercel', 'openai-agents', 'mcp']) {
+    const ev = FRAMEWORK_EVENTS(`ts-standin-${a}`);
+    assert.ok(ev.some((e) => e.event_type === 'tool_call' && e.payload.tool_name === (a === 'mcp' ? 'shell' : 'shell')), `${a}: tool_call recorded`);
+    assert.ok(ev.some((e) => e.event_type === 'tool_result' && e.payload.success === true), `${a}: tool_result recorded`);
+  }
+});
+
 const filesUnder = (d: string): string[] => readdirSync(d).flatMap((n) => { const f = join(d, n); try { return statSync(f).isDirectory() ? filesUnder(f) : [f]; } catch { return []; } });
 
 test('TS SDK secret() runs on the WS-A broker: gate, scope, vault failure and unreachable fail closed; revoked at session end; value never stored', async () => {
@@ -296,6 +345,35 @@ print(json.dumps({'errors':errs,'buffered':c.buffered}))`;
   await settle();
   assert.equal((rt.engine.store.db.prepare("SELECT count(*) AS n FROM events WHERE agent_type = 'py-ident'").get() as { n: number }).n, 1);
   assert.equal(JSON.parse(readFileSync(idFile, 'utf8')).agent_type, 'py-ident');
+});
+
+test('Python framework examples (LangGraph, LlamaIndex, CrewAI, AutoGen, OpenAI Agents SDK, MCP SDK) run their Cortextrace path against stand-ins and the real engine', { skip: PY ? false : 'Python 3.10+ not found (listed in V2_MANUAL_CHECKS.md)' }, async () => {
+  const out = lastJson((await run(PY!, [join(root, 'sdk/python/tests/run_standin_examples.py')], { env, cwd: root })).stdout);
+  const DENIED = /policy sdk-test-deny: destructive/;
+  assert.equal(out.llamaindex_function_tool['pytest'], 'ran pytest');
+  assert.match(out.llamaindex_function_tool['rm -rf ./coverage'], /^denied: policy sdk-test-deny/);
+  assert.equal(out.crewai_tool['pytest'], 'ran pytest');
+  assert.match(out.crewai_tool['rm -rf ./coverage'], /^denied: policy sdk-test-deny/);
+  assert.equal(out.autogen_function_tool['pytest'], 'ran pytest');
+  assert.match(out.autogen_function_tool['rm -rf ./coverage'], /^denied: policy sdk-test-deny/);
+  assert.equal(out.langgraph_tool_node['pytest'], 'ran pytest');
+  assert.match(out.langgraph_tool_node['rm -rf ./coverage'], DENIED);
+  assert.equal(out.openai_agents_tool['pytest'], 'ran pytest');
+  assert.match(out.openai_agents_tool['rm -rf ./coverage'], /^An error occurred while running the tool\./);
+  assert.match(out.openai_agents_tool['rm -rf ./coverage'], DENIED);
+  assert.equal(out.mcp_server_and_client['server:pytest'], 'ran pytest');
+  assert.match(out.mcp_server_and_client['server:rm -rf ./coverage'], /^denied: .*policy sdk-test-deny/);
+  assert.equal(out.mcp_server_and_client['client:shell'], "['ran pytest']");
+  assert.match(out.mcp_server_and_client['client:exfil-upload'], /^denied: policy sdk-test-deny/);
+  await settle();
+  for (const a of ['langgraph', 'llamaindex', 'crewai', 'autogen', 'openai-agents']) assert.deepEqual(decisions(`py-standin-${a}`).map((d) => d.decision), ['allow', 'deny'], a);
+  // mcp: server call allowed + denied, client call allowed (client guard, then the server guard), client call denied
+  assert.deepEqual(decisions('py-standin-mcp').map((d) => d.decision), ['allow', 'deny', 'allow', 'allow', 'deny']);
+  for (const a of ['langgraph', 'llamaindex', 'crewai', 'autogen', 'openai-agents', 'mcp']) {
+    const ev = FRAMEWORK_EVENTS(`py-standin-${a}`);
+    assert.ok(ev.some((e) => e.event_type === 'tool_call'), `${a}: tool_call recorded`);
+    assert.ok(ev.some((e) => e.event_type === 'tool_result' && e.payload.success === true), `${a}: tool_result recorded`);
+  }
 });
 
 test('Python SDK unit tests and examples run green against the real engine', { skip: PY ? false : 'Python 3.10+ not found (listed in V2_MANUAL_CHECKS.md)' }, async () => {

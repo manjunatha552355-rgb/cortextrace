@@ -100,11 +100,68 @@ if (!existsSync(join(shots, '98-gate-modal.png'))) failures.push('gate modal not
   const v = audit.verify();
   if (!v.ok || v.checked < 1) failures.push(`audit chain: ok=${v.ok} entries=${v.checked} ${JSON.stringify(v.problems)}`);
   if (!existsSync(join(home, 'audit-anchors.jsonl'))) failures.push('audit-anchors.jsonl not written on shutdown');
+  // Item 57: synthetic exfiltration -> detection -> incident -> every response action, each with its audit entry.
+  const inc = report.incident ?? {};
+  if (!inc.found) failures.push(`exfiltration scenario raised no incident: ${JSON.stringify(inc)}`);
+  else {
+    if (inc.detection_type !== 'exfil_correlation') failures.push(`exfiltration detection type: ${inc.detection_type}`);
+    for (const k of ['kill', 'block', 'exception', 'replay']) if (!inc.present?.[k]) failures.push(`incident response action missing from the page: ${k}`);
+    const na = inc.present?.unavailable ?? [];
+    if (na.length !== 6 || na.some((x) => x.button || !/: .{10,}/.test(x.text))) failures.push(`actions this device cannot perform must be listed with a reason, never as buttons: ${JSON.stringify(na)}`);
+    for (const k of ['replayOpen', 'blocked', 'excepted', 'status', 'killedUi', 'sessionKilled']) if (!inc[k]) failures.push(`incident response step failed: ${k}`);
+    const want = [['egress.rule_added', (e) => e.target.includes(inc.host) && e.target.includes('deny'), 'e2e: exfiltration destination'], ['detection.marked_expected', (e) => e.target === inc.host, 'e2e: expected transfer'],
+      ['alert.acknowledged', (e) => e.links?.incident_id === inc.incident_id, 'e2e: investigating the transfer'], ['session.killed', (e) => e.target === inc.session_id, 'e2e: stop the exfiltrating session']];
+    for (const [action, match, reason] of want) {
+      const hit = audit.list({ action, limit: 500 }).entries.find((e) => match(e));
+      if (!hit) failures.push(`audit has no ${action} for the exfiltration incident`);
+      else {
+        if (hit.reason !== reason) failures.push(`audit ${action}: reason ${JSON.stringify(hit.reason)}, expected ${JSON.stringify(reason)}`);
+        if (hit.actor?.type !== 'user') failures.push(`audit ${action}: actor ${JSON.stringify(hit.actor)} is not the signed-in user`);
+      }
+    }
+  }
   console.log(`audit chain verified: ${v.checked} entries, ${audit.anchors().length} anchors`);
   store.close();
 }
 console.log(`screenshots: ${shots}`);
 lap('store and audit-chain checks done');
+
+// Item 52: visual regression. A second, data-free launch captures the key screens in light, dark and high contrast at a fixed size
+// and scale; the PNGs are compared with tests/visual/desktop/<platform>/ (tolerance in scripts/visual.ts). A diff fails the run.
+// A baseline is only written when missing and E2E_VISUAL_APPROVE_NEW=1; existing baselines are never overwritten.
+{
+  const { compareDirs, VISUAL_TOLERANCE } = await import(pathToFileURL(join(root, 'scripts/visual.ts')).href);
+  const vHome = mkdtempSync(join(tmpdir(), 'ct-e2e-visual-home-'));
+  const vOut = join(shots, 'visual-actual');
+  const vPort = 30000 + Math.floor(Math.random() * 10000);
+  // The collectors watch the real machine (processes, connections, files); with them off the store stays empty and the screens are deterministic.
+  writeFileSync(join(vHome, 'config.json'), JSON.stringify({ api: { port: vPort }, monitoring: { process: { enabled: false }, network: { enabled: false }, filesystem: { enabled: false }, otlp: { enabled: false, port: vPort + 1 } }, egress: { port: vPort + 2 }, ui: { minimize_to_tray: false } }));
+  // Agent discovery reads the real machine (home, LOCALAPPDATA, APPDATA); pointing them at an empty directory keeps the agent list empty.
+  const vAgents = mkdtempSync(join(tmpdir(), 'ct-e2e-visual-agents-'));
+  const vEnv = { ...env, CORTEXTRACE_HOME: vHome, CORTEXTRACE_AGENT_HOME: vAgents, HOME: vAgents, USERPROFILE: vAgents, APPDATA: join(vAgents, 'AppData', 'Roaming'), LOCALAPPDATA: join(vAgents, 'AppData', 'Local'), XDG_CONFIG_HOME: join(vAgents, '.config'), CORTEXTRACE_E2E_DIR: vOut, CORTEXTRACE_E2E_VISUAL: '1' };
+  const vArgs = ['--force-device-scale-factor=1', ...gpuArgs];
+  const vApp = process.env.E2E_APP ? spawn(process.env.E2E_APP, vArgs, { env: vEnv, stdio: 'inherit' }) : spawn(electron, [root, ...vArgs], { env: vEnv, stdio: 'inherit' });
+  const vExit = await Promise.race([new Promise((r) => vApp.on('exit', r)), new Promise((r) => setTimeout(() => r('timeout'), 180_000).unref())]);
+  if (vExit === 'timeout') { vApp.kill(); failures.push('visual capture launch did not finish'); }
+  else {
+    const vReport = existsSync(join(vOut, 'report.json')) ? JSON.parse(readFileSync(join(vOut, 'report.json'), 'utf8')) : null;
+    if (!vReport) failures.push('visual capture wrote no report');
+    else {
+      for (const f of vReport.visual.failed) failures.push(`visual capture: ${f}`);
+      for (const e of vReport.errors) failures.push(`visual capture renderer error: ${e}`);
+    }
+    const baselineDir = join(root, 'tests', 'visual', 'desktop', process.platform);
+    // A platform whose baselines were never adopted (fonts differ per OS) is stated loudly, not silently skipped; adopt it by committing the
+    // reviewed captures (the CI artifact's visual-actual folder) to that directory. Once the directory exists every screen is enforced.
+    if (!existsSync(baselineDir) && process.env.E2E_VISUAL_APPROVE_NEW !== '1') console.warn(`visual regression NOT enforced on ${process.platform}: no baselines in ${baselineDir} (captures are in ${vOut}; see docs/V2_MANUAL_CHECKS.md)`);
+    const r = existsSync(baselineDir) || process.env.E2E_VISUAL_APPROVE_NEW === '1'
+      ? compareDirs({ baselineDir, actualDir: vOut, diffDir: join(shots, 'visual-diff'), approveNew: process.env.E2E_VISUAL_APPROVE_NEW === '1' })
+      : { failures: [], compared: 0, written: [] };
+    failures.push(...r.failures);
+    console.log(`visual regression: ${r.compared} screenshots compared with the baselines (tolerance ${VISUAL_TOLERANCE.channel}/255 per channel, ${(VISUAL_TOLERANCE.ratio * 100).toFixed(2)} % of pixels), ${r.failures.length} failures${r.written.length ? `, ${r.written.length} new baselines written` : ''}`);
+  }
+}
+lap('visual regression done');
 if (failures.length) { console.error(failures.join('\n')); process.exit(1); }
 const slow = [...report.results].sort((x, y) => (y.ms ?? 0) - (x.ms ?? 0)).slice(0, 5).map((r) => `${r.page} ${r.ms} ms`).join(", ");
 console.log(`slowest pages to render: ${slow}`);
