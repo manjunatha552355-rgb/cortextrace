@@ -275,7 +275,9 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       await w.webContents.insertCSS('*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; scroll-behavior: auto !important; }');
       // Mask, not a skipped screen: [data-volatile] marks the one kind of text that is the wall-clock time the engine wrote a row (audit entry times).
       // The fixed page clock cannot change a stored timestamp, so that text is hidden (layout kept) and everything else on the screen is still compared.
-      await w.webContents.insertCSS('[data-volatile] { visibility: hidden !important; }');
+      // The hidden text still sized its auto-width table column, so a wider time ("10:12:55" vs "9:41:11") moved every column after
+      // it by a pixel (gate M10-wsf run 9). A fixed width, wider than any formatted time, keeps the layout independent of the clock.
+      await w.webContents.insertCSS('[data-volatile] { visibility: hidden !important; width: 220px !important; min-width: 220px !important; white-space: nowrap !important; }');
       for (const p of pages) {
         // a page that is already on screen keeps its <main>: only a different page must remount before it counts as rendered
         const here = String(await ejsv('location.hash')).replace(/^#\/?/, '');
