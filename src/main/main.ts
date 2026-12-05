@@ -43,6 +43,14 @@ function showNotification(opts: Electron.NotificationConstructorOptions, onClick
 // so it never collides with the user's running monitor.
 if (process.env.CORTEXTRACE_HOME) app.setPath('userData', join(process.env.CORTEXTRACE_HOME, 'electron'));
 
+// Test-only e2e run; packaged builds require a second explicit opt-in so a stray env var cannot trigger screenshot capture.
+const E2E = !!process.env.CORTEXTRACE_E2E_DIR && (!app.isPackaged || process.env.CORTEXTRACE_ALLOW_E2E_IN_PACKAGED === '1');
+// Windows native occlusion tracking marks a window that is covered, or on a locked or idle screen, as hidden: Chromium then
+// stops producing frames, capturePage fails with UnknownVizError and the page reports visibilityState "hidden" while the
+// window is visible and not minimized (M4-console-final gate, run 4). The e2e run captures and drives the page from the main
+// process and must not depend on what is on top of the screen, so occlusion tracking is off for e2e runs only.
+if (E2E) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 // `Cortextrace --quit` asks the running instance to quit cleanly (scripts, installers): closing the window only hides it
 // to the tray. With no instance running, --quit exits without starting one.
 const QUIT_ARG = '--quit';
@@ -173,8 +181,7 @@ function createWindow() {
     }
   });
   win.on('closed', () => { win = null; });
-  // Packaged builds require a second explicit opt-in so a stray env var cannot trigger screenshot capture.
-  if (process.env.CORTEXTRACE_E2E_DIR && (!app.isPackaged || process.env.CORTEXTRACE_ALLOW_E2E_IN_PACKAGED === '1')) runE2E(win, process.env.CORTEXTRACE_E2E_DIR).catch((e) => { console.error('e2e run failed:', e); app.exit(1); });
+  if (E2E) runE2E(win, process.env.CORTEXTRACE_E2E_DIR!).catch((e) => { console.error('e2e run failed:', e); app.exit(1); });
   if (DEV_URL) void win.loadURL(DEV_URL);
   else void win.loadFile(join(__dirname, 'renderer', 'index.html'));
 }
@@ -200,10 +207,30 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   // Window and session state, logged when a page is slow or a capture fails: names occlusion, a hidden page or a locked screen.
   const env = async () => {
     let vis = '?'; try { vis = String(await Promise.race([w.webContents.executeJavaScript('document.visibilityState'), wait(2000).then(() => 'no-answer')])); } catch { vis = 'error'; }
-    return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)}`;
+    app.getAppMetrics(); await wait(1000);
+    const m = app.getAppMetrics(); const rpid = w.webContents.getOSProcessId();
+    const cpu = (pred: (x: Electron.ProcessMetric) => boolean) => m.filter(pred).map((x) => Math.round(x.cpu.percentCPUUsage)).join('/') || '?';
+    return `visible=${w.isVisible()} minimized=${w.isMinimized()} focused=${w.isFocused()} page=${vis} idle=${powerMonitor.getSystemIdleState(60)} cpu% renderer=${cpu((x) => x.pid === rpid)} gpu=${cpu((x) => x.type === 'GPU')} main=${cpu((x) => x.type === 'Browser')}`;
   };
   // Every renderer call here is bounded: a call that never answers fails the run at once, naming the step and the window state.
-  const ejs = async (js: string, step: string) => Promise.race([w.webContents.executeJavaScript(js), wait(10_000).then(async () => { const m = `renderer did not answer within 10 s at step "${step}" ${await env()}`; progress(m); throw new Error(m); })]);
+  // Where a hung renderer is stuck: pause it through the DevTools debugger and log the top call frames.
+  const dbg = w.webContents.debugger;
+  const rendererStack = async (): Promise<string> => {
+    try { if (!dbg.isAttached()) dbg.attach('1.3'); const en = await Promise.race([dbg.sendCommand('Debugger.enable').then(() => 'ok'), wait(5000).then(() => 'timeout')]); if (en !== 'ok') return 'Debugger.enable did not answer (renderer main thread blocked)'; } catch (e) { return `debugger unavailable: ${(e as Error).message}`; }
+    const got = new Promise<string>((res) => {
+      const on = (_e: unknown, method: string, params: { callFrames: { functionName: string; url: string; location: { lineNumber: number; columnNumber: number } }[] }) => {
+        if (method !== 'Debugger.paused') return;
+        dbg.off('message', on);
+        res(params.callFrames.slice(0, 15).map((f) => `${f.functionName || '(anon)'}@${f.url.split('/').pop()}:${f.location.lineNumber + 1}:${f.location.columnNumber + 1}`).join(' <- '));
+      };
+      dbg.on('message', on);
+    });
+    try { await Promise.race([dbg.sendCommand('Debugger.pause'), wait(5000)]); } catch (e) { return `pause failed: ${(e as Error).message}`; }
+    const s = await Promise.race([got, wait(5000).then(() => 'no pause within 5 s')]);
+    void dbg.sendCommand('Debugger.resume').catch(() => undefined);
+    return s;
+  };
+  const ejs = async (js: string, step: string) => Promise.race([w.webContents.executeJavaScript(js), wait(10_000).then(async () => { const m = `renderer did not answer within 10 s at step "${step}" ${await env()}`; progress(m); progress(`renderer stack: ${await rendererStack()}`); throw new Error(m); })]);
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
   const shot = async (name: string) => {

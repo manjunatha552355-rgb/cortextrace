@@ -32,10 +32,13 @@ const exited = new Promise((r) => app.on('exit', r));
 
 // wait for API
 const base = `http://127.0.0.1:${apiPort}`;
-for (let i = 0; i < 100; i++) {
-  try { if ((await fetch(`${base}/v1/health`)).ok) break; } catch { /* not up yet */ }
-  await new Promise((r) => setTimeout(r, 200));
+let apiUp = false;
+for (let i = 0; i < 100 && !apiUp; i++) {
+  try { apiUp = (await fetch(`${base}/v1/health`)).ok; } catch { /* not up yet */ }
+  if (!apiUp) await new Promise((r) => setTimeout(r, 200));
 }
+// Say so plainly instead of failing later with a bare ECONNREFUSED from the synthetic load.
+if (!apiUp) { app.kill(); throw new Error(`local API not answering on ${base} after 20 s of app start`); }
 const { simulate, httpSink } = await import(pathToFileURL(join(root, 'src/synthetic/agent.ts')).href);
 const tokens = JSON.parse(readFileSync(join(home, 'tokens.json'), 'utf8'));
 const sent = await simulate(httpSink(base, `http://127.0.0.1:${apiPort + 1}`, tokens.ingest), { agents: 12, eventsPerMinute: 3000, suspiciousRatio: 0.05, durationSec: 6 });
