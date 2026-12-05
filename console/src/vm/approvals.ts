@@ -28,3 +28,19 @@ export function inboxKey(key: string, typing: boolean, modifier: boolean): Inbox
   }
 }
 export const isOpen = (a: Pick<Approval, 'status'>) => a.status === 'pending';
+
+/** "90 s", "12 min", "3.5 h": for medians and countdowns. */
+export function fmtDuration(ms: number | null): string {
+  if (ms == null) return '-';
+  const s = ms / 1000;
+  if (s < 90) return `${Math.round(s)} s`;
+  const m = s / 60;
+  if (m < 90) return `${Math.round(m)} min`;
+  return `${(m / 60).toFixed(1)} h`;
+}
+export type DelegateKind = 'user' | 'group' | 'role';
+export const delegateValid = (v: string) => /^[A-Za-z0-9._@:-]{1,150}$/.test(v.trim());
+/** The `to` field of POST /v2/approvals/{id}/delegate. */
+export const delegateTarget = (kind: DelegateKind, v: string) => `${kind}:${v.trim()}`;
+/** Where an approval stands in its tiers: 1-based tier and the total, from the server's escalation_level and tier_count. */
+export const tierOf = (a: Pick<import('../types.ts').Approval, 'escalation_level' | 'tier_count'>) => ({ tier: Math.min(a.escalation_level + 1, a.tier_count), of: a.tier_count });

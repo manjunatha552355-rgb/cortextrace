@@ -43,7 +43,8 @@ const intParam = (q: URLSearchParams, k: string) => {
   const v = q.get(k);
   if (v == null || v === '') return undefined;
   const n = Number(v);
-  if (!Number.isFinite(n)) throw new HttpError(400, `${k} must be a number`);
+  // integers only: a fraction in LIMIT is a SQLite datatype error (500), and a negative LIMIT means "no limit"
+  if (!Number.isSafeInteger(n) || n < 0) throw new HttpError(400, `${k} must be a non-negative integer`);
   return n;
 };
 
@@ -189,6 +190,8 @@ export const ROUTES: Route[] = [
     method: 'POST', pattern: /^\/api\/v2\/gate\/decide$/, router: 'ingest', maxBody: 64 * 1024,
     handler: async ({ engine, body, signal }) => engine.decideAction(body, signal),
   },
+  { method: 'GET', pattern: /^\/api\/v2\/approvals\/metrics$/, router: 'read', handler: ({ engine, query }) => engine.approvalMetrics(intParam(query, 'from'), intParam(query, 'to')) },
+  { method: 'GET', pattern: /^\/api\/v2\/approvals\/metrics$/, router: 'read', handler: ({ engine, query }) => engine.approvalMetrics(intParam(query, 'from'), intParam(query, 'to')) },
   { method: 'GET', pattern: /^\/api\/v2\/gate\/decisions$/, router: 'read', handler: ({ engine, query }) => engine.gate.decisions({ cursor: intParam(query, 'cursor'), limit: intParam(query, 'limit'), session_id: query.get('session_id') ?? undefined, decision: query.get('decision') ?? undefined }) },
   { method: 'GET', pattern: /^\/api\/v2\/policies$/, router: 'read', handler: ({ engine }) => engine.policies.list() },
   // ---- egress (item 15): `cortextrace run` opens a proxy session for the child it launches ----
@@ -512,7 +515,9 @@ function readBody(req: IncomingMessage, max: number, decompress?: { max: number 
     let size = 0;
     req.on('data', (c: Buffer) => {
       size += c.length;
-      if (size > max) { reject(new HttpError(413, 'payload too large')); req.destroy(); return; }
+      // Refuse without destroying the socket: destroying it here raced the 413 response and left the client with a reset instead.
+      // The error handler answers with "Connection: close", so Node closes the connection after the response and drops the rest of the upload.
+      if (size > max) { if (chunks.length) chunks.length = 0; reject(new HttpError(413, 'payload too large')); return; }
       chunks.push(c);
     });
     req.on('end', async () => {
@@ -630,6 +635,7 @@ export function createApiServer(engine: Engine, opts: ListenOptions): Server {
       if (SECURITY_STATUSES.has(status)) engine.noteRejected({ ts: Date.now(), via, method: req.method ?? '?', path: url.pathname.slice(0, 200), status, reason: message });
       engine.metrics.inc(`api.status_${status}`);
       const code = (e instanceof HttpError && e.code) || CODES[status] || 'error';
+      if (status === 413 && !res.headersSent) res.setHeader('connection', 'close');
       if (!res.headersSent) send(res, status, v2 ? { error: { code, message, request_id: requestId } } : { error: message });
     } finally {
       engine.metrics.time('api.request', performance.now() - started);

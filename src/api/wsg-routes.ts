@@ -20,7 +20,7 @@ const actor = (r: string | null) => {
   try { user = userInfo().username; } catch { /* keep default */ }
   return { actor: { type: 'user' as const, id: user, role: 'admin', via: 'cli' }, reason: r };
 };
-const int = (q: URLSearchParams, k: string) => { const v = q.get(k); if (!v) return undefined; const n = Number(v); if (!Number.isFinite(n)) throw new HttpError(400, `${k} must be a number`); return n; };
+const int = (q: URLSearchParams, k: string) => { const v = q.get(k); if (!v) return undefined; const n = Number(v); if (!Number.isSafeInteger(n) || n < 0) throw new HttpError(400, `${k} must be a non-negative integer`); return n; };
 const parse = <T extends z.ZodType>(s: T, v: unknown): z.infer<T> => { const r = s.safeParse(v ?? {}); if (!r.success) throw new HttpError(422, r.error.issues.slice(0, 3).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')); return r.data; };
 const sid = (p: string) => decodeURIComponent(p);
 

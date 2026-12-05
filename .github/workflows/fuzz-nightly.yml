@@ -1,0 +1,59 @@
+# Item 33: fuzzers run one hour per target every night, each target in its own job, with a fresh seed.
+# The same tests run in `npm test` for 1,500 iterations (fuzz.test.ts) or 600 requests (fuzz-rest.test.ts) with a fixed seed.
+# A failure uploads the crashing input (tests/fuzz*.test.ts write FUZZ_CRASH_DIR/<target>-<seed>-<iteration>.json) and fails the job;
+# rerun locally with: FUZZ_SEED=<seed> FUZZ_TARGET="<target>" FUZZ_DURATION_S=<s> node --test tests/fuzz.test.ts
+name: Fuzz (nightly)
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      duration_s:
+        description: Seconds per target (3600 = the nightly default)
+        default: '3600'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: hook payload normaliser, file: tests/fuzz.test.ts }
+          - { target: OTLP normalisers, file: tests/fuzz.test.ts }
+          - { target: 'OTLP normalisers, well-formed envelope', file: tests/fuzz.test.ts }
+          - { target: policy YAML parser, file: tests/fuzz.test.ts }
+          - { target: config schema and deepMerge, file: tests/fuzz.test.ts }
+          - { target: redaction, file: tests/fuzz.test.ts }
+          - { target: sensor frame splitter, file: tests/fuzz.test.ts }
+          - { target: REST API, file: tests/fuzz-rest.test.ts }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Fuzz for one hour
+        env:
+          FUZZ_TARGET: ${{ matrix.target }}
+          FUZZ_DURATION_S: ${{ inputs.duration_s || '3600' }}
+          FUZZ_CRASH_DIR: ${{ runner.temp }}/fuzz-crashes
+        run: |
+          # a time-based seed: different every night, printed so a failure can be replayed
+          export FUZZ_SEED=$(( $(date +%s) % 4294967296 ))
+          echo "seed $FUZZ_SEED, target '$FUZZ_TARGET', ${FUZZ_DURATION_S} s"
+          node --test "${{ matrix.file }}"
+      - name: Upload crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/fuzz-crashes
+          if-no-files-found: warn

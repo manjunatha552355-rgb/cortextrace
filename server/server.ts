@@ -19,7 +19,7 @@ import { commandHandlers } from './routes/commands.ts';
 import { sensorHandlers } from './routes/sensor.ts';
 import { syncKev, syncAdvisoryFeeds } from './feeds.ts';
 import { ingest } from './routes/ingest.ts';
-import { auditHandlers, approvalHandlers } from './routes/audit-approvals.ts';
+import { auditHandlers, approvalHandlers, escalateDue } from './routes/audit-approvals.ts';
 import { dashboardHandlers } from './routes/dashboard.ts';
 import { governanceHandlers, escalationTick, activeHolds, notHeld } from './routes/governance.ts';
 import { consentHandlers } from './routes/consent.ts';
@@ -119,8 +119,8 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         for (const c of await q(`UPDATE commands SET status = 'expired' WHERE status IN ('queued','delivering','pending_approval') AND expires_at <= $1 RETURNING command_id, type`, [now])) {
           await store.appendAudit({ actor: sys, action: 'command.expired', category: 'protection', target: c.command_id, subject: c.type, tenant_id: t });
         }
-        // half-way through its life an unanswered approval escalates one level (shown in the inbox, pushed on the stream)
-        await q(`UPDATE approvals SET escalation_level = 1 WHERE status = 'pending' AND escalation_level = 0 AND $1 >= created_at + (expires_at - created_at) / 2`, [now]);
+        // item 3: an unanswered approval moves up one tier every approvals.escalate_after_s (tiers and timing from the tenant's config)
+        await escalateDue(q, store, (await store.getSettings()).approvals, now, t, app.services.publish);
         // item 31: a device silent for more than 15 minutes is flagged once (heartbeat every 60 s); it clears when the device is seen again
         for (const d of await q(`UPDATE devices SET protection = 'degraded', protection_reason = 'silent for more than 15 minutes' WHERE status = 'active' AND protection = 'protected' AND last_seen < $1 RETURNING device_id`, [now - 15 * 60_000])) {
           await store.appendAudit({ actor: sys, action: 'device.silent', category: 'protection', target: d.device_id, subject: d.device_id, tenant_id: t, reason: 'no heartbeat for 15 minutes', after: { severity: 'HIGH' } });
