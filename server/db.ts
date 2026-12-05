@@ -250,6 +250,10 @@ CREATE TABLE sensor_extension_status (tenant_id text NOT NULL, extension_id text
 CREATE TABLE sensor_privileged_mode (tenant_id text NOT NULL, group_id text NOT NULL, enabled boolean NOT NULL, capabilities jsonb NOT NULL, notice_version text NOT NULL, updated_by text NOT NULL, updated_at bigint NOT NULL, PRIMARY KEY (tenant_id, group_id));
 ${SENSOR_TENANT_TABLES.map(rls).join('\n')}
 `,
+  // ==== item 3: delegation and the paused clock of an approval (escalation counts un-paused time only) ====
+  `
+ALTER TABLE approvals ADD COLUMN delegated_to jsonb NOT NULL DEFAULT '[]', ADD COLUMN paused_ms bigint NOT NULL DEFAULT 0;
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -269,4 +273,6 @@ ALTER TABLE signing_keys ALTER COLUMN private_sealed SET NOT NULL, DROP COLUMN I
 DELETE FROM ct_migrations WHERE id = 5;`,
   `DROP TABLE IF EXISTS ${SENSOR_TENANT_TABLES.join(', ')};
 DELETE FROM ct_migrations WHERE id = 6;`,
+  `ALTER TABLE approvals DROP COLUMN IF EXISTS delegated_to, DROP COLUMN IF EXISTS paused_ms;
+DELETE FROM ct_migrations WHERE id = 7;`,
 ];
