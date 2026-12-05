@@ -597,6 +597,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'backup.status': none, 'backup.run': none, 'backup.verify': none,
   'hold.create': z.object({ users: z.array(s).max(50).optional(), devices: z.array(s).max(50).optional(), incidents: z.array(s).max(50).optional(), reason: z.string().min(1).max(2000) }),
   'hold.release': z.object({ id: s, reason: z.string().min(1).max(2000) }),
+  'governance.rotate_key': z.object({ reason: z.string().min(1).max(2000) }),
   // ---- WS-E integrations ----
   'sensor.status': none, 'sensor.commands': none,
   'rules.list': none, 'rules.detail': z.object({ id: s }), 'coverage.attack': none,
@@ -872,6 +873,7 @@ function registerIpc() {
     'backup.verify': () => e().gov.backups.drill(asUser()),
     'hold.create': ({ reason: r, ...scope }) => e().gov.backups.createHold(scope, r, asUser(r)),
     'hold.release': ({ id, reason: r }) => { e().gov.backups.releaseHold(id, r, asUser(r)); return true; },
+    'governance.rotate_key': ({ reason: r }) => e().gov.rotateKey(asUser(r)),
     // ---- WS-E integrations: every change is audited and weakening ones need the admin role and a reason inside the engine ----
     'sensor.status': () => e().sensor.status(),
     'sensor.commands': () => e().store.db.prepare('SELECT command_id, type, issued_by, reason, received_at, status, detail FROM sensor_commands ORDER BY received_at DESC LIMIT 100').all(),

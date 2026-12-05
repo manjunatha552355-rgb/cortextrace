@@ -40,6 +40,8 @@ export class Integrations {
   readonly inventory: InventoryService;
   private timers: NodeJS.Timeout[] = [];
   private inflight = new Set<Promise<unknown>>();
+  /** names of the jobs in flight, for the shutdown log */
+  private running = new Map<Promise<unknown>, string>();
   /** Aborted by stop(): kills commands a background scan is still running, so quitting never waits for them. */
   private readonly abort = new AbortController();
 
@@ -153,8 +155,9 @@ export class Integrations {
   /** Runs fn in the background, tracked so stop() can wait for it; errors are logged, never thrown into timers. */
   track(name: string, fn: () => Promise<unknown>) {
     if (this.engine.stopped) return;
-    const p = fn().catch((e) => { if (!this.engine.stopped) this.engine.log.warn('integrations', `${name} failed`, { error: (e as Error).message }); }).finally(() => this.inflight.delete(p));
+    const p = fn().catch((e) => { if (!this.engine.stopped) this.engine.log.warn('integrations', `${name} failed`, { error: (e as Error).message }); }).finally(() => { this.inflight.delete(p); this.running.delete(p); });
     this.inflight.add(p);
+    this.running.set(p, name);
   }
 
   private every(ms: number, name: string, fn: () => Promise<unknown>) {
@@ -176,10 +179,21 @@ export class Integrations {
     this.track('identity.sync', () => this.identity.syncAll('full'));
   }
 
-  async stop() {
+  /**
+   * Shutdown waits for the background jobs, but not for ever: a job that ignores the abort signal and never settles (a peer that
+   * never answers) must not keep the engine from stopping. After `maxWaitMs` the stragglers are named in the log and left behind.
+   */
+  async stop(maxWaitMs = 10_000) {
     this.abort.abort();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
-    await Promise.allSettled([...this.inflight]);
+    let timer: NodeJS.Timeout | undefined;
+    const gaveUp = new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), maxWaitMs); timer.unref(); });
+    const r = await Promise.race([Promise.allSettled([...this.inflight]).then(() => 'done' as const), gaveUp]);
+    clearTimeout(timer);
+    if (r === 'late') {
+      this.engine.log.warn('integrations', `stopping without waiting for ${this.inflight.size} background job(s) still running after ${maxWaitMs} ms`, { jobs: [...this.running.values()] });
+      this.inflight.clear(); this.running.clear();
+    }
   }
 }

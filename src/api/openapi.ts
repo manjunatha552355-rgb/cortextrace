@@ -131,6 +131,7 @@ const V2_PATHS: Record<string, any> = {
   '/consent/history': { get: { summary: 'Own consent history (item 77): device-signed records, newest first', tags: ['read'], security: bearer, responses: ok('{items}') } },
   '/consent': { post: { summary: 'Headless only: an admin accepts the notice on behalf of a service account (control router, reason required). Desktop consent is a click in the app', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['choices', 'reason'] }), responses: { ...ok('Consent record'), 403: { description: 'Not a headless engine, not over the socket, or refused', ...json(err) } } } },
   '/consent/withdraw': { post: { summary: 'Always refused (403 consent_ui_only): withdrawal is available only in the desktop app with a person present (item 78)', tags: ['control'], security: bearer, responses: { 403: { description: 'consent_ui_only or control_not_available', ...json(err) } } } },
+  '/control/governance/rotate-key': { post: { summary: 'Replace the governance signing key (control router, headless only, reason required); the new key is signed by the old one for the fleet server', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['reason'] }), responses: ok('{fingerprint}') } },
   '/control/policies/apply': { post: { summary: 'Store gate policies (control router, headless only)', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['yaml', 'comment'] }), responses: ok('{saved, warnings}') } },
 };
 

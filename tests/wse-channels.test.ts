@@ -107,7 +107,7 @@ test('item 26: Teams posts an adaptive card and only accepts callbacks with a va
 });
 
 /** Fake SMTP server that offers (or not) STARTTLS and records the DATA section. */
-async function fakeSmtp(starttls: boolean) {
+async function fakeSmtp(starttls: boolean, mode: 'normal' | 'drop_after_tls' | 'silent' = 'normal') {
   const mails: string[] = [];
   const socks = new Set<Socket>();
   const server = netServer((sock: Socket) => {
@@ -120,7 +120,8 @@ async function fakeSmtp(starttls: boolean) {
         if (data) { const i = buf.indexOf('\r\n.\r\n'); if (i < 0) return; mails.push(buf.slice(0, i)); buf = buf.slice(i + 5); data = false; say('250 queued'); continue; }
         const i = buf.indexOf('\r\n'); if (i < 0) return;
         const line = buf.slice(0, i); buf = buf.slice(i + 2);
-        if (/^EHLO/i.test(line)) say(starttls ? '250-mail.test\r\n250-STARTTLS\r\n250 AUTH PLAIN' : '250 mail.test');
+        if (/^EHLO/i.test(line) && mode === 'drop_after_tls' && cur instanceof TLSSocket) { say('250 mail.test'); setImmediate(() => sock.destroy()); } // the connection dies between two commands
+        else if (/^EHLO/i.test(line)) say(starttls ? '250-mail.test\r\n250-STARTTLS\r\n250 AUTH PLAIN' : '250 mail.test');
         else if (/^STARTTLS/i.test(line)) { say('220 go'); cur.removeAllListeners('data'); cur = new TLSSocket(sock, { isServer: true, key: TLS_KEY, cert: TLS_CERT }); cur.on('data', onData); buf = ''; }
         else if (/^AUTH/i.test(line)) say('235 ok');
         else if (/^DATA/i.test(line)) { say('354 go'); data = true; }
@@ -128,7 +129,7 @@ async function fakeSmtp(starttls: boolean) {
         else say('250 ok');
       }
     };
-    say('220 mail.test ready');
+    if (mode !== 'silent') say('220 mail.test ready');
     sock.on('data', onData); sock.on('error', () => {});
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
@@ -154,6 +155,32 @@ test('item 26: SMTP email requires STARTTLS, authenticates, and sends severity a
     await assert.rejects(ch.deliver(msg), /does not offer STARTTLS/);
     assert.equal(plain.mails.length, 0);
   } finally { await plain.close(); }
+});
+
+/** A wait that must end: resolves to the settled value, or to 'HANG' when nothing happened within `ms`. */
+const bounded = <T>(p: Promise<T>, ms: number) => Promise.race([p.then((v) => ({ v }), (e: Error) => ({ e })), new Promise<'HANG'>((r) => setTimeout(() => r('HANG'), ms))]);
+
+test('item 26: an SMTP connection that dies between two commands fails the delivery at once instead of waiting forever', async () => {
+  // regression: the reply waiter listened for 'close' on a socket that had already closed, so nothing ever woke it
+  // (seen as a test process idle for 30 minutes on a machine under heavy load)
+  const s = await fakeSmtp(true, 'drop_after_tls');
+  try {
+    const slowCreds = async (ref: string) => { await new Promise((r) => setTimeout(r, 300)); return C(ref); }; // the connection is gone by the time AUTH is sent
+    const ch = createChannel({ type: 'email', smtp_host: 'localhost', smtp_port: s.port, starttls: true, from: 'a@acme.test', to: ['b@acme.test'], credential_ref: 'env:SMTP', rate_per_min: 30 }, { fetch: fetch as any, credentials: slowCreds as any, tls: { ca: TLS_CERT } });
+    const r = await bounded(ch.deliver(msg), 5000);
+    assert.notEqual(r, 'HANG', 'the delivery must end');
+    assert.match(String((r as { e: Error }).e?.message), /SMTP connection closed/);
+  } finally { await s.close(); }
+});
+
+test('item 26: an SMTP server that never answers is given up on within the configured bound', async () => {
+  const s = await fakeSmtp(true, 'silent');
+  try {
+    const ch = createChannel({ type: 'email', smtp_host: 'localhost', smtp_port: s.port, starttls: true, from: 'a@acme.test', to: ['b@acme.test'], credential_ref: null, rate_per_min: 30 }, { fetch: fetch as any, credentials: C, tls: { ca: TLS_CERT }, smtp_timeout_ms: 400 });
+    const r = await bounded(ch.deliver(msg), 5000);
+    assert.notEqual(r, 'HANG', 'a silent server must not hold the delivery forever');
+    assert.match(String((r as { e: Error }).e?.message), /SMTP timeout/);
+  } finally { await s.close(); }
 });
 
 const slackCfg = { type: 'slack' as const, team_id: 'T1', channel_id: 'C1', bot_token_ref: 'env:SLACK', signing_secret_ref: 'env:SLACK_SIGN', interactive: true, rate_per_min: 30 };
@@ -377,4 +404,15 @@ test('item 26: closing the ticket in Jira acknowledges the incident, acknowledgi
     assert.deepEqual(calls, ['create', 'create', 'transition']);
   });
   await v.close();
+});
+
+test('shutdown: a background integration job that never settles does not keep the engine from stopping', async () => {
+  // regression: Integrations.stop() awaited every in-flight job without a bound, so one stuck job hung engine.stop() for ever
+  await withEngine(async (e) => {
+    e.connectors.track('stuck-peer', () => new Promise<never>(() => {}));
+    const t0 = Date.now();
+    const r = await bounded(e.connectors.stop(300), 5000);
+    assert.notEqual(r, 'HANG', 'stop() must end');
+    assert.ok(Date.now() - t0 < 4000);
+  });
 });
