@@ -52,3 +52,33 @@ export function guardLangChainTool<T extends { name: string; invoke: (input: any
   const invoke = client.tool(tool.name, (input: unknown, ...rest: unknown[]) => tool.invoke(input, ...rest), action);
   return Object.assign(Object.create(Object.getPrototypeOf(tool)), tool, { invoke });
 }
+
+/**
+ * Vercel AI SDK (`ai`): a `tool({ description, inputSchema, execute })` object whose `execute` is guarded; every other field
+ * (description, schema) is kept, so the result goes straight into `generateText({ tools })`. A denial throws ActionDenied,
+ * which the AI SDK reports to the model as a tool error.
+ */
+export function guardVercelTool<T extends { execute?: (input: any, options: any) => unknown }>(client: Cortextrace, name: string, tool: T, action: (input: any) => GuardAction): T {
+  if (!tool.execute) return tool; // a tool without execute runs on the client: nothing to guard here
+  const execute = tool.execute.bind(tool);
+  return { ...tool, execute: client.tool(name, (input: unknown, options: unknown) => execute(input, options), action) };
+}
+
+/**
+ * MCP TypeScript SDK, client side: wraps `Client` from @modelcontextprotocol/sdk so `callTool({ name, arguments })` asks the gate first
+ * (kind `mcp_call`, target `<server>/<tool>`). Everything else on the client passes through. For the server side, guard the handler
+ * you give `McpServer.registerTool` with `client.tool(name, handler, action)`.
+ */
+export function guardMcpClient<C extends { callTool: (params: { name: string; arguments?: Record<string, unknown> }, ...rest: any[]) => Promise<unknown> }>(client: Cortextrace, mcp: C, server = 'mcp'): C {
+  const callTool = async (params: { name: string; arguments?: Record<string, unknown> }, ...rest: any[]) => {
+    await client.guard({ kind: 'mcp_call', target: `${server}/${params.name}`, tool_name: params.name, arguments: params.arguments ?? {} });
+    client.event('tool_call', { tool_name: params.name, gate_action: 'mcp_call' });
+    const started = Date.now();
+    try {
+      const r = await mcp.callTool(params, ...rest);
+      client.event('tool_result', { tool_name: params.name, success: !(r as { isError?: boolean } | null)?.isError }, { duration_ms: Date.now() - started });
+      return r;
+    } catch (e) { client.event('tool_result', { tool_name: params.name, success: false }, { duration_ms: Date.now() - started }); throw e; }
+  };
+  return new Proxy(mcp, { get: (t, k) => { if (k === 'callTool') return callTool; const v = Reflect.get(t, k, t); return typeof v === 'function' ? v.bind(t) : v; } });
+}

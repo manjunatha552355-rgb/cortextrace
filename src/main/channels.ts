@@ -36,7 +36,7 @@ export const CHANNELS = [
   'git.hooks_status', 'git.hooks_install', 'git.hooks_remove',
   // WS-D: consent (76 to 78), escalations (79), backups and legal holds (81)
   'consent.status', 'consent.give', 'consent.defer', 'consent.withdraw', 'consent.list', 'consent.export', 'notice.versions',
-  'escalation.list', 'escalation.ack', 'escalation.resolve', 'backup.status', 'backup.run', 'backup.verify', 'hold.create', 'hold.release',
+  'escalation.list', 'escalation.ack', 'escalation.resolve', 'backup.status', 'backup.run', 'backup.verify', 'hold.create', 'hold.release', 'governance.rotate_key',
   // WS-E: integrations (items 22 to 27, 47 to 51)
   'rules.list', 'rules.detail', 'rules.import', 'rules.enable', 'rules.remove', 'coverage.attack',
   'siem.list', 'siem.save', 'siem.remove', 'siem.test', 'siem.replay', 'siem.dlq', 'siem.retry',

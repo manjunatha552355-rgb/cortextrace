@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, useStream, fmtTimeMs, fmtAgo, fmtDateTime, fmtNum, TYPE_LABEL, SEVERITIES, agentName, seriesColor, type EventRow } from '../lib.ts';
+import { useUrlChoice, useUrlParam } from '../ui/use-url-param.ts';
 import { Card, Stat, SevBadge, AgentChip, VirtualList, EventInspector, SearchInput, Empty, Segmented, t, queryGate } from '../ui.tsx';
 import { BarList, StackedColumns } from '../charts.tsx';
 import type { Severity } from '../../core/schema.ts';
@@ -34,8 +35,8 @@ function useEvents(q: Record<string, unknown>, live: boolean) {
 
 export function TimelinePage({ route, nav, from, to }: PageProps) {
   const p = route.params;
-  const [search, setSearch] = useState(p.search ?? '');
-  const [minSev, setMinSev] = useState<Severity>('INFO');
+  const [search, setSearch] = useUrlParam('search');
+  const [minSev, setMinSev] = useUrlChoice<Severity>('sev', SEVERITIES, 'INFO');
   const [selected, setSelected] = useState<EventRow | null>(null);
   const q = {
     from: p.from ? Number(p.from) : from, to: p.to ? Number(p.to) : to, agent_type: p.agent_type, session_id: p.session_id,
@@ -87,7 +88,7 @@ export function TimelinePage({ route, nav, from, to }: PageProps) {
 
 export function ExplorerPage({ kind, route, nav, from, to }: PageProps & { kind: string }) {
   const def = EXPLORERS[kind]!;
-  const [search, setSearch] = useState(route.params.search ?? '');
+  const [search, setSearch] = useUrlParam('search');
   const [selected, setSelected] = useState<EventRow | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const q = { from, to, types: def.types, search: search || undefined, limit: 5000 };

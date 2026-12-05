@@ -256,11 +256,21 @@ export const approvalSchema = approvalForward.extend({
   device_id: id, status: z.enum(APPROVAL_STATUSES), approver: z.string().nullable(), channel: z.enum(['desktop', 'console', 'slack', 'teams', 'mobile']).nullable(),
   reason: z.string().nullable(), asked_info: z.array(z.strictObject({ question: z.string(), asked_by: z.string(), at: ms, answer: z.string().nullable() })),
   escalation_level: z.number().int().nonnegative(), created_at: ms, decided_at: ms.nullable(),
+  /** everyone who may decide right now: the tiers up to escalation_level plus delegates (owners and admins always may) */
+  approvers_now: z.array(z.string().max(200)), delegated_to: z.array(z.string().max(200)),
+  tier_count: z.number().int().positive(), next_escalation_at: ms.nullable(),
 });
 export const approvalListQuery = pageQuery.extend({ status: z.enum(APPROVAL_STATUSES).optional(), device: id.optional(), severity: z.enum(SEVERITIES).optional() });
 /** reason is required for deny and for approving HIGH or CRITICAL (server checks the approval's severity) */
 export const approvalApprove = z.strictObject({ reason: z.string().trim().max(2000).optional(), scope: z.enum(['once', 'session']).default('once') });
 export const approvalDeny = z.strictObject({ reason });
+/** to: "user:<id>" or "group:<name>" (or "role:<role>") */
+export const approvalDelegate = z.strictObject({ to: z.string().trim().regex(/^(user|group|role):[A-Za-z0-9._@:-]{1,150}$/), reason });
+export const approvalMetricsQuery = z.strictObject({ from: z.coerce.number().int().nonnegative().optional(), to: z.coerce.number().int().nonnegative().optional() });
+export const approvalMetrics = z.strictObject({
+  total: z.number().int(), pending: z.number().int(), decided_by_people: z.number().int(), median_time_to_decide_ms: z.number().nullable(), p90_time_to_decide_ms: z.number().nullable(),
+  decisions_per_approver: z.record(z.string(), z.number().int()), auto_timeouts: z.number().int(), abandoned: z.number().int(), escalated: z.number().int(),
+});
 export const approvalAskInfo = z.strictObject({ question: z.string().trim().min(1).max(1000) });
 /** Payload of a signed `approval_verdict` envelope sent back to the device that forwarded the approval. */
 export const approvalVerdictSchema = z.strictObject({
@@ -493,9 +503,11 @@ export const FLEET_ROUTES: FleetRoute[] = [
   // approvals
   { method: 'post', path: '/v2/devices/self/approvals', op: 'forwardApproval', tag: 'device-channel', summary: 'Forward a held action for routing to the console, chat and mobile', items: [3, 56], auth: ['device'], roles: [], body: approvalForward, response: approvalSchema, status: 201, ...write },
   { method: 'get', path: '/v2/approvals', op: 'listApprovals', tag: 'approvals', summary: 'Approval inbox', items: [3, 56], auth: human, roles: R.approve, query: approvalListQuery, response: page(approvalSchema) },
+  { method: 'get', path: '/v2/approvals/metrics', op: 'approvalMetrics', tag: 'approvals', summary: 'Approver metrics: median and p90 time to decide, decisions per approver, auto-timeouts, escalations', items: [3], auth: human, roles: R.read.concat(['approver']), query: approvalMetricsQuery, response: approvalMetrics },
   { method: 'get', path: '/v2/approvals/{id}', op: 'getApproval', tag: 'approvals', summary: 'One approval with context', items: [3], auth: human, roles: R.approve, response: approvalSchema },
   { method: 'post', path: '/v2/approvals/{id}/approve', op: 'approve', tag: 'approvals', summary: 'Approve (first write wins; 409 when already decided)', items: [3], auth: ['user'], roles: R.approve, body: approvalApprove, response: approvalSchema, ...write },
   { method: 'post', path: '/v2/approvals/{id}/deny', op: 'deny', tag: 'approvals', summary: 'Deny (reason required)', items: [3], auth: ['user'], roles: R.approve, body: approvalDeny, response: approvalSchema, ...write },
+  { method: 'post', path: '/v2/approvals/{id}/delegate', op: 'delegateApproval', tag: 'approvals', summary: 'Delegate an approval to a user, group or role (current approvers only; audited)', items: [3], auth: ['user'], roles: R.approve, body: approvalDelegate, response: approvalSchema, ...write },
   { method: 'post', path: '/v2/approvals/{id}/ask-info', op: 'askInfo', tag: 'approvals', summary: 'Ask the requester a question (timer pauses up to 10 minutes)', items: [3], auth: ['user'], roles: R.approve, body: approvalAskInfo, response: approvalSchema, ...write },
   { method: 'post', path: '/v2/integrations/{type}/callback', op: 'integrationCallback', tag: 'integrations', summary: 'Inbound provider callback (Slack, Teams, ticketing, canary service)', items: [3, 26, 38], auth: ['signed_callback'], roles: [], body: z.record(z.string(), z.unknown()), response: z.record(z.string(), z.unknown()), idempotency: 'optional', description: 'Verified with the provider signature (Slack v0 HMAC with a 5-minute replay window, Teams/Bot Framework JWT, HMAC for the others) and, for approvals, a single-use token bound to the approver identity. See src/contracts/connectors.ts.' },
   // backups and legal holds
@@ -506,7 +518,7 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/legal-holds/{id}/release', op: 'releaseLegalHold', tag: 'backups', summary: 'Release a hold', items: [81], auth: ['user'], roles: R.admin, body: legalHoldRelease, response: legalHold, ...write },
   // identity, tenants, keys
   { method: 'get', path: '/v2/auth/oidc/login', op: 'oidcLogin', tag: 'auth', summary: 'Start OIDC (authorization code + PKCE; no implicit flow)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ tenant: id.optional(), return_to: z.string().max(2048).optional() }), response: 'redirect' },
-  { method: 'get', path: '/v2/auth/oidc/callback', op: 'oidcCallback', tag: 'auth', summary: 'OIDC redirect URI (exact-match validation)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ code: z.string().max(4096), state: z.string().max(512) }), response: 'redirect' },
+  { method: 'get', path: '/v2/auth/oidc/callback', op: 'oidcCallback', tag: 'auth', summary: 'OIDC redirect URI (exact-match validation; accepts the extra iss and session_state parameters IdPs add, RFC 9207)', items: [19], auth: ['none'], roles: [], query: z.looseObject({ code: z.string().max(4096).optional(), state: z.string().max(512), error: z.string().max(200).optional(), iss: z.string().max(2048).optional() }), response: 'redirect' },
   { method: 'get', path: '/v2/auth/saml/login', op: 'samlLogin', tag: 'auth', summary: 'Start SAML 2.0 sign-in (SP-initiated, HTTP-POST binding)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ tenant: id.optional(), return_to: z.string().max(2048).optional() }), response: 'redirect' },
   { method: 'post', path: '/v2/auth/saml/acs', op: 'samlAcs', tag: 'auth', summary: 'SAML assertion consumer service (signed assertion required; replay refused)', items: [19], auth: ['none'], roles: [], body: samlAcsForm, form: true, response: 'redirect', idempotency: 'optional' },
   { method: 'post', path: '/v2/auth/switch-tenant', op: 'switchTenant', tag: 'auth', summary: 'Tenant switcher token exchange (audited in both tenants)', items: [20], auth: ['user'], roles: ROLES.slice(), body: switchTenant, response: tokenResponse, idempotency: 'optional' },

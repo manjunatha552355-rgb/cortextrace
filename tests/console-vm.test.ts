@@ -269,3 +269,78 @@ test('console constants stay equal to the contract: roles, audit categories, a11
   assert.equal(ratio([255, 255, 255], [255, 255, 255]), 1);
   assert.ok(Math.abs(ratio([119, 119, 119], [255, 255, 255]) - 4.48) < 0.02, 'the classic #777 on white is just below AA');
 });
+
+test('approvals inbox: tier text, durations and the delegate target (item 3)', async () => {
+  const { fmtDuration, tierOf, delegateTarget, delegateValid } = await import('../console/src/vm/approvals.ts');
+  assert.deepEqual([null, 45_000, 600_000, 3 * 3600_000 + 1800_000].map(fmtDuration), ['-', '45 s', '10 min', '3.5 h']);
+  assert.deepEqual(tierOf({ escalation_level: 0, tier_count: 3 }), { tier: 1, of: 3 });
+  assert.deepEqual(tierOf({ escalation_level: 2, tier_count: 3 }), { tier: 3, of: 3 });
+  assert.deepEqual(tierOf({ escalation_level: 9, tier_count: 3 }), { tier: 3, of: 3 }, 'never past the last tier');
+  assert.equal(delegateTarget('group', ' secops '), 'group:secops');
+  assert.equal(delegateValid(''), false);
+  assert.equal(delegateValid('bad name'), false);
+  assert.equal(delegateValid('dee@example.test'), true);
+});
+
+// ---- item 53: filters become a shareable URL and restore from it (round trip) ----
+import { decodeFacets, decodeSort, encodeFacets, encodeSort, hashQuery, hashWith, mergeParams, readChoice, readParam } from '../src/renderer/ui/filter-url.ts';
+
+test('filter URL: write then read returns every filter; defaults stay out of the URL', () => {
+  const filters = { range: '7d', sev: 'HIGH', agent: 'claude-code', device: 'd-1', user: 'a b&c=d', type: 'gate_decision', q: 'curl | sh /é' };
+  const q = mergeParams('', filters);
+  for (const [k, v] of Object.entries(filters)) assert.equal(readParam(q, k), v, k);
+  // clearing one filter removes only that key; an empty value is the default and is not written
+  const cleared = mergeParams(q, { sev: '', agent: null });
+  assert.equal(readParam(cleared, 'sev', 'none'), 'none');
+  assert.equal(readParam(cleared, 'device'), 'd-1');
+  assert.equal(mergeParams('', { sev: '', q: undefined }), '');
+});
+
+test('filter URL: a hand-edited value outside the allowed set falls back to the default', () => {
+  assert.equal(readChoice('sev=HIGH', 'sev', ['INFO', 'HIGH'] as const, 'INFO'), 'HIGH');
+  assert.equal(readChoice('sev=bogus', 'sev', ['INFO', 'HIGH'] as const, 'INFO'), 'INFO');
+  assert.equal(readChoice('', 'sev', ['INFO', 'HIGH'] as const, 'INFO'), 'INFO');
+});
+
+test('filter URL: list search, sort and facets round trip, namespaced per list', () => {
+  const sort = { column: 'risk', dir: 'desc' as const };
+  const q = mergeParams(mergeParams(mergeParams('', { 'devices.q': 'alpha laptop', 'devices.sort': encodeSort(sort) }), encodeFacets('devices', { status: 'active', os: '' })), { 'audit.q': 'other list' });
+  assert.deepEqual(decodeSort(readParam(q, 'devices.sort')), sort);
+  assert.equal(readParam(q, 'devices.q'), 'alpha laptop');
+  assert.deepEqual(decodeFacets(q, 'devices'), { status: 'active' });
+  assert.deepEqual(decodeFacets(q, 'audit'), {});
+  assert.equal(readParam(q, 'audit.q'), 'other list');
+  assert.equal(decodeSort('nonsense'), null);
+  assert.deepEqual(decodeSort('a.b.asc'), { column: 'a.b', dir: 'asc' });
+  assert.equal(encodeSort(null), null);
+});
+
+test('filter URL: desktop hash URLs keep the page and unrelated params', () => {
+  const h = hashWith('#/sessions?agent_type=codex', { search: 'x y', active: '1' });
+  assert.ok(h.startsWith('#/sessions?'));
+  assert.equal(readParam(hashQuery(h), 'agent_type'), 'codex');
+  assert.equal(readParam(hashQuery(h), 'search'), 'x y');
+  assert.equal(hashWith(h, { search: null, active: null, agent_type: null }), '#/sessions');
+});
+
+test('filter URL: console setParams writes the page URL and a fresh read restores it (deep link)', async () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { window: g.window, location: g.location, history: g.history };
+  const loc = { pathname: '/console/events', search: '' };
+  const fireNav: Array<unknown> = [];
+  g.window = { dispatchEvent: (e: unknown) => fireNav.push(e), addEventListener() {}, removeEventListener() {} };
+  g.Event = class { type: string; constructor(type: string) { this.type = type; } };
+  g.location = loc;
+  g.history = { replaceState: (_s: unknown, _t: string, url: string) => { const u = new URL(url, 'https://x'); loc.pathname = u.pathname; loc.search = u.search; }, pushState() { throw new Error('filters must not push history entries'); } };
+  try {
+    const { setParams, BASE } = await import('../console/src/router.ts');
+    setParams({ sev: 'HIGH', agent: 'claude-code', q: 'rm -rf' });
+    assert.equal(loc.pathname, `${BASE}/events`);
+    assert.equal(readParam(loc.search, 'sev'), 'HIGH');
+    assert.equal(readParam(loc.search, 'q'), 'rm -rf');
+    setParams({ sev: null });
+    assert.equal(readParam(loc.search, 'sev', 'all'), 'all');
+    assert.equal(readParam(loc.search, 'agent'), 'claude-code');
+    assert.ok(fireNav.length >= 2, 'subscribers are told so the screen re-reads the URL');
+  } finally { g.window = saved.window; g.location = saved.location; g.history = saved.history; delete g.Event; }
+});

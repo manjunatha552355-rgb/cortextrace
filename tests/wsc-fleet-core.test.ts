@@ -129,7 +129,7 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
       promotePolicy: { id: 'pb', body: { comment: 'c' } }, rollbackPolicy: { id: 'pb', body: { version: 1, comment: 'c' } },
       rolloutBundle: { id: bundle.body.bundle_id, body: stages }, rollbackBundle: { id: bundle.body.bundle_id, body: { reason: 'r' } }, getBundleStatus: { id: bundle.body.bundle_id },
       getCommand: { id: cmd.body.command_id }, listCommandResults: { id: cmd.body.command_id }, approveCommand: { id: cmd.body.command_id, body: { reason: 'ok' } }, cancelCommand: { id: cmd.body.command_id, body: { reason: 'r' } },
-      getEvent: { id: ev.event_id }, getApproval: { id: 'ap1' }, approve: { id: 'ap1', body: { reason: 'ok' } }, deny: { id: 'ap1', body: { reason: 'no' } }, askInfo: { id: 'ap1', body: { question: 'why?' } },
+      getEvent: { id: ev.event_id }, getApproval: { id: 'ap1' }, approve: { id: 'ap1', body: { reason: 'ok' } }, deny: { id: 'ap1', body: { reason: 'no' } }, askInfo: { id: 'ap1', body: { question: 'why?' } }, delegateApproval: { id: 'ap1', body: { to: 'group:secops', reason: 'on call' } },
       revokeApiKey: { id: key.body.key_id, body: { reason: 'r' } }, deleteRoleBinding: { id: bind.body.binding_id },
       acknowledgeEscalation: { id: 'esc_b', body: {} }, resolveEscalation: { id: 'esc_b', body: { resolution: 'other', note: 'n' } }, releaseLegalHold: { id: holdB.body.hold_id, body: { reason: 'r' } },
       getDeviceSensor: { id: bDev.device_id }, listDeviceChecks: { id: bDev.device_id }, getDeviceProcesses: { id: bDev.device_id }, killDeviceProcess: { id: bDev.device_id, body: { reason: 'r' } },

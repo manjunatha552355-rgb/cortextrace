@@ -73,6 +73,7 @@ const V2_PATHS: Record<string, any> = {
       requestBody: json({ type: 'object', required: ['kind', 'target', 'agent_type'] }), responses: ok('GateResult {decision: allow|deny|ask, would_decision, decided_by, rule_ids, policy_ids, reason, latency_ms}'),
     },
   },
+  '/approvals/metrics': { get: { summary: 'Approver metrics: median and p90 time to decide, decisions per approver, auto-timeouts, escalations (item 3)', tags: ['read'], security: bearer, parameters: [q('from', 'integer', 'epoch ms'), q('to', 'integer', 'epoch ms')], responses: ok('Metrics') } },
   '/gate/decisions': { get: { summary: 'Gate decision history', tags: ['read'], security: bearer, parameters: [q('cursor', 'integer', 'epoch ms of the last item'), q('limit', 'integer', 'max 500'), q('session_id', 'string', ''), q('decision', 'string', 'allow|ask|deny')], responses: ok('{items, next_cursor}') } },
   '/policies': { get: { summary: 'Gate policies (read only; writes go through the desktop app or the headless control socket)', tags: ['read'], security: bearer, responses: ok('Policies', { type: 'array' }) } },
   '/sdk/register': { post: { summary: 'Give a custom SDK agent a workload identity: an Ed25519 key pair; the private key is returned once. Built-in agent types are refused, a second registration is refused', tags: ['ingest'], security: bearer, requestBody: json({ type: 'object', required: ['agent_type'] }), responses: ok('{public_key, private_key} (base64 DER)') } },
@@ -131,6 +132,7 @@ const V2_PATHS: Record<string, any> = {
   '/consent/history': { get: { summary: 'Own consent history (item 77): device-signed records, newest first', tags: ['read'], security: bearer, responses: ok('{items}') } },
   '/consent': { post: { summary: 'Headless only: an admin accepts the notice on behalf of a service account (control router, reason required). Desktop consent is a click in the app', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['choices', 'reason'] }), responses: { ...ok('Consent record'), 403: { description: 'Not a headless engine, not over the socket, or refused', ...json(err) } } } },
   '/consent/withdraw': { post: { summary: 'Always refused (403 consent_ui_only): withdrawal is available only in the desktop app with a person present (item 78)', tags: ['control'], security: bearer, responses: { 403: { description: 'consent_ui_only or control_not_available', ...json(err) } } } },
+  '/control/governance/rotate-key': { post: { summary: 'Replace the governance signing key (control router, headless only, reason required); the new key is signed by the old one for the fleet server', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['reason'] }), responses: ok('{fingerprint}') } },
   '/control/policies/apply': { post: { summary: 'Store gate policies (control router, headless only)', tags: ['control'], security: bearer, requestBody: json({ type: 'object', required: ['yaml', 'comment'] }), responses: ok('{saved, warnings}') } },
 };
 

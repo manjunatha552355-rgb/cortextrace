@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
+import { useUrlChoice, useUrlParam } from '../ui/use-url-param.ts';
 import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t, queryGate } from '../ui.tsx';
 import { KillControls } from './gate.tsx';
 import { SessionExtras } from './advanced.tsx';
@@ -147,9 +148,11 @@ function AgentDrawer({ agent, ident, roots, onClose, nav }: { agent: any; ident:
 }
 
 export function SessionsPage({ nav, from, route }: PageProps) {
-  const [activeOnly, setActiveOnly] = useState(false);
-  const [search, setSearch] = useState('');
-  const [sort, setSort] = useState<'activity' | 'risk' | 'events'>('activity');
+  const [activeP, setActiveP] = useUrlParam('active');
+  const activeOnly = activeP === '1';
+  const setActiveOnly = (v: boolean) => setActiveP(v ? '1' : '');
+  const [search, setSearch] = useUrlParam('search');
+  const [sort, setSort] = useUrlChoice<'activity' | 'risk' | 'events'>('sort', ['activity', 'risk', 'events'], 'activity');
   const { data } = useQuery<any[]>('sessions', { active_since: from, limit: 2000 }, { interval: 5000 });
   const rows = useMemo(() => {
     const q = search.toLowerCase();

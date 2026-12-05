@@ -7,7 +7,7 @@ import { ct, type ConsoleKey } from '../strings.ts';
 import { api, get, pageOf, post } from '../api.ts';
 import { useApp } from '../app-context.tsx';
 import { useAsync } from '../hooks.ts';
-import { navigate } from '../router.ts';
+import { navigate, useParam } from '../router.ts';
 import { can } from '../vm/permissions.ts';
 import { ApiFailure } from '../vm/errors.ts';
 import type { AppAudit, AppRule, DeviceControlRule, DlpEvent, DlpRule } from '../types.ts';
@@ -198,9 +198,11 @@ const eventCols: Col<DlpEvent>[] = [
 ];
 
 export function Dlp() {
-  const [tab, setTab] = useState<'rules' | 'events'>('rules');
-  const [channel, setChannel] = useState('');
-  const [action, setAction] = useState('');
+  const [tabP, setTabP] = useParam('tab', 'rules');
+  const tab: 'rules' | 'events' = tabP === 'events' ? 'events' : 'rules';
+  const setTab = (t: 'rules' | 'events') => setTabP(t);
+  const [channel, setChannel] = useParam('channel');
+  const [action, setAction] = useParam('action');
   const cols: Col<AnyRule>[] = [
     { id: 'channels', header: ct('ep.dlp.col.channels'), cell: (r) => (r as DlpRule).channels.map((c) => ct(`ep.dlp.ch.${c}` as ConsoleKey)).join(', '), exp: (r) => (r as DlpRule).channels.join(' ') },
     { id: 'classes', header: ct('ep.dlp.col.classes'), cell: (r) => (r as DlpRule).classifications.map((c) => ct(`ep.dlp.cl.${c}` as ConsoleKey)).join(', '), exp: (r) => (r as DlpRule).classifications.join(' ') },

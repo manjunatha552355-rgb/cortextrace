@@ -5,11 +5,11 @@
 //  - the Kubernetes admission review logic (label pods running known agents, deny blocked images and MCP servers);
 //  - the Docker event parser used by the host watcher.
 // No long-lived ingest keys exist anywhere in this flow.
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Engine } from '../core/engine.ts';
-import { b64url, json, verifyJwtRS256, type Fetch } from './net.ts';
+import { b64url, json, safeEqual, verifyJwtRS256, type Fetch } from './net.ts';
 
 export type CiProvider = 'github' | 'gitlab' | 'generic';
 export interface CiIdentity { provider: CiProvider; repo: string | null; run_id: string | null; job_url: string | null; workload_id: string }
@@ -68,9 +68,9 @@ export function issueIngestToken(secret: Buffer | string, w: Workload, ttlS: num
 export function verifyIngestToken(secret: Buffer | string, token: string, now = Date.now()): (Workload & { exp: number }) | null {
   const [v, p, sig] = token.split('.');
   if (v !== 'ct1' || !p || !sig) return null;
-  const want = createHmac('sha256', secret).update(p).digest();
-  const got = Buffer.from(sig, 'base64url');
-  if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+  // Compare the canonical base64url text, not decoded bytes: the decoder ignores the unused low bits of the last character,
+  // so several strings decode to one signature and an altered token could still verify (one in 1024 for a 2-char edit).
+  if (!safeEqual(sig, createHmac('sha256', secret).update(p).digest('base64url'))) return null;
   try { const c = JSON.parse(Buffer.from(p, 'base64url').toString('utf8')); return typeof c.exp === 'number' && c.exp * 1000 > now ? c : null; } catch { return null; }
 }
 
