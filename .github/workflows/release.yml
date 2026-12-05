@@ -5,9 +5,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
-  id-token: write      # keyless Sigstore signing and artifact attestations (free)
-  attestations: write
+  contents: read
 
 jobs:
   package:
@@ -73,8 +71,12 @@ jobs:
             release/*.rpm
             release/SHA256SUMS-*.txt
 
-  publish:
-    needs: package
+  # Item 32. Every file in the release (installers, checksum lists, SBOMs) is signed (cosign keyless: the signature is tied to
+  # this workflow's GitHub OIDC identity, so there is no signing key and no secret), covered by SLSA provenance, and the release is
+  # published only after scripts/verify-release.ts plus cosign and slsa-verifier accept all of it. Platform code signing
+  # (Authenticode, notarisation) is the optional step in `package` above and is checked by hand: docs/V2_MANUAL_CHECKS.md.
+  sbom:
+    name: SBOM (CycloneDX and SPDX)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -82,26 +84,112 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - run: npm ci
+      - run: npm run sbom
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: |
+            sbom.cdx.json
+            sbom.spdx.json
+
+  hash:
+    name: Subjects for provenance
+    needs: [package, sbom]
+    runs-on: ubuntu-latest
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
+    steps:
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
-      # Free supply-chain evidence: CycloneDX SBOM, GitHub artifact attestations (SLSA provenance) and keyless Sigstore
-      # signatures. None of these needs a paid certificate or an account beyond GitHub.
-      - name: SBOM (CycloneDX)
-        run: |
-          npm ci --ignore-scripts
-          npm sbom --sbom-format cyclonedx > artifacts/sbom.cdx.json
-      - uses: actions/attest-build-provenance@v3
+      - id: hash
+        working-directory: artifacts
+        run: echo "hashes=$(sha256sum * | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+  provenance:
+    name: SLSA provenance
+    needs: hash
+    permissions:
+      actions: read
+      id-token: write
+      contents: write
+    # Must be the tag, not a commit SHA: the SLSA verifier matches the builder identity (this workflow at refs/tags/v2.1.0) and
+    # slsa-github-generator refuses SHA references. v2.1.0 is the latest non-prerelease (f7dd8c54c2067bafc12ca7a55595d5ee9b75204a).
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
+    with:
+      base64-subjects: ${{ needs.hash.outputs.hashes }}
+      provenance-name: cortextrace.intoto.jsonl
+
+  sign:
+    name: Sign with cosign (keyless)
+    needs: [package, sbom]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
         with:
-          subject-path: 'artifacts/*'
-      - uses: sigstore/cosign-installer@v3
-      - name: Keyless Sigstore signatures
+          path: artifacts
+          merge-multiple: true
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - name: Sign every file
+        working-directory: artifacts
         run: |
-          for f in artifacts/*; do
-            case "$f" in *.sigstore.json) continue;; esac
+          for f in *; do
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
           done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signatures
+          path: artifacts/*.sigstore.json
+
+  publish:
+    name: Verify and publish
+    needs: [package, sbom, sign, provenance]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write      # GitHub artifact attestation (free, keyless)
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.provenance.outputs.provenance-name }}
+          path: artifacts
+      # The gate: fails the release if any file lacks a signature, an SBOM is missing or malformed, or provenance does not name a file with its real digest.
+      - name: Every artefact has signature, SBOM and provenance
+        run: node scripts/verify-release.ts artifacts
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
+      - name: Verify signatures and provenance cryptographically
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          for sig in *.sigstore.json; do
+            f="${sig%.sigstore.json}"
+            cosign verify-blob --bundle "$sig"               --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/release\.yml@refs/tags/"               --certificate-oidc-issuer https://token.actions.githubusercontent.com "$f"
+          done
+          for f in $(ls | grep -v -e '\.sigstore\.json$' -e '\.intoto\.jsonl$'); do
+            slsa-verifier verify-artifact "$f" --provenance-path cortextrace.intoto.jsonl               --source-uri "github.com/${GITHUB_REPOSITORY}" --source-tag "$GITHUB_REF_NAME"
+          done
+      # GitHub artifact attestations as well, so `gh attestation verify <file> --repo <owner>/<repo>` works without cosign.
+      - name: Attestation subjects (the release files, not their signatures or provenance)
+        working-directory: artifacts
+        run: sha256sum $(ls | grep -v -e '\.sigstore\.json$' -e '\.intoto\.jsonl$') > ../attest-subjects.sha256
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: attest-subjects.sha256
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}

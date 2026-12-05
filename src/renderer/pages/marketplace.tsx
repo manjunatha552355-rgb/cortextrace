@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo } from '../lib.ts';
+import { useUrlChoice, useUrlParam } from '../ui/use-url-param.ts';
 import { Card, Empty, Drawer, SearchInput, Segmented, mutate, ipcMessage, queryGate, useConfirm } from '../ui.tsx';
 import { t } from '../ui/strings.ts';
 import type { StringKey } from '../ui/strings.ts';
@@ -42,8 +43,8 @@ function ItemDrawer({ id, onClose }: { id: string; onClose: () => void }) {
 
 export function MarketplacePage(_: PageProps) {
   const confirm = useConfirm();
-  const [type, setType] = useState<(typeof TYPE_IDS)[number]>('all');
-  const [search, setSearch] = useState('');
+  const [type, setType] = useUrlChoice<(typeof TYPE_IDS)[number]>('type', TYPE_IDS, 'all');
+  const [search, setSearch] = useUrlParam('search');
   const q = useQuery<any>('marketplace.catalog', { search: search || undefined, type: type === 'all' ? undefined : type }, { interval: 15_000 });
   const { data, refetch } = q;
   const [msg, setMsg] = useState<{ text: string; bad?: boolean } | null>(null);

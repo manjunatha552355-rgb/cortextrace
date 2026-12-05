@@ -215,6 +215,9 @@ export const STRINGS_EN = {
   'incident.na.isolate': 'Isolate device', 'incident.na.isolate_why': 'Needs the endpoint sensor in privileged mode (item 70).', 'incident.na.revoke': 'Revoke tokens', 'incident.na.revoke_why': 'Needs the fleet server (item 25).',
   'incident.na.rotate': 'Rotate credential', 'incident.na.rotate_why': 'Needs a vault connector (item 7).', 'incident.na.disable': 'Disable user', 'incident.na.disable_why': 'Needs the fleet server and an identity provider (item 25).',
   'incident.na.rollback': 'Roll back files', 'incident.na.rollback_why': 'Needs the endpoint sensor (item 71).', 'incident.na.ticket': 'Create ticket', 'incident.na.ticket_why': 'Needs a ticketing connector (item 20).',
+  'incident.block_dest': 'Block destination', 'incident.block_title': 'Block this destination', 'incident.block_impact': 'Every agent on this device is denied connections to {host}.', 'incident.blocked': 'Destination {host} blocked. Recorded in the audit log.',
+  'incident.create_exception': 'Create exception', 'incident.exception_title': 'Create an exception', 'incident.exception_impact': 'Reading this secret and then connecting to {host} stops raising this alert for 30 days.', 'incident.excepted': 'Exception for {host} created (30 days). Recorded in the audit log.',
+  'incident.open_replay': 'Open in replay',
   'live.col.time': 'Time', 'live.col.type': 'Type', 'live.col.summary': 'Summary',
   // ---- WS-F pages: live feed ----
   'live.decision.allow': 'Allowed', 'live.decision.deny': 'Denied', 'live.decision.ask': 'Asked',

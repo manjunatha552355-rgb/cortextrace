@@ -5,7 +5,7 @@ import { Card } from '../../../src/renderer/ui/components.tsx';
 import { ct, type ConsoleKey } from '../strings.ts';
 import { get, pageOf } from '../api.ts';
 import { useAsync } from '../hooks.ts';
-import { navigate } from '../router.ts';
+import { navigate, useParam } from '../router.ts';
 import type { MailSummary, MailVerdict } from '../types.ts';
 import { PageHeader, Pill, StateView, Time, failureState, Skeleton } from '../components/common.tsx';
 import { DataList, type Col } from '../components/DataList.tsx';
@@ -23,7 +23,7 @@ const cols: Col<MailVerdict>[] = [
 
 export function Email() {
   const s = useAsync(() => get<MailSummary>('/v2/mail/summary'), []);
-  const [verdict, setVerdict] = useState('');
+  const [verdict, setVerdict] = useParam('verdict');
   return (
     <>
       <PageHeader title={ct('ep.mail.title')} />

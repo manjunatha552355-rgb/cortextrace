@@ -121,6 +121,11 @@ export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Rec
       const now = ctx.app.now();
       const st = (await ctx.q<{ data: any; created_at: number }>('DELETE FROM auth_states WHERE state = $1 RETURNING data, created_at', [sha256(ctx.query.state)]))[0];
       if (!st || now - Number(st.created_at) > 600_000) throw new ApiError(400, 'bad_request', 'sign-in expired or replayed; start again');
+      // the IdP refused the person (access_denied, login_required, ...): the state is already spent, so this login cannot be retried
+      if (ctx.query.error) throw new ApiError(401, 'unauthenticated', `identity provider refused the sign-in (${/^[a-z_]{1,40}$/.test(ctx.query.error) ? ctx.query.error : 'error'})`);
+      if (!ctx.query.code) throw new ApiError(400, 'bad_request', 'the identity provider returned no authorization code');
+      // RFC 9207: when the IdP names itself in the redirect it must be the issuer we started the login with (mix-up attack)
+      if (ctx.query.iss !== undefined && ctx.query.iss.replace(/\/$/, '') !== cfg.issuer.replace(/\/$/, '')) throw new ApiError(401, 'unauthenticated', 'authorization response came from a different issuer');
       const dsc = await discovery(cfg.issuer);
       const secret = cfg.client_secret_env ? process.env[cfg.client_secret_env] : undefined;
       const tr = await fetch(dsc.token_endpoint, {

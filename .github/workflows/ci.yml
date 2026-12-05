@@ -32,6 +32,49 @@ jobs:
         env:
           BENCH_EVENTS: '20000'
 
+  # Item 19: the OIDC login flow against a real Keycloak (the fake-IdP suite in tests/wsc-oidc.test.ts runs in `test` already).
+  # Keycloak serves HTTPS with a throwaway self-signed certificate made in this job; Node trusts it through NODE_EXTRA_CA_CERTS.
+  # REQUIRE_KEYCLOAK=1 turns "Keycloak not reachable" into a failure instead of a skip.
+  oidc-keycloak:
+    name: OIDC login against Keycloak
+    runs-on: ubuntu-latest
+    env:
+      KEYCLOAK_IMAGE: quay.io/keycloak/keycloak:26.0
+      KC_DIR: ${{ github.workspace }}/.kc
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Throwaway TLS certificate (test only)
+        run: |
+          mkdir -p "$KC_DIR"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost"             -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$KC_DIR/tls.key" -out "$KC_DIR/tls.crt"
+          chmod 644 "$KC_DIR/tls.key" "$KC_DIR/tls.crt"
+      - name: Start Keycloak with the test realm
+        run: |
+          docker run -d --name keycloak -p 8443:8443             -v "$KC_DIR:/certs:ro"             -v "$GITHUB_WORKSPACE/tests/fixtures/keycloak:/opt/keycloak/data/import:ro"             "$KEYCLOAK_IMAGE" start-dev --import-realm             --https-port=8443 --https-certificate-file=/certs/tls.crt --https-certificate-key-file=/certs/tls.key             --hostname=https://localhost:8443
+      - name: Wait for the realm
+        run: |
+          for i in $(seq 1 90); do
+            curl -sf --cacert "$KC_DIR/tls.crt" https://localhost:8443/realms/cortextrace/.well-known/openid-configuration >/dev/null && exit 0
+            sleep 2
+          done
+          docker logs keycloak
+          echo "Keycloak did not become ready" >&2
+          exit 1
+      - name: OIDC login suite (fake IdP and Keycloak)
+        run: node --test tests/wsc-oidc.test.ts
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/.kc/tls.crt
+          OIDC_KEYCLOAK_ISSUER: https://localhost:8443/realms/cortextrace
+          REQUIRE_KEYCLOAK: '1'
+      - name: Keycloak logs
+        if: failure()
+        run: docker logs keycloak | tail -200
+
   anchor-receiver:
     name: Anchor receiver
     runs-on: ubuntu-latest

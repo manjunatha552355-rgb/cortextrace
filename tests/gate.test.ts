@@ -109,7 +109,8 @@ test('item 1: "allow always" caches for the agent and session; "deny and kill" k
 
 test('item 1: timeout -> default deny; agent disconnect -> abandoned', async (t) => {
   await withEngine(async (e) => {
-    e.config.update({ gate: { mode: 'enforce', timeout_s: 5 } });
+    // escalation off: this test pins the plain timeout (an escalating approval stays open past the hold; see tests/gap-escalation.test.ts)
+    e.config.update({ gate: { mode: 'enforce', timeout_s: 5 }, approvals: { escalate_after_s: { high: 0, medium: 0 } } });
     const ui = approver(e);
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const p = e.decideAction({ kind: 'command', target: 'git push --force', agent_type: 'sdk-agent', session_id: 'g6' });

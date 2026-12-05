@@ -254,6 +254,7 @@ export function BackupsTab() {
   const [busy, setBusy] = useState<string | null>(null);
   const [scope, setScope] = useState({ user: '', device: '', incident: '', reason: '' });
   const [rel, setRel] = useState<{ id: string; reason: string } | null>(null);
+  const confirm = useConfirm();
   const s = q.data;
   const act = async (name: string, fn: () => Promise<any>, ok: (r: any) => string) => {
     setBusy(name);
@@ -277,6 +278,14 @@ export function BackupsTab() {
           </>)}
         </State>
       </Card>
+      <Card title={t('pg.governance.signing_key')} sub={t('pg.governance.signing_key_sub')}>
+        <div className="toolbar">
+          <button className="btn sm" disabled={!!busy} onClick={async () => {
+            const reason = await confirm.ask({ title: t('confirm.rotate_key_title'), impact: [t('confirm.rotate_key_impact')], typedConfirmation: 'ROTATE KEY', reasonRequired: true, destructive: true, confirmLabel: t('confirm.rotate_key_label') });
+            if (reason) void act('rotate', () => invoke('governance.rotate_key', { reason }), (r) => t('pg.governance.key_rotated', { fingerprint: String(r.fingerprint).slice(0, 16) }));
+          }}>{t('pg.governance.rotate_key')}</button>
+        </div>
+      </Card>
       <Card title={t('pg.governance.retention')}>
         {s && <table className="table"><thead><tr><th>{t('pg.governance.data')}</th><th>{t('pg.governance.kept')}</th></tr></thead><tbody>{s.retention.map((r: any) => <tr key={r.type}><td>{r.type}</td><td>{r.value}</td></tr>)}</tbody></table>}
       </Card>
@@ -296,6 +305,7 @@ export function BackupsTab() {
           <button className="btn sm primary" disabled={!scope.reason.trim() || !(scope.user || scope.device || scope.incident)} onClick={() => void act('hold', () => invoke('hold.create', { users: list(scope.user), devices: list(scope.device), incidents: list(scope.incident), reason: scope.reason }), () => { setScope({ user: '', device: '', incident: '', reason: '' }); return t('pg.governance.legal_hold_created'); })}>{t('pg.governance.create_hold')}</button>
         </div>
       </Card>
+      {confirm.dialog}
       {rel && (
         <Dialog title={t('pg.governance.release_legal_hold')} onClose={() => setRel(null)}>
           <label htmlFor="rel-reason">{t('pg.governance.reason_required')}</label>

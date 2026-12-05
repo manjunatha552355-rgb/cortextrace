@@ -15434,6 +15434,159 @@
         ]
       }
     },
+    "/v2/approvals/metrics": {
+      "get": {
+        "operationId": "approvalMetrics",
+        "summary": "Approver metrics: median and p90 time to decide, decisions per approver, auto-timeouts, escalations",
+        "tags": [
+          "approvals"
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approver metrics: median and p90 time to decide, decisions per approver, auto-timeouts, escalations",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "pending": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "decided_by_people": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "median_time_to_decide_ms": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "p90_time_to_decide_ms": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "decisions_per_approver": {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "auto_timeouts": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "abandoned": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "escalated": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "total",
+                    "pending",
+                    "decided_by_people",
+                    "median_time_to_decide_ms",
+                    "p90_time_to_decide_ms",
+                    "decisions_per_approver",
+                    "auto_timeouts",
+                    "abandoned",
+                    "escalated"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "openid"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-auth": [
+          "user",
+          "api_key"
+        ],
+        "x-roles": [
+          "owner",
+          "admin",
+          "policy_admin",
+          "responder",
+          "analyst",
+          "auditor",
+          "approver"
+        ],
+        "x-items": [
+          3
+        ]
+      }
+    },
     "/v2/approvals/{id}": {
       "get": {
         "operationId": "getApproval",
@@ -15715,6 +15868,116 @@
                   }
                 },
                 "required": [
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/approvals/{id}/delegate": {
+      "post": {
+        "operationId": "delegateApproval",
+        "summary": "Delegate an approval to a user, group or role (current approvers only; audited)",
+        "tags": [
+          "approvals"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Delegate an approval to a user, group or role (current approvers only; audited)",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "openid"
+            ]
+          }
+        ],
+        "x-auth": [
+          "user"
+        ],
+        "x-roles": [
+          "owner",
+          "admin",
+          "responder",
+          "approver"
+        ],
+        "x-items": [
+          3
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "pattern": "^(user|group|role):[A-Za-z0-9._@:-]{1,150}$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  }
+                },
+                "required": [
+                  "to",
                   "reason"
                 ],
                 "additionalProperties": false
@@ -16858,7 +17121,7 @@
     "/v2/auth/oidc/callback": {
       "get": {
         "operationId": "oidcCallback",
-        "summary": "OIDC redirect URI (exact-match validation)",
+        "summary": "OIDC redirect URI (exact-match validation; accepts the extra iss and session_state parameters IdPs add, RFC 9207)",
         "tags": [
           "auth"
         ],
@@ -16866,7 +17129,7 @@
           {
             "name": "code",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
               "maxLength": 4096
@@ -16879,6 +17142,24 @@
             "schema": {
               "type": "string",
               "maxLength": 512
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "iss",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 2048
             }
           }
         ],
@@ -19877,6 +20158,37 @@
                 "type": "null"
               }
             ]
+          },
+          "approvers_now": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "delegated_to": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "tier_count": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "next_escalation_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -19901,7 +20213,11 @@
           "asked_info",
           "escalation_level",
           "created_at",
-          "decided_at"
+          "decided_at",
+          "approvers_now",
+          "delegated_to",
+          "tier_count",
+          "next_escalation_at"
         ],
         "additionalProperties": false
       },

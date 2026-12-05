@@ -282,6 +282,10 @@ REVOKE DELETE ON escalations, backup_runs, legal_holds FROM ct_app;
 ALTER TABLE devices ADD COLUMN governance_key_history jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE legal_holds ADD COLUMN source_device text;
 `,
+  // ==== item 3 (migration 10): delegation and the paused clock of an approval (escalation counts un-paused time only) ====
+  `
+ALTER TABLE approvals ADD COLUMN delegated_to jsonb NOT NULL DEFAULT '[]', ADD COLUMN paused_ms bigint NOT NULL DEFAULT 0;
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -309,4 +313,6 @@ DELETE FROM ct_migrations WHERE id = 8;`,
   `ALTER TABLE legal_holds DROP COLUMN IF EXISTS source_device;
 ALTER TABLE devices DROP COLUMN IF EXISTS governance_key_history;
 DELETE FROM ct_migrations WHERE id = 9;`,
+  `ALTER TABLE approvals DROP COLUMN IF EXISTS delegated_to, DROP COLUMN IF EXISTS paused_ms;
+DELETE FROM ct_migrations WHERE id = 10;`,
 ];

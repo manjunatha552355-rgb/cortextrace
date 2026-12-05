@@ -7,6 +7,7 @@ import { useQuery, useStream, agentName, fmtTimeMs, TYPE_LABEL, SEVERITIES, sevR
 import { SevBadge, AgentChip, EventInspector, VirtualList, SearchInput, Segmented, Empty, ipcMessage } from '../ui.tsx';
 import { LiveIndicator, SavedViews, StateView, Skeleton, useConfirm, toCsv, toJson, saveFile, stamp, t, type SavedView, type StringKey } from '../ui.tsx';
 import { invoke } from '../lib.ts';
+import { useUrlChoice, useUrlParam } from '../ui/use-url-param.ts';
 import type { Severity } from '../../core/schema.ts';
 
 const LIVE_CAP = 5000;
@@ -25,10 +26,13 @@ export function LivePage({ nav, route }: PageProps) {
   const buffer = useRef<EventRow[]>([]);
   const [buffered, setBuffered] = useState(0);
   const [sampled, setSampled] = useState(0);
-  const [search, setSearch] = useState(route.params.search ?? '');
-  const [minSev, setMinSev] = useState<Severity>((SEVERITIES as string[]).includes(route.params.sev ?? '') ? (route.params.sev as Severity) : 'INFO');
-  const [agent, setAgent] = useState(route.params.agent ?? 'all');
-  const [group, setGroup] = useState(route.params.group === '1');
+  // the filters are the page URL (replaceState: no history entry per keystroke), so a view can be shared
+  const [search, setSearch] = useUrlParam('search');
+  const [minSev, setMinSev] = useUrlChoice<Severity>('sev', SEVERITIES, 'INFO');
+  const [agent, setAgent] = useUrlParam('agent', 'all');
+  const [groupP, setGroupP] = useUrlParam('group');
+  const group = groupP === '1';
+  const setGroup = (g: boolean) => setGroupP(g ? '1' : '');
   const [selected, setSelected] = useState<EventRow | null>(null);
   const [rate, setRate] = useState<number[]>([]);
   const [views, setViews] = useState<SavedView[]>(loadViews);
@@ -37,16 +41,6 @@ export function LivePage({ nav, route }: PageProps) {
   const initial = useQuery<EventRow[]>('events', { limit: 300 });
   const base = events.length ? events : initial.data ?? [];
   const isPaused = paused || autoPaused;
-
-  // the filters are the page URL (replaceState: no history entry per keystroke), so a view can be shared
-  useEffect(() => {
-    const q = new URLSearchParams();
-    if (search) q.set('search', search);
-    if (agent !== 'all') q.set('agent', agent);
-    if (minSev !== 'INFO') q.set('sev', minSev);
-    if (group) q.set('group', '1');
-    history.replaceState(null, '', `#/live${q.size ? `?${q}` : ''}`);
-  }, [search, agent, minSev, group]);
 
   useStream((b) => {
     setRate((r) => [...r.slice(-59), b.events.length]);

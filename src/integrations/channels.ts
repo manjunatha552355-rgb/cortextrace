@@ -10,7 +10,7 @@ import {
 } from '../contracts/connectors.ts';
 import { ConnectorError, entraToken, googleToken, hmacHex, json, probe, request, safeEqual, verifyJwtRS256, type CredentialResolver, type Fetch } from './net.ts';
 
-export interface ChannelDeps { fetch: Fetch; credentials: CredentialResolver; tls?: ConnectionOptions }
+export interface ChannelDeps { fetch: Fetch; credentials: CredentialResolver; tls?: ConnectionOptions; /** idle limit of an SMTP connection and the longest wait for one reply (default 15 s) */ smtp_timeout_ms?: number }
 type Cfg<T extends ChannelConfig['type']> = Extract<ChannelConfig, { type: T }>;
 
 const basic = (v: string) => `Basic ${Buffer.from(v).toString('base64')}`;
@@ -256,11 +256,23 @@ class Email implements NotificationChannel {
   private c: Cfg<'email'>; private d: ChannelDeps;
   constructor(c: Cfg<'email'>, d: ChannelDeps) { this.c = c; this.d = d; }
   private async session<T>(fn: (cmd: (line: string | null, expect: number[]) => Promise<string>) => Promise<T>): Promise<T> {
-    const sock: Socket = await new Promise((res, rej) => { const s = netConnect({ host: this.c.smtp_host, port: this.c.smtp_port }, () => res(s)); s.setTimeout(15_000, () => s.destroy(new Error('SMTP timeout'))); s.once('error', rej); });
+    const limit = this.d.smtp_timeout_ms ?? 15_000;
+    const sock: Socket = await new Promise((res, rej) => { const s = netConnect({ host: this.c.smtp_host, port: this.c.smtp_port }, () => res(s)); s.setTimeout(limit, () => s.destroy(new Error('SMTP timeout'))); s.once('error', rej); });
     let cur: Socket = sock; let buf = '';
     const waiters: ((s: string) => void)[] = [];
     const feed = (s: Socket) => s.on('data', (d) => { buf += d.toString('utf8'); const m = /(?:^|\r\n)(\d{3}) [^\r\n]*\r\n$/.exec(buf); if (m && waiters.length) { const out = buf; buf = ''; waiters.shift()!(out); } });
-    const read = () => new Promise<string>((res, rej) => { waiters.push(res); cur.once('error', rej); cur.once('close', () => rej(new ConnectorError('SMTP connection closed', true))); });
+    // A reply is waited for with an end in every case: a socket that already closed (a 'close' event is not repeated, so a
+    // listener added afterwards would wait forever), a close or error while waiting, and a server that stays silent.
+    const read = () => new Promise<string>((res, rej) => {
+      const s = cur;
+      if (s.destroyed || s.closed) return rej(new ConnectorError('SMTP connection closed', true));
+      const done = () => { clearTimeout(timer); s.off('error', onError); s.off('close', onClose); };
+      const onError = (e: Error) => { done(); rej(e); };
+      const onClose = () => { done(); rej(new ConnectorError('SMTP connection closed', true)); };
+      const timer = setTimeout(() => { done(); rej(new ConnectorError('SMTP timeout', true)); }, limit);
+      s.once('error', onError); s.once('close', onClose);
+      waiters.push((out) => { done(); res(out); });
+    });
     const cmd = async (line: string | null, expect: number[]) => {
       const p = read();
       if (line !== null) cur.write(`${line}\r\n`);
