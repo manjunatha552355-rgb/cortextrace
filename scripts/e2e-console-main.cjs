@@ -12,6 +12,9 @@ const auditExpr = (opts) => `(() => { const ratio = ${ratio.toString()}; return 
 app.on('window-all-closed', () => { /* runs open and close windows one after another; the script ends the app itself */ });
 app.commandLine.appendSwitch('ignore-certificate-errors'); // the server uses its internal CA; test only
 if (process.platform === 'linux') app.commandLine.appendSwitch('disable-gpu');
+// Same root cause as the desktop e2e (src/main/main.ts): Windows native occlusion tracking marks a covered window, or one on an
+// idle or locked screen, as hidden, Chromium stops producing frames and capturePage fails with UnknownVizError ("never painted").
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 const plan = JSON.parse(fs.readFileSync(process.env.CT_CONSOLE_PLAN, 'utf8'));
 const report = { errors: [], screens: [], flows: [], runs: [] };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
