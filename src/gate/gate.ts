@@ -6,6 +6,7 @@ import { RULES, extractField } from '../detection/rules.ts';
 import { evaluatePolicies } from '../detection/policy.ts';
 import { actionHash, actionRequestSchema, eventFromAction, isRisky, type ActionInput, type ActionRequest } from './action.ts';
 import { evaluate, mostRestrictive, type Decision } from './policy.ts';
+import { escalationSchedule, approverTiers, approversAt, type Schedule } from './tiers.ts';
 import { ApprovalStore, maxSeverity, severityAtLeast, verdictProblem, type Approval, type Verdict } from './approvals.ts';
 import type { PolicyStore } from './policy-store.ts';
 import { canonicalTarget } from '../egress/egress.ts';
@@ -43,7 +44,7 @@ export interface GateDeps {
   onHeld: (a: Approval) => void;
   onResolved: (a: Approval) => void;
   /** item 3: a pending approval moved to the next approver tier (notify the next tier on every channel) */
-  onEscalated?: (a: Approval) => void;
+  onEscalated?: (a: Approval, notify: string[]) => void;
   killSession: (sessionId: string, ctx: ChangeContext) => Promise<unknown>;
   /** item 31: a reason string while the endpoint's own integrity check is failing; risky actions are then denied (fail closed) */
   integrityFailure?: () => string | null;
@@ -78,7 +79,9 @@ function ruleDecision(mode: GateMode, risky: boolean, sev: Severity): Decision {
 
 export interface Hit { rule_id: string; name: string; severity: Severity; reason: string }
 
-const MAX_TIER = 3;
+const PAUSE_MS = 10 * 60_000;
+const GRANT_MS = 10 * 60_000;
+interface Track { id: string; sched: Schedule; tiers: string[][]; lifeMs: number; key: string; level: number; timers: ReturnType<typeof setTimeout>[]; startedAt: number; pausedTotal: number; pausedAt: number | null; pauseTimer: ReturnType<typeof setTimeout> | undefined; asked: boolean; elapsedAtPause: number }
 
 export class Gate {
   readonly approvals: ApprovalStore;
@@ -220,36 +223,47 @@ export class Gate {
       return finish({ ...common, decision: cfg.gate.default_on_timeout, decided_by: 'no_approver', reason: `held for approval, but no approver is available here (${why})` });
     }
 
+    // A retry of an action whose approval is still open (the agent was released at gate.timeout_s but the tiers are still
+    // working on it) neither piles up a second card nor waits again.
+    const open = this.detached.get(cacheKey);
+    const openA = open ? this.approvals.get(open) : null;
+    if (openA?.status === 'pending') {
+      return finish({ ...common, decision: cfg.gate.default_on_timeout, decided_by: 'timeout', approval_id: openA.approval_id, reason: `still waiting for approvers (tier ${openA.escalation_level + 1}); try again once it is decided (${why})` });
+    }
+    const grant = this.grants.get(cacheKey) ?? 0;
+    if (grant > Date.now()) {
+      this.grants.delete(cacheKey);
+      return finish({ ...common, decision: 'allow', decided_by: 'user', reason: `approved after the hold ended, used once (${why})` });
+    }
+
+    // Lifetimes (item 3). The agent that is blocked waits gate.timeout_s and then gets the policy default: its hook has its own
+    // timeout above ours (item 1), so that wait must not stretch. An approval that escalates (HIGH, MEDIUM) outlives the wait:
+    // it stays open for the approver tiers, one escalate_after_s per tier plus one more, and then expires to the same default.
+    const sched = escalationSchedule(cfg.approvals, severity);
+    const holdMs = cfg.gate.timeout_s * 1000;
+    const tiers = approverTiers(cfg.approvals, enforce.winner?.policy.spec.approvers ?? [], cfg.consent.device_mode === 'personal');
     const approval = this.approvals.create({
-      decision_id: base.decision_id, created_at: Date.now(), expires_at: Date.now() + cfg.gate.timeout_s * 1000, kind: req.kind, request: req,
+      decision_id: base.decision_id, created_at: Date.now(), expires_at: Date.now() + (sched ? Math.max(sched.final_ms, holdMs) : holdMs), kind: req.kind, request: req,
       severity, risk_score: common.risk_score, reasons: [enforce.winner?.policy.spec.message ?? '', ...hits.map((h) => `${h.name}: ${h.reason}`)].filter(Boolean),
-      session_id: req.session_id, agent_type: req.agent_type, requester: req.user_id,
+      session_id: req.session_id, agent_type: req.agent_type, requester: req.user_id, approvers: tiers[0]!,
     });
     base.approval_id = approval.approval_id;
     this.d.onHeld(approval);
+    if (sched) this.track(approval, sched, tiers, Math.max(sched.final_ms, holdMs), cacheKey);
     const outcome = await new Promise<Verdict | 'timeout' | 'abandoned'>((resolve) => {
-      const timer = setTimeout(() => resolve('timeout'), cfg.gate.timeout_s * 1000); // timers are monotonic
-      // Tiered escalation (item 3): every escalate_after_s of silence, up to MAX_TIER times, strictly before the final timeout.
-      const esc = (severityAtLeast(severity, 'HIGH') ? cfg.approvals.escalate_after_s.high : severity === 'MEDIUM' ? cfg.approvals.escalate_after_s.medium : 0) * 1000;
-      let level = 0;
-      let etimer: ReturnType<typeof setTimeout> | undefined;
-      const arm = () => {
-        if (!esc || level >= MAX_TIER || (level + 1) * esc >= cfg.gate.timeout_s * 1000) return;
-        etimer = setTimeout(() => {
-          const a = this.approvals.escalate(approval.approval_id, ++level);
-          if (!a) return;
-          this.d.audit({ actor: { type: 'system', id: 'cortextrace', role: null, via: 'gate' }, action: 'approval.escalated', category: 'policy', target: `${a.kind}: ${a.request.target}`.slice(0, 500), subject: a.agent_type, reason: `no decision after ${level * esc / 1000} s`, after: { severity: a.severity, escalation_level: level }, links: { approval_id: a.approval_id } });
-          this.d.onEscalated?.(a);
-          arm();
-        }, esc);
-      };
-      arm();
-      const done = (v: Verdict | 'timeout' | 'abandoned') => { clearTimeout(timer); clearTimeout(etimer); this.waiters.delete(approval.approval_id); resolve(v); };
+      const done = (v: Verdict | 'timeout' | 'abandoned') => { clearTimeout(timer); this.waiters.delete(approval.approval_id); resolve(v); };
+      const timer = setTimeout(() => done('timeout'), holdMs); // timers are monotonic
       this.waiters.set(approval.approval_id, done);
       if (opts.signal?.aborted) done('abandoned');
       opts.signal?.addEventListener('abort', () => done('abandoned'), { once: true });
     });
+    if (outcome === 'timeout' && sched) {
+      // released with the default; the approval stays open (a later "allow" is honoured once, see respond)
+      this.detached.set(cacheKey, approval.approval_id);
+      return finish({ ...common, decision: cfg.gate.default_on_timeout, decided_by: 'timeout', reason: `no answer within ${cfg.gate.timeout_s} s; the approval stays open for escalation` });
+    }
     if (outcome === 'timeout' || outcome === 'abandoned') {
+      this.untrack(approval.approval_id);
       const fin = this.approvals.finish(approval.approval_id, outcome === 'timeout' ? 'expired' : 'abandoned', {});
       if (fin.approval) this.d.onResolved(fin.approval);
       const dec = outcome === 'timeout' ? cfg.gate.default_on_timeout : 'deny';
@@ -259,6 +273,97 @@ export class Gate {
     if (outcome === 'allow_always') this.cache.set(cacheKey, Date.now() + cfg.gate.cache_hours * 3600_000);
     const a = this.approvals.get(approval.approval_id)!;
     return finish({ ...common, decision: allow ? 'allow' : 'deny', decided_by: 'user', reason: `${a.approver ?? 'user'}: ${outcome}${a.reason ? ` (${a.reason})` : ''}` });
+  }
+
+  // ---- approval lifecycle after the first approver: escalation tiers, pause, expiry (item 3) ----
+  private tracks = new Map<string, Track>();
+  /** cacheKey -> approval still open after its agent was released */
+  private detached = new Map<string, string>();
+  /** cacheKey -> until: a late "allow" lets the next identical request through once */
+  private grants = new Map<string, number>();
+
+  private track(a: Approval, sched: Schedule, tiers: string[][], lifeMs: number, key: string) {
+    const tr: Track = { id: a.approval_id, sched, tiers, lifeMs, key, level: 0, timers: [], startedAt: Date.now(), pausedTotal: 0, pausedAt: null, pauseTimer: undefined, asked: false, elapsedAtPause: 0 };
+    this.tracks.set(a.approval_id, tr);
+    this.arm(tr, 0);
+  }
+
+  /** Schedules what is left after `elapsed` ms of un-paused waiting. Only reads the clock when resuming, so fake timers stay exact. */
+  private arm(tr: Track, elapsed: number) {
+    for (const t of tr.timers) clearTimeout(t);
+    tr.timers = [];
+    for (let k = tr.level + 1; k <= tr.sched.max_level; k++) {
+      if (k * tr.sched.step_ms < tr.lifeMs) tr.timers.push(setTimeout(() => this.escalate(tr, k), Math.max(0, k * tr.sched.step_ms - elapsed)));
+    }
+    tr.timers.push(setTimeout(() => this.expire(tr), Math.max(0, tr.lifeMs - elapsed)));
+  }
+
+  private escalate(tr: Track, level: number) {
+    const a = this.approvals.escalate(tr.id, level);
+    if (!a) return this.untrack(tr.id);
+    tr.level = level;
+    this.d.audit({ actor: { type: 'system', id: 'cortextrace', role: null, via: 'gate' }, action: 'approval.escalated', category: 'policy', target: `${a.kind}: ${a.request.target}`.slice(0, 500), subject: a.agent_type, reason: `no decision after ${level * tr.sched.step_ms / 1000} s`, after: { severity: a.severity, escalation_level: level, notified: approversAt(tr.tiers, level) }, links: { approval_id: a.approval_id } });
+    this.d.onEscalated?.(a, approversAt(tr.tiers, level));
+  }
+
+  private expire(tr: Track) {
+    this.untrack(tr.id);
+    const fin = this.approvals.finish(tr.id, 'expired', {});
+    if (fin.won && fin.approval) this.d.onResolved(fin.approval);
+    this.waiters.get(tr.id)?.('timeout');
+  }
+
+  private untrack(id: string) {
+    const tr = this.tracks.get(id);
+    if (!tr) return;
+    for (const t of tr.timers) clearTimeout(t);
+    clearTimeout(tr.pauseTimer);
+    this.tracks.delete(id);
+    if (this.detached.get(tr.key) === id) this.detached.delete(tr.key);
+  }
+
+  /**
+   * The approver asks the requester a question (item 3.4). The first question pauses the escalation and expiry clock for up to
+   * PAUSE_MS (an answer resumes it sooner). The agent's own wait is not stretched: its hook timeout sits just above gate.timeout_s.
+   */
+  askInfo(approvalId: string, question: string, ctx: ChangeContext): Approval {
+    const tr = this.tracks.get(approvalId);
+    const first = !this.approvals.get(approvalId)?.asked_info.length;
+    const pause = tr && first ? PAUSE_MS : 0;
+    const a = this.approvals.addQuestion(approvalId, { question: question.trim().slice(0, 1000), asked_by: ctx.actor.id, at: Date.now() }, pause);
+    if (!a) throw new Error('approval is not pending');
+    this.d.audit({ actor: ctx.actor, action: 'approval.info_requested', category: 'policy', target: `${a.kind}: ${a.request.target}`.slice(0, 500), subject: a.agent_type, reason: ctx.reason ?? null, links: { approval_id: a.approval_id } });
+    if (tr && pause) {
+      for (const t of tr.timers) clearTimeout(t);
+      tr.timers = [];
+      tr.pausedAt = Date.now();
+      tr.elapsedAtPause = tr.pausedAt - tr.startedAt - tr.pausedTotal;
+      tr.pauseTimer = setTimeout(() => this.resume(tr), PAUSE_MS);
+      tr.lifeMs += PAUSE_MS; // matches the expires_at pushed out in the store
+    }
+    return a;
+  }
+
+  /** The requester answered: the clock resumes now instead of after the full pause. */
+  answerInfo(approvalId: string, answer: string): Approval {
+    const a = this.approvals.answerQuestion(approvalId, answer.slice(0, 2000));
+    if (!a) throw new Error('no open question on this approval');
+    const tr = this.tracks.get(approvalId);
+    if (tr?.pausedAt != null) {
+      const left = Math.max(0, PAUSE_MS - (Date.now() - tr.pausedAt));
+      tr.lifeMs -= left;
+      this.approvals.shortenExpiry(approvalId, left);
+      this.resume(tr);
+    }
+    return a;
+  }
+
+  private resume(tr: Track) {
+    if (tr.pausedAt == null) return;
+    clearTimeout(tr.pauseTimer);
+    tr.pausedTotal += Date.now() - tr.pausedAt;
+    tr.pausedAt = null;
+    this.arm(tr, tr.elapsedAtPause);
   }
 
   /**
@@ -281,7 +386,14 @@ export class Gate {
     });
     const fin = this.approvals.finish(approvalId, allow ? 'approved' : 'denied', { approver: ctx.actor.id, channel: ctx.channel ?? 'desktop', verdict, reason: ctx.reason ?? null });
     if (!fin.won) throw new Error(`already decided by ${fin.approval?.approver ?? fin.approval?.status}`);
-    this.waiters.get(approvalId)?.(verdict);
+    const waiting = this.waiters.get(approvalId);
+    waiting?.(verdict);
+    this.untrack(approvalId);
+    if (!waiting && allow && a.session_id !== undefined && a.request.arguments.access_request !== true) {
+      // the agent was released at gate.timeout_s; honour the late decision for the next identical request, once
+      const key = `${a.agent_type}|${a.session_id ?? '-'}|${actionHash(a.request)}`;
+      if (verdict === 'allow_always') this.cache.set(key, Date.now() + cfg.gate.cache_hours * 3600_000); else this.grants.set(key, Date.now() + GRANT_MS);
+    }
     if (allow && a.request.arguments.access_request === true) this.d.onAccessGranted?.(fin.approval!, ctx);
     if (verdict === 'deny_kill' && a.session_id) await this.d.killSession(a.session_id, ctx);
     this.d.onResolved(fin.approval!);
@@ -323,6 +435,7 @@ export class Gate {
   shutdown() {
     this.closed = true;
     for (const done of [...this.waiters.values()]) done('abandoned');
+    for (const id of [...this.tracks.keys()]) this.untrack(id);
   }
 
   sessionEnded(sessionId: string) {

@@ -190,6 +190,8 @@ export const ROUTES: Route[] = [
     method: 'POST', pattern: /^\/api\/v2\/gate\/decide$/, router: 'ingest', maxBody: 64 * 1024,
     handler: async ({ engine, body, signal }) => engine.decideAction(body, signal),
   },
+  { method: 'GET', pattern: /^\/api\/v2\/approvals\/metrics$/, router: 'read', handler: ({ engine, query }) => engine.approvalMetrics(intParam(query, 'from'), intParam(query, 'to')) },
+  { method: 'GET', pattern: /^\/api\/v2\/approvals\/metrics$/, router: 'read', handler: ({ engine, query }) => engine.approvalMetrics(intParam(query, 'from'), intParam(query, 'to')) },
   { method: 'GET', pattern: /^\/api\/v2\/gate\/decisions$/, router: 'read', handler: ({ engine, query }) => engine.gate.decisions({ cursor: intParam(query, 'cursor'), limit: intParam(query, 'limit'), session_id: query.get('session_id') ?? undefined, decision: query.get('decision') ?? undefined }) },
   { method: 'GET', pattern: /^\/api\/v2\/policies$/, router: 'read', handler: ({ engine }) => engine.policies.list() },
   // ---- egress (item 15): `cortextrace run` opens a proxy session for the child it launches ----

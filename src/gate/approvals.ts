@@ -13,20 +13,23 @@ export interface Approval {
   kind: string; request: ActionRequest; severity: Severity; risk_score: number; reasons: string[];
   session_id: string | null; agent_type: string; requester: string | null; approver: string | null; channel: string | null;
   verdict: Verdict | null; reason: string | null; decided_at: number | null; escalation_level: number;
+  /** who may decide at the first tier (policy approvers, the owner, or the default group); later tiers come from config */
+  approvers: string[];
+  asked_info: { question: string; asked_by: string; at: number; answer: string | null }[];
 }
 
 type Row = Record<string, any>;
-const toApproval = (r: Row): Approval => ({ ...(r as Approval), request: JSON.parse(r.request), reasons: JSON.parse(r.reasons) });
+const toApproval = (r: Row): Approval => ({ ...(r as Approval), request: JSON.parse(r.request), reasons: JSON.parse(r.reasons), approvers: JSON.parse(r.approvers ?? '[]'), asked_info: JSON.parse(r.asked_info ?? '[]') });
 
 export class ApprovalStore {
   private store: Store;
   constructor(store: Store) { this.store = store; }
 
-  create(a: Omit<Approval, 'approval_id' | 'status' | 'approver' | 'channel' | 'verdict' | 'reason' | 'decided_at' | 'escalation_level'>): Approval {
-    const row: Approval = { ...a, approval_id: randomUUID(), status: 'pending', approver: null, channel: null, verdict: null, reason: null, decided_at: null, escalation_level: 0 };
-    this.store.db.prepare(`INSERT INTO approvals (approval_id,decision_id,created_at,expires_at,status,kind,request,severity,risk_score,reasons,session_id,agent_type,requester)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.approval_id, row.decision_id, row.created_at, row.expires_at, row.status, row.kind,
-      JSON.stringify(row.request), row.severity, row.risk_score, JSON.stringify(row.reasons), row.session_id, row.agent_type, row.requester);
+  create(a: Omit<Approval, 'approval_id' | 'status' | 'approver' | 'channel' | 'verdict' | 'reason' | 'decided_at' | 'escalation_level' | 'asked_info' | 'approvers'> & { approvers?: string[] }): Approval {
+    const row: Approval = { ...a, approval_id: randomUUID(), status: 'pending', approver: null, channel: null, verdict: null, reason: null, decided_at: null, escalation_level: 0, asked_info: [], approvers: a.approvers ?? [] };
+    this.store.db.prepare(`INSERT INTO approvals (approval_id,decision_id,created_at,expires_at,status,kind,request,severity,risk_score,reasons,session_id,agent_type,requester,approvers)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(row.approval_id, row.decision_id, row.created_at, row.expires_at, row.status, row.kind,
+      JSON.stringify(row.request), row.severity, row.risk_score, JSON.stringify(row.reasons), row.session_id, row.agent_type, row.requester, JSON.stringify(row.approvers));
     return row;
   }
 
@@ -56,6 +59,32 @@ export class ApprovalStore {
   escalate(id: string, level: number): Approval | null {
     const r = this.store.db.prepare(`UPDATE approvals SET escalation_level = ? WHERE approval_id = ? AND status = 'pending'`).run(level, id);
     return Number(r.changes) === 1 ? this.get(id) : null;
+  }
+
+  /** First question to the requester: records it and (once) pushes the expiry out by the pause. Null when no longer pending. */
+  addQuestion(id: string, q: { question: string; asked_by: string; at: number }, extendMs: number): Approval | null {
+    const a = this.get(id);
+    if (!a || a.status !== 'pending') return null;
+    const asked = [...a.asked_info, { ...q, answer: null }];
+    const r = this.store.db.prepare(`UPDATE approvals SET asked_info = ?, expires_at = expires_at + ? WHERE approval_id = ? AND status = 'pending'`).run(JSON.stringify(asked), extendMs, id);
+    return Number(r.changes) === 1 ? this.get(id) : null;
+  }
+
+  shortenExpiry(id: string, ms: number) { this.store.db.prepare(`UPDATE approvals SET expires_at = expires_at - ? WHERE approval_id = ? AND status = 'pending'`).run(ms, id); }
+
+  answerQuestion(id: string, answer: string): Approval | null {
+    const a = this.get(id);
+    if (!a || a.status !== 'pending') return null;
+    const i = a.asked_info.findLastIndex((x) => x.answer === null);
+    if (i < 0) return null;
+    a.asked_info[i] = { ...a.asked_info[i]!, answer };
+    this.store.db.prepare(`UPDATE approvals SET asked_info = ? WHERE approval_id = ? AND status = 'pending'`).run(JSON.stringify(a.asked_info), id);
+    return this.get(id);
+  }
+
+  /** Decisions in a period, for approver metrics (median time to decide, decisions per approver, auto-timeouts). */
+  rows(from: number, to: number): Approval[] {
+    return (this.store.db.prepare('SELECT * FROM approvals WHERE created_at >= ? AND created_at <= ? ORDER BY created_at').all(from, to) as Row[]).map(toApproval);
   }
 
   /** Pending approvals left by a crash or restart: nobody can answer them any more. */

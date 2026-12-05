@@ -214,14 +214,19 @@ export const configSchema = z.object({
     self_approval: z.enum(['all', 'low_only', 'none']).default('all'),
     require_reason: z.boolean().default(true),
     /**
-     * item 3: seconds without a decision before the card is escalated to the next approver tier (repeats up to 3 tiers).
-     * CRITICAL uses the HIGH value; 0 disables. Escalation only happens before gate.timeout_s: the final timeout always
-     * applies the policy default (deny unless configured otherwise), so raise gate.timeout_s (max 600) to leave room for tiers.
+     * item 3: seconds without a decision before the approval moves to the next approver tier, repeating once per tier.
+     * CRITICAL uses the HIGH value; LOW never escalates; 0 disables. An escalating approval stays open for one more
+     * interval after the last tier, then expires to the policy default (deny unless configured otherwise). The agent
+     * that is blocked on it is released at gate.timeout_s with that same default (the approval stays open for the tiers).
      */
     escalate_after_s: z.object({
       high: z.number().int().min(0).max(3600).default(300),
       medium: z.number().int().min(0).max(3600).default(900),
     }).prefault({}),
+    /** first tier when a policy names no approvers and the device is managed: the tenant's default security group ("group:<name>", "role:<role>", "user:<id>") */
+    default_group: z.string().min(1).max(200).default('role:approver'),
+    /** tiers after the first, in order; each entry lists approvers ("user:<id>", "group:<name>", "role:<role>", chat ids) */
+    escalation_tiers: z.array(z.array(z.string().min(1).max(200)).min(1).max(50)).max(5).default([['role:admin'], ['role:owner']]),
   }).prefault({}),
   kill: z.object({
     grace_s: z.number().int().min(0).max(60).default(5),
@@ -535,6 +540,7 @@ export function weakenings(a: Config, b: Config): string[] {
   const SELF = { none: 0, low_only: 1, all: 2 } as const;
   if (SELF[b.approvals.self_approval] > SELF[a.approvals.self_approval]) w.push('widen self-approval');
   if (a.approvals.require_reason && !b.approvals.require_reason) w.push('stop requiring reasons for approvals');
+  if (b.approvals.escalation_tiers.length < a.approvals.escalation_tiers.length) w.push('remove an approval escalation tier');
   for (const k of ['high', 'medium'] as const) {
     const [x, y] = [a.approvals.escalate_after_s[k], b.approvals.escalate_after_s[k]];
     if (x > 0 && (y === 0 || y > x)) w.push(`escalate ${k.toUpperCase()} approvals later or never`);
