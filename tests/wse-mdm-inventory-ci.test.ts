@@ -206,6 +206,20 @@ test('item 22: the CI provider OIDC token is exchanged for a short-lived ingest 
   assert.equal(gl.workload.repo, 'acme/api');
 });
 
+test('item 22: an ingest token whose signature is re-encoded non-canonically is refused', () => {
+  // Root cause of a 1-in-1024 gate failure: base64url decoding ignores the unused low bits of the last character, so a token
+  // edited only there decoded to the same signature bytes and verified. The canonical text must match exactly.
+  const tok = issueIngestToken('s3cret', { provider: 'github', repo: 'acme/payments', run_id: '42', sub: 'x' }, 900);
+  const sig = tok.slice(tok.lastIndexOf('.') + 1);
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  const i = abc.indexOf(sig.at(-1)!);
+  const alt = sig.slice(0, -1) + abc[(i & ~3) | ((i + 1) & 3)];
+  assert.notEqual(alt, sig);
+  assert.deepEqual(Buffer.from(alt, 'base64url'), Buffer.from(sig, 'base64url')); // same bytes, different text
+  assert.ok(verifyIngestToken('s3cret', tok));
+  assert.equal(verifyIngestToken('s3cret', tok.slice(0, -sig.length) + alt), null);
+});
+
 test('item 22: workload identity from CI environments, Docker events and Kubernetes admission', () => {
   assert.deepEqual(ciIdentity({ GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'acme/payments', GITHUB_RUN_ID: '42', GITHUB_SERVER_URL: 'https://github.com', GITHUB_JOB: 'build' }).job_url, 'https://github.com/acme/payments/actions/runs/42');
   assert.equal(ciIdentity({ GITLAB_CI: 'true', CI_PROJECT_PATH: 'acme/api', CI_JOB_ID: '7', CI_JOB_URL: 'https://gitlab.acme.test/j/7' }).provider, 'gitlab');
