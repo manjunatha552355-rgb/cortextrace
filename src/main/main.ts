@@ -43,6 +43,14 @@ function showNotification(opts: Electron.NotificationConstructorOptions, onClick
 // so it never collides with the user's running monitor.
 if (process.env.CORTEXTRACE_HOME) app.setPath('userData', join(process.env.CORTEXTRACE_HOME, 'electron'));
 
+// Test-only e2e run; packaged builds require a second explicit opt-in so a stray env var cannot trigger screenshot capture.
+const E2E = !!process.env.CORTEXTRACE_E2E_DIR && (!app.isPackaged || process.env.CORTEXTRACE_ALLOW_E2E_IN_PACKAGED === '1');
+// Windows native occlusion tracking marks a window that is covered, or on a locked or idle screen, as hidden: Chromium then
+// stops producing frames, capturePage fails with UnknownVizError and the page reports visibilityState "hidden" while the
+// window is visible and not minimized (M4-console-final gate, run 4). The e2e run captures and drives the page from the main
+// process and must not depend on what is on top of the screen, so occlusion tracking is off for e2e runs only.
+if (E2E) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
 // `Cortextrace --quit` asks the running instance to quit cleanly (scripts, installers): closing the window only hides it
 // to the tray. With no instance running, --quit exits without starting one.
 const QUIT_ARG = '--quit';
@@ -173,8 +181,7 @@ function createWindow() {
     }
   });
   win.on('closed', () => { win = null; });
-  // Packaged builds require a second explicit opt-in so a stray env var cannot trigger screenshot capture.
-  if (process.env.CORTEXTRACE_E2E_DIR && (!app.isPackaged || process.env.CORTEXTRACE_ALLOW_E2E_IN_PACKAGED === '1')) runE2E(win, process.env.CORTEXTRACE_E2E_DIR).catch((e) => { console.error('e2e run failed:', e); app.exit(1); });
+  if (E2E) runE2E(win, process.env.CORTEXTRACE_E2E_DIR!).catch((e) => { console.error('e2e run failed:', e); app.exit(1); });
   if (DEV_URL) void win.loadURL(DEV_URL);
   else void win.loadFile(join(__dirname, 'renderer', 'index.html'));
 }
