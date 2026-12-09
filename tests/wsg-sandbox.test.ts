@@ -106,9 +106,9 @@ test('sandbox (Windows AppContainer): cannot read ~/.ssh or reach the network, c
   const srv = createServer((s) => s.end('hi'));
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   const port = (srv.address() as { port: number }).port;
-  // plain-text result: Microsoft.PowerShell.Utility (ConvertTo-Json) fails to load inside an AppContainer on the CI image; the
-  // import error is logged so its cause is on record, and the three checks below do not depend on it
-  const ps = `try{Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop}catch{[Console]::Error.WriteLine('utility-import: '+$_)}; $o=@{}; try{$o.ssh=(Get-Content -LiteralPath '${join(home, '.ssh', 'id_test')}' -ErrorAction Stop)}catch{$o.ssh='DENIED'}; try{Set-Content -LiteralPath '${join(proj, 'wrote.txt')}' -Value x -ErrorAction Stop; $o.write='ok'}catch{$o.write='DENIED'}; try{$c=New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',${port}); $o.net='CONNECTED'}catch{$o.net='BLOCKED'}; Set-Content -LiteralPath '${join(proj, 'result.txt')}' -Value ($o.ssh+'|'+$o.write+'|'+$o.net)`;
+  // .NET calls only, no cmdlets: inside an AppContainer on the GitHub Windows image PowerShell's module autoload is unreliable
+  // (Set-Content or ConvertTo-Json intermittently 'not recognized'); the same OS access checks run either way
+  const ps = `$o=@{}; try{$o.ssh=[IO.File]::ReadAllText('${join(home, '.ssh', 'id_test')}')}catch{$o.ssh='DENIED'}; try{[IO.File]::WriteAllText('${join(proj, 'wrote.txt')}','x'); $o.write='ok'}catch{$o.write='DENIED'}; try{$c=New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',${port}); $o.net='CONNECTED'}catch{$o.net='BLOCKED'}; [IO.File]::WriteAllText('${join(proj, 'result.txt')}', $o.ssh+'|'+$o.write+'|'+$o.net)`;
   const r = runSandboxed({ profile: 'standard', command: ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps], project: proj, home, runDir: run, proxyUrl: null, stdio: 'log' });
   const { code } = await r.done;
   srv.close();
