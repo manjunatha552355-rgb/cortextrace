@@ -385,6 +385,8 @@ async function visualRuns() {
     const run = { name: `visual-${theme}`, allowFailures: [], freeze: plan.fixedNow };
     const { win, wc } = await openRun(run);
     console.log(`visual run ${theme}: window open`);
+    // Windows clamps a new window to the screen (CI runners have a small one); a resize after creation is not clamped
+    win.setContentSize(1280, 800);
     win.show();
     console.log(`visual run ${theme}: debugger ready`);
     await wc.loadURL(`${plan.base}/console/#token=${plan.token}`);

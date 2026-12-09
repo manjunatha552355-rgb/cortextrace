@@ -215,7 +215,7 @@ try {
     writeFileSync(vplanFile, JSON.stringify(vplan));
     const vEnv = { ...process.env, CT_CONSOLE_PLAN: vplanFile, CT_CONSOLE_VISUAL: '1' };
     delete vEnv.ELECTRON_RUN_AS_NODE;
-    const vApp = spawn(electron, [join(root, 'scripts', 'e2e-console-main.cjs'), '--force-device-scale-factor=1', ...(process.platform === 'linux' ? ['--disable-gpu'] : [])], { env: vEnv, stdio: 'inherit' });
+    const vApp = spawn(electron, [join(root, 'scripts', 'e2e-console-main.cjs'), '--force-device-scale-factor=1', '--disable-gpu'], { env: vEnv, stdio: 'inherit' });
     const vCode = await Promise.race([new Promise((r) => vApp.on('exit', r)), new Promise((r) => setTimeout(() => r('timeout'), 180_000).unref())]);
     if (vCode === 'timeout') { vApp.kill(); failures.push('console visual capture did not finish'); }
     else if (vCode !== 0) failures.push(`console visual capture exited with ${vCode}`);

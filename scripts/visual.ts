@@ -87,12 +87,13 @@ export function compareDirs(o: { baselineDir: string; actualDir: string; diffDir
       continue;
     }
     compared++;
-    const d = diffImages(decodePng(readFileSync(bp)), decodePng(shot), o.tol);
+    const base = decodePng(readFileSync(bp)), act = decodePng(shot);
+    const d = diffImages(base, act, o.tol);
     if (d.pass) continue;
     if (d.image) { mkdirSync(o.diffDir, { recursive: true }); writeFileSync(join(o.diffDir, f), encodePng(d.image)); }
     failures.push(d.same_size
       ? `visual: ${f} differs from its baseline: ${d.differing} pixels (${(d.ratio * 100).toFixed(3)} %, max channel delta ${d.max_delta}); tolerance ${(VISUAL_TOLERANCE.ratio * 100).toFixed(2)} % of pixels beyond ${VISUAL_TOLERANCE.channel}/255; diff image in ${o.diffDir}`
-      : `visual: ${f} has a different size than its baseline (window or display scale changed)`);
+      : `visual: ${f} is ${act.width}x${act.height}, its baseline ${base.width}x${base.height} (window or display scale changed)`);
   }
   for (const f of baselines) if (!actual.includes(f)) failures.push(`visual: baseline ${f} was not captured this run (the screen stopped rendering or was removed)`);
   return { failures, compared, written };

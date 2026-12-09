@@ -143,7 +143,8 @@ lap('store and audit-chain checks done');
   // Agent discovery reads the real machine (home, LOCALAPPDATA, APPDATA); pointing them at an empty directory keeps the agent list empty.
   const vAgents = mkdtempSync(join(tmpdir(), 'ct-e2e-visual-agents-'));
   const vEnv = { ...env, CORTEXTRACE_HOME: vHome, CORTEXTRACE_AGENT_HOME: vAgents, HOME: vAgents, USERPROFILE: vAgents, APPDATA: join(vAgents, 'AppData', 'Roaming'), LOCALAPPDATA: join(vAgents, 'AppData', 'Local'), XDG_CONFIG_HOME: join(vAgents, '.config'), CORTEXTRACE_E2E_DIR: vOut, CORTEXTRACE_E2E_VISUAL: '1' };
-  const vArgs = ['--force-device-scale-factor=1', ...gpuArgs];
+  // CPU raster for captures on every OS: GPU antialiasing of curves differs between a real GPU and a CI software adapter
+  const vArgs = ['--force-device-scale-factor=1', '--disable-gpu', ...gpuArgs.filter((a) => a !== '--disable-gpu')];
   const vApp = process.env.E2E_APP ? spawn(process.env.E2E_APP, vArgs, { env: vEnv, stdio: 'inherit' }) : spawn(electron, [root, ...vArgs], { env: vEnv, stdio: 'inherit' });
   const vExit = await Promise.race([new Promise((r) => vApp.on('exit', r)), new Promise((r) => setTimeout(() => r('timeout'), 180_000).unref())]);
   if (vExit === 'timeout') { const why = stuck(vApp); vApp.kill(); failures.push(`visual capture launch did not finish: ${why}`); }
