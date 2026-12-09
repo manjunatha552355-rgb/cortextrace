@@ -19,6 +19,7 @@ import type { Config } from '../core/config.ts';
 import { severityRank, type EventInput, type Severity } from '../core/schema.ts';
 import { SensorClient, type SensorClientOptions } from './client.ts';
 import { gateActivation, verifyEnvelope, type PinnedKeys } from './authority.ts';
+import { cacheRangeId } from './ransomware.ts';
 import { toEngineEvent, telemetryKind } from './link.ts';
 import { RECORD_KINDS, recordSensorRows } from './records.ts';
 import type { ActivationState, CapabilityReport, CommandResult, EnforcementCommand, SensorEventFrame } from './types.ts';
@@ -289,7 +290,7 @@ export class SensorManager extends EventEmitter {
           // the sensor holds the quarantine and the ransomware cache (WSH-23): a quarantined file is restored by id with the path and hash the server signed; a range restores the cached originals of that period ('*' with a cache: id)
           const q = cmd.params;
           if (q.quarantine_id && q.path) return await viaSensor({ kind: 'COMMAND_KIND_RESTORE_FILE', file: { path: q.path, sha256: q.sha256 ?? null, quarantine_id: q.quarantine_id } });
-          if (q.from !== undefined && q.to !== undefined) return await viaSensor({ kind: 'COMMAND_KIND_RESTORE_FILE', file: { path: '*', sha256: null, quarantine_id: `cache:${q.from}-${q.to}` } });
+          if (q.from !== undefined && q.to !== undefined) return await viaSensor({ kind: 'COMMAND_KIND_RESTORE_FILE', file: { path: '*', sha256: null, quarantine_id: cacheRangeId(q.from, q.to) } });
           return { command_id: id, status: 'failed', detail: 'a restore needs a quarantine id and path, or a time range' };
         }
         case 'lock':

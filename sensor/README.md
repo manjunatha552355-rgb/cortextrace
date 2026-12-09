@@ -1,7 +1,7 @@
 # CorteXtrace privileged sensor (items 62 to 75)
 
-**STATUS: SOURCE FOR REVIEW. NONE OF THIS CODE WAS COMPILED, SIGNED, LOADED OR RUN ON THE MACHINE IT WAS WRITTEN ON**
-(no Rust, clang, Swift or Go toolchain, no driver signing, no VMs). The engine side of the same protocol is built and
+**STATUS: the Rust core and the Windows crate build and test with cargo (`cargo build && cargo test`, WSH-31). The kernel drivers, eBPF programs, macOS extension and Linux crate were NOT built, signed, loaded or run here**
+(no clang, Swift or Go toolchain, no driver signing, no VMs). The engine side of the same protocol is built and
 tested in TypeScript (`src/sensor/`, `tests/sensor-*.test.ts`) against a sensor simulator that implements the same
 authority rules. Build, signing, load and acceptance commands are in `docs/V2_MANUAL_CHECKS.md` under "WS-H".
 

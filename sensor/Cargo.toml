@@ -1,4 +1,4 @@
-# NOT COMPILED ON THE AUTHORING MACHINE (no Rust toolchain). Reviewable source; see sensor/README.md.
+# Built and tested with cargo 1.100 (see docs/V2_DECISIONS.md WSH-31).
 [workspace]
 resolver = "2"
 members = ["core", "windows", "linux"]
@@ -7,7 +7,7 @@ members = ["core", "windows", "linux"]
 version = "2.0.0"
 edition = "2021"
 license = "Apache-2.0"
-rust-version = "1.78"
+rust-version = "1.82"
 
 [workspace.dependencies]
 # Each dependency is MIT, Apache-2.0 or BSD. The SBOM (CycloneDX) is produced by `cargo cyclonedx` at release.
@@ -18,9 +18,6 @@ sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
-regex = "1"
-thiserror = "1"
-log = "0.4"
 
 [profile.release]
 panic = "abort"      # a panic in a privileged process must not unwind into an inconsistent state: the service manager restarts it

@@ -6,8 +6,7 @@
 //!   3. frames must be gap-free; anything unexpected closes the connection;
 //!   4. before activation only Hello, Heartbeat and CapabilityReport are answered (nothing is collected);
 //!   5. every command passes `authority::authorize_command`. The engine can never order the sensor on its own word.
-//! NOT COMPILED OR RUN on the authoring machine.
-
+//! 
 use crate::authority::{self, Command, Grant, PinnedKeys, SensorAuthorityState, Verdict};
 use crate::backend::Backend;
 use crate::proto::{self, frame::Body};
@@ -58,6 +57,25 @@ pub struct Session<'a, S: Read + Write, B: Backend> {
 }
 
 impl<'a, S: Read + Write, B: Backend> Session<'a, S, B> {
+    /// One engine connection, already peer-checked by the OS crate. Nothing is read until `run`.
+    pub fn new(sock: S, backend: &'a mut B, rt: &'a crate::config::Runtime) -> Self {
+        Session {
+            sock,
+            backend,
+            install_key: &rt.install_key,
+            install_key_id: &rt.cfg.install_key_id,
+            fleet: &rt.fleet,
+            device_key: &rt.device_key,
+            device_id: &rt.cfg.device_id,
+            device_tags: &rt.cfg.device_tags,
+            grant: None,
+            seen: HashSet::new(),
+            seq_in: 0,
+            seq_out: 0,
+            authed: false,
+        }
+    }
+
     fn send(&mut self, body: Body) -> std::io::Result<()> {
         self.seq_out += 1;
         let f = proto::Frame { protocol_version: PROTOCOL, seq: self.seq_out, sent_at_ms: now_ms(), body: Some(body) };
@@ -129,16 +147,24 @@ impl<'a, S: Read + Write, B: Backend> Session<'a, S, B> {
     fn command(&mut self, c: proto::EnforcementCommand) -> std::io::Result<()> {
         let fleet_env = c.fleet_command.as_ref().map(authority::Envelope::from);
         let kind = proto::CommandKind::try_from(c.kind).map(|k| k.as_str_name()).unwrap_or("COMMAND_KIND_UNSPECIFIED");
-        let pid = c.process.as_ref().map(|p| p.pid as u32);
-        let app = c.app.as_ref().map(|a| (a.match_type.as_str(), a.value.as_str(), a.action.as_str()));
-        let usb = c.usb.as_ref().map(|u| (u.device_class.as_str(), u.mode.as_str()));
+        use proto::enforcement_command::Params;
+        let pid = match &c.params { Some(Params::Process(p)) => Some(p.pid as u32), _ => None };
+        let app = match &c.params { Some(Params::App(a)) => Some((a.match_type.as_str(), a.value.as_str(), a.action.as_str())), _ => None };
+        let usb = match &c.params { Some(Params::Usb(u)) => Some((u.device_class.as_str(), u.mode.as_str())), _ => None };
+        // the signed command may allow replacing newer files; the engine cannot (its own word never counts)
+        let overwrite_newer = fleet_env.as_ref().and_then(|e| serde_json::from_slice::<serde_json::Value>(&e.payload).ok()).is_some_and(|p| p.pointer("/params/overwrite_newer") == Some(&serde_json::Value::Bool(true)));
         let verdict = {
             let mut st = SensorAuthorityState { device_id: self.device_id, device_tags: self.device_tags, fleet: self.fleet, grant: self.grant.as_ref(), seen_commands: &mut self.seen };
             authority::authorize_command(&Command { kind, fleet_command: fleet_env.as_ref(), bundle_sha256: &c.bundle_sha256, rule_id: &c.rule_id, pid, app, usb }, &mut st, now_ms())
         };
         let (status, detail) = match verdict {
-            Verdict::Applied => match self.backend.enforce(&c) {
-                Ok(()) => (proto::ResultStatus::Applied, String::new()),
+            Verdict::Applied => match self.backend.enforce(&c, &crate::backend::EnforceCtx { now_ms: now_ms(), overwrite_newer, command_id: &c.command_id }) {
+                Ok(o) => {
+                    for e in o.events {
+                        self.send(Body::Event(e))?;
+                    }
+                    (proto::ResultStatus::Applied, o.detail)
+                }
                 Err(crate::backend::EnforceError::Unsupported(d)) => (proto::ResultStatus::Unsupported, d),
                 Err(crate::backend::EnforceError::Failed(d)) => (proto::ResultStatus::Failed, d),
             },

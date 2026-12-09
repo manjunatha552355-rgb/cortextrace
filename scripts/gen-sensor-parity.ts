@@ -4,6 +4,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { authorizeCommand, verifyActivation, type SensorAuthorityState } from '../src/sensor/authority.ts';
+import { cacheRangeId, parseCacheRange } from '../src/sensor/ransomware.ts';
 import type { EnforcementCommand } from '../src/sensor/types.ts';
 import { bundle, consent, envelope, fleet, fleetCommand, H } from '../tests/sensor-fixtures.ts';
 
@@ -43,6 +44,11 @@ const cases: Case[] = [
   { name: 'kill signed', c: { command_id: 'x9', kind: 'COMMAND_KIND_KILL_PROCESS', fleet_command: cmd({ type: 'process_kill', params: { pid: 5 } }), ...base, process: { pid: 5, sha256: null, tree: true } } },
   { name: 'restore signed', c: { command_id: 'x15', kind: 'COMMAND_KIND_RESTORE_FILE', fleet_command: cmd({ type: 'restore_files', params: { quarantine_id: 'q1' } }), ...base, file: { path: '/home/u/a.doc', sha256: null, quarantine_id: 'q1' } } },
   { name: 'restore with wrong type', c: { command_id: 'x16', kind: 'COMMAND_KIND_RESTORE_FILE', fleet_command: cmd({ type: 'process_kill', params: { pid: 5 } }), ...base, file: { path: '/home/u/a.doc', sha256: null, quarantine_id: 'q1' } } },
+  { name: 'restore range signed', c: { command_id: 'x18', kind: 'COMMAND_KIND_RESTORE_FILE', fleet_command: cmd({ type: 'restore_files', params: { from: 1000, to: 2000 } }), ...base, file: { path: '*', sha256: null, quarantine_id: 'cache:1000-2000' } } },
+  { name: 'restore range replayed', twice: true, c: { command_id: 'x19', kind: 'COMMAND_KIND_RESTORE_FILE', fleet_command: cmd({ type: 'restore_files', command_id: 'replay-2', params: { from: 1000, to: 2000 } }), ...base, file: { path: '*', sha256: null, quarantine_id: 'cache:1000-2000' } } },
+  { name: 'restore range other tenant', c: { command_id: 'x20', kind: 'COMMAND_KIND_RESTORE_FILE', fleet_command: cmd({ type: 'restore_files', tenant_id: 'evil', params: { from: 1000, to: 2000 } }), ...base, file: { path: '*', sha256: null, quarantine_id: 'cache:1000-2000' } } },
+  { name: 'restore range other device', c: { command_id: 'x21', kind: 'COMMAND_KIND_RESTORE_FILE', fleet_command: cmd({ type: 'restore_files', device_ids: ['other'], params: { from: 1000, to: 2000 } }), ...base, file: { path: '*', sha256: null, quarantine_id: 'cache:1000-2000' } } },
+  { name: 'restore range expired', c: { command_id: 'x22', kind: 'COMMAND_KIND_RESTORE_FILE', fleet_command: cmd({ type: 'restore_files', expires_at: NOW - 1, params: { from: 1000, to: 2000 } }), ...base, file: { path: '*', sha256: null, quarantine_id: 'cache:1000-2000' } } },
   { name: 'restore by bundle rule', c: { command_id: 'x17', kind: 'COMMAND_KIND_RESTORE_FILE', fleet_command: null, bundle_sha256: signedBundle.sha256, rule_id: 'app-1', file: { path: '/home/u/a.doc', sha256: null, quarantine_id: 'q1' } } },
   { name: 'isolate by bundle rule', c: { command_id: 'x10', kind: 'COMMAND_KIND_ISOLATE_NETWORK', fleet_command: null, bundle_sha256: signedBundle.sha256, rule_id: 'app-1', isolate: { allow_hosts: [] } } },
   { name: 'block app by bundle rule', c: { command_id: 'x11', kind: 'COMMAND_KIND_BLOCK_APP', fleet_command: null, bundle_sha256: signedBundle.sha256, rule_id: 'app-1', app: { match_type: 'hash', value: H('a'), action: 'block' } } },
@@ -57,7 +63,12 @@ const out = cases.map(({ name, c, twice }) => {
   return { name, twice: !!twice, command: { ...c, fleet_command: c.fleet_command ? env(c.fleet_command) : null }, expected: v.status === 'RESULT_STATUS_APPLIED' ? 'Applied' : v.status === 'RESULT_STATUS_REJECTED_UNAUTHORISED' ? 'RejectedUnauthorised' : 'RejectedInactive', detail: 'detail' in v ? v.detail : '' };
 });
 
+// the range id a restore carries: both sides must parse the same strings to the same range
+const rangeInputs = ['cache:100-200', 'cache:5-5', 'cache:200-100', 'cache:-1-5', 'cache:a-b', 'cache:1', 'q1', 'cache:', 'cache:1-2-3', 'CACHE:1-2'];
+const restore_ranges = rangeInputs.map((id) => ({ id, expected: parseCacheRange(id) }));
+if (cacheRangeId(100, 200) !== 'cache:100-200') throw new Error('cacheRangeId drifted');
+
 const file = 'sensor/core/tests/fixtures/authority.json';
 mkdirSync(dirname(file), { recursive: true });
-writeFileSync(file, `${JSON.stringify({ generated_by: 'scripts/gen-sensor-parity.ts', now_ms: NOW, device_id: 'dev-1', tenant_id: 'acme', fleet_public_key_b64: raw(k.fleetKeys.get('fleet-1')!.key), device_public_key_b64: raw(k.devicePub), bundle: env(signedBundle), requested: ACT.requested, activation, commands: out }, null, 2)}\n`);
+writeFileSync(file, `${JSON.stringify({ generated_by: 'scripts/gen-sensor-parity.ts', now_ms: NOW, device_id: 'dev-1', tenant_id: 'acme', fleet_public_key_b64: raw(k.fleetKeys.get('fleet-1')!.key), device_public_key_b64: raw(k.devicePub), bundle: env(signedBundle), requested: ACT.requested, activation, commands: out, restore_ranges }, null, 2)}\n`);
 console.log(`wrote ${file}: ${activation.length} activation and ${out.length} command cases`);

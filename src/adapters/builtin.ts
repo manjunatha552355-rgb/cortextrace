@@ -129,8 +129,13 @@ export function curlProblem(versionOutput: string | null): string | null {
   }
   return null;
 }
+// A successful probe is kept for the life of the process: the installed curl does not change under a running engine, and a
+// later spawn that merely timed out on a loaded machine must not read as "curl missing" and silently skip a hook refresh.
+// Failures are not cached, so installing curl is still noticed on the next call.
+let curlSeen: string | null = null;
 export function curlVersionOutput(): string | null {
-  try { return execFileSync(curl, ['--version'], { encoding: 'utf8', timeout: 3000, windowsHide: true }); } catch { return null; }
+  if (curlSeen) return curlSeen;
+  try { return (curlSeen = execFileSync(curl, ['--version'], { encoding: 'utf8', timeout: 3000, windowsHide: true })); } catch { return null; }
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? undefined : JSON.stringify(v));

@@ -1,12 +1,12 @@
-# NOT COMPILED ON THE AUTHORING MACHINE. Linux backend: loads the eBPF object (aya, MIT OR Apache-2.0), nftables fallback.
+# Linux backend. The eBPF loader (aya, MIT OR Apache-2.0) is added with the loader itself; until then only nftables isolation and restore run.
 [package]
 name = "cortextrace-sensor-linux"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 cortextrace-sensor-core = { path = "../core" }
-aya = "0.13"
 nix = { version = "0.29", features = ["socket", "user", "fs"] }
 serde_json.workspace = true

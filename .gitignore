@@ -10,3 +10,4 @@ build/tray*.png
 __pycache__/
 *.egg-info/
 deploy/secrets/
+sensor/target/
