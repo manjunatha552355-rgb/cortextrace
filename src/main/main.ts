@@ -158,6 +158,8 @@ function createWindow() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111110' : '#f7f7f5',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     autoHideMenuBar: true,
+    // visual capture needs exactly 1280x800 even on a smaller screen (macOS clamps windows to the screen otherwise)
+    enableLargerThanScreen: !!process.env.CORTEXTRACE_E2E_VISUAL,
     show: false,
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),

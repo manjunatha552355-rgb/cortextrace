@@ -169,9 +169,18 @@ jobs:
       - name: Console E2E
         if: runner.os != 'Linux'
         run: npm run e2e:console
+        env:
+          E2E_OUT: console-screenshots
       - name: Console E2E (Linux, headless display)
         if: runner.os == 'Linux'
         run: xvfb-run -a npm run e2e:console
+        env:
+          E2E_OUT: console-screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: console-screenshots-${{ matrix.os }}
+          path: console-screenshots
 
   # Native sensor (items 62 to 75): the Rust workspace builds and tests on Windows and Linux with every warning an error.
   # Kernel parts (minifilter, eBPF programs) are not built or loaded here.

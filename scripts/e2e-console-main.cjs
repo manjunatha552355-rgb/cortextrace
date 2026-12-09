@@ -39,7 +39,7 @@ function allowed(run, message, source) {
 async function openRun(run) {
   const ses = session.fromPartition(`e2e-${run.name}`);
   // a frameless window with a content size lets the page see a real 375 px viewport (device emulation crashes a hidden window)
-  const win = new BrowserWindow({ show: false, frame: false, useContentSize: true, minWidth: 0, minHeight: 0, width: run.width || 1280, height: run.height || 800, webPreferences: { session: ses, ...(run.freeze ? { preload: path.join(__dirname, 'e2e-console-freeze.cjs'), additionalArguments: [`--ct-fixed-now=${run.freeze}`] } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
+  const win = new BrowserWindow({ show: false, frame: false, enableLargerThanScreen: true, useContentSize: true, minWidth: 0, minHeight: 0, width: run.width || 1280, height: run.height || 800, webPreferences: { session: ses, ...(run.freeze ? { preload: path.join(__dirname, 'e2e-console-freeze.cjs'), additionalArguments: [`--ct-fixed-now=${run.freeze}`] } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   const wc = win.webContents;
   const onConsole = (...a) => {
     const d = a[0] && a[0].message !== undefined ? a[0] : { level: a[1], message: a[2], sourceId: a[4] };

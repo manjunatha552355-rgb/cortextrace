@@ -1,7 +1,7 @@
 // End-to-end: starts the packaged-mode app on a throwaway data dir, drives synthetic agent traffic through the real
 // HTTP hook/OTLP/API endpoints, lets the app walk every page, then asserts on the renderer report and stored data.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,6 +30,9 @@ delete env.ELECTRON_RUN_AS_NODE;
 // app waits forever (sampled: SecItemCopyMatching on the main thread). The run uses Chromium's mock keychain instead.
 const gpuArgs = process.platform === 'linux' ? ['--disable-gpu'] : process.platform === 'darwin' ? ['--use-mock-keychain'] : [];
 // Phase timestamps: tell slow app start, slow app run, slow process exit and slow post-checks apart.
+// A freshly built bundle is scanned by on-access antivirus on its first open (measured: 2.4 s for dist on Windows Defender,
+// against 0.6 s app start after it). Read it once here so that scan is not counted as app start-up.
+if (!process.env.E2E_APP) { const t = Date.now(); for (const f of ['main.cjs', 'preload.cjs']) readFileSync(join(root, 'dist', f)); console.log(`[e2e] first read of dist: ${Date.now() - t} ms`); }
 const T0 = Date.now(); const lap = (m) => console.log(`[e2e +${((Date.now() - T0) / 1000).toFixed(1)} s] ${m}`);
 const app = process.env.E2E_APP ? spawn(process.env.E2E_APP, gpuArgs, { env, stdio: 'inherit' }) : spawn(electron, [root, ...gpuArgs], { env, stdio: 'inherit' });
 const exited = new Promise((r) => app.on('exit', r));
@@ -79,7 +82,11 @@ for (const r of report.results) {
 }
 if (!existsSync(join(shots, '99-session-detail.png'))) failures.push('session detail not captured');
 if (!existsSync(join(shots, '00-window-minimized.png'))) failures.push('capture failed while the window was minimized (occlusion)');
-if (snapshot().some((s, i) => s !== before[i])) failures.push('e2e modified a real agent config under the user home directory');
+{
+  const after = snapshot();
+  const changed = realConfigs.flatMap((f, i) => after[i] === before[i] ? [] : [`${f} (${before[i] == null ? 'appeared' : after[i] == null ? 'removed' : `changed, now modified ${statSync(f).mtime.toISOString()}`})`]);
+  if (changed.length) failures.push(`e2e modified a real agent config under the user home directory: ${changed.join('; ')}`);
+}
 lap('report and agent-config checks done');
 if (v2.status !== 200) failures.push(`v2 ingest returned ${v2.status}`);
 if (control.status !== 403) failures.push(`control route over HTTP returned ${control.status}, expected 403`);

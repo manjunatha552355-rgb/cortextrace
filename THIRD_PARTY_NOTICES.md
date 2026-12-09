@@ -1,10 +1,10 @@
 # Third-party notices
 
-Cortextrace 0.1.0 is licensed under Apache-2.0. It bundles the following third-party software.
+Cortextrace 2.0.0-beta.1 is licensed under Apache-2.0. It bundles the following third-party software.
 
 | Package | Version | License |
 |---|---|---|
-| zod | 4.6.5 | MIT |
+| zod | 4.6.7 | MIT |
 | yaml | 2.9.1 | ISC |
 | d3-force | 3.0.0 | ISC |
 | d3-dispatch | 3.0.1 | ISC |
@@ -27,12 +27,12 @@ Cortextrace 0.1.0 is licensed under Apache-2.0. It bundles the following third-p
 | @peculiar/asn1-pfx | 3.1.0 | MIT |
 | @peculiar/asn1-rsa | 3.1.0 | MIT |
 | tsyringe | 4.10.0 | MIT |
-| tslib | 2.8.1 | 0BSD |
-| electron | 44.4.1 | MIT |
+| tslib | 2.9.1 | 0BSD |
+| electron | 44.12.0 | MIT |
 
 Electron redistributes Chromium and Node.js; their notices are included in every build as `LICENSES.chromium.html`.
 
-## zod 4.6.5
+## zod 4.6.7
 
 Source: git+https://github.com/colinhacks/zod.git
 
@@ -636,7 +636,7 @@ MIT License
     SOFTWARE
 ```
 
-## tslib 2.8.1
+## tslib 2.9.1
 
 Source: https://github.com/Microsoft/tslib.git
 
@@ -655,7 +655,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## electron 44.4.1
+## electron 44.12.0
 
 Source: https://github.com/electron/electron
 

@@ -2,13 +2,36 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
-## [Unreleased] - v2.0 WS-J red team and fuzzing
+## [2.0.0-beta.1] - 2026-12-09
+
+First public beta of v2. Every `v2.0` section below ships in this release (spec: docs/V2_SPEC.md, decisions: docs/V2_DECISIONS.md, manual checks: docs/V2_MANUAL_CHECKS.md).
+
+### Release status
+- CI is green on Windows, Linux and macOS: unit and integration tests, desktop and console end-to-end runs with visual regression, the native sensor (Windows, Linux), the anchor receiver, Keycloak OIDC login and the macOS self-test kit.
+- Builds are unsigned (no paid certificates). The release workflow (.github/workflows/release.yml) produces an SBOM, SLSA provenance, Sigstore signatures and GitHub build attestations for each artifact; it runs when the release tag is pushed (docs/RELEASING.md).
+- Items marked BLOCKED: ENVIRONMENT UNAVAILABLE in docs/V2_MANUAL_CHECKS.md (kernel components, paid Apple entitlements, real MDM tenants) were not run and are not claimed.
+
+### Fixed during release hardening
+- Linux: the process probe returned local addresses in /proc hex form, so the secrets broker refused every SDK `secret()` call on Linux.
+- Marketplace: a pack URL on another origin under a local-path index now gets a clear refusal instead of a URL parse error on Linux and macOS.
+- Sensor channel: a refusal in the middle of a received chunk stops processing, so the audited reason is the real one (for example "signature invalid").
+- Windows: Windows PowerShell 5.1 helpers no longer break when the app is started from PowerShell 7 (inherited PSModulePath).
+- Windows sandbox: AppContainer launches use long paths; an 8.3 short path such as `C:\Users\RUNNER~1` cannot be resolved inside an AppContainer.
+- CI ingest token: signatures are compared in canonical form, closing a rare acceptance of a re-encoded signature.
+- End-to-end runs: native window occlusion, the macOS keychain dialog and GPU-dependent antialiasing no longer affect test results (test harness only).
+- Dependencies: `tar` raised to 8.1.5 for a high-severity advisory (build tooling only).
+
+### Known issues
+- On macOS the unsigned app asks for keychain access on first start; the local API starts after the dialog is answered.
+- Inside the Windows AppContainer sandbox, Windows PowerShell module auto-loading was unreliable on the GitHub runner image (cmdlets intermittently not recognized); not reproduced on a desktop machine.
+
+## [2.0.0-beta.1] - v2.0 WS-J red team and fuzzing
 - Red-team suite (98 runnable scenarios, 1 pending: the native uninstaller, BLOCKED: ENVIRONMENT UNAVAILABLE; MCP, secrets, fleet, consent and chat-approval scenarios run against the integrated M1-M5 code), scorecard in docs/redteam, `npm run redteam`, seeded parser fuzzing.
 - Security fixes found by it: Restricted data no longer leaves unflagged to a learned host (gist/paste upload), refused broker caller attestations are audited with a HIGH alert, fail-closed gate for oversized or invalid hook fields, long-command truncation, egress host canonicalisation and loopback checks, custom-agent engine-event spoofing, config/policy weakening gaps, key-substring redaction, OTLP malformed-structure hardening, exact renderer-page IPC trust.
 - Found by the M7 scenarios: DNS lookups after a credential read now raise `exfil_correlation` and the DNS-encoded-data gate rule covers flags, `drill` and `Resolve-DnsName`; canary decoys are matched after path normalisation (`../` detours); the gate deny reason no longer says canary.
 
 
-## [Unreleased] - v2.0 WS-H Privileged sensor (items 62 to 75)
+## [2.0.0-beta.1] - v2.0 WS-H Privileged sensor (items 62 to 75)
 
 See [docs/SENSOR.md](docs/SENSOR.md). The native sensor in `sensor/` is source for review and was not compiled or run; manual checks are in `docs/V2_MANUAL_CHECKS.md` (WS-H).
 
@@ -18,7 +41,7 @@ See [docs/SENSOR.md](docs/SENSOR.md). The native sensor in `sensor/` is source f
 - Endpoint logic with tests: application allowlisting, device control, DLP decisions, work-profile scope, compliance checks and health score, vulnerability matching, browser extension risk and policy documents, ransomware guard and rollback cache, phishing scoring, process tree, hunt, restorable quarantine, privileged-mode settings.
 - `sensor.*` config (off by default, weakening rules), `sensor_*` tables, read-only `GET /api/v2/sensor/status` and `/api/v2/sensor/commands`, DNS canary hook `engine.canaryDns`.
 - `sensor/`: Rust core, Windows minifilter, ETW and WFP backend, Linux eBPF programs and loader, macOS Endpoint Security client, packaging notes; TypeScript-generated authority parity fixtures for the Rust core.
-## [Unreleased] - v2.0 WS-I SDKs, compliance evidence, rule marketplace
+## [2.0.0-beta.1] - v2.0 WS-I SDKs, compliance evidence, rule marketplace
 
 ### Added
 - Python and TypeScript SDKs (item 35) with framework examples run in CI against a real engine; SDK badge in the Agents screen. See docs/SDK.md.
@@ -31,12 +54,12 @@ See [docs/SENSOR.md](docs/SENSOR.md). The native sensor in `sensor/` is source f
 - SDK workload identity (WSI-23): `identityFile` / `identity_file` registers the agent and signs every event batch with Ed25519; the engine then refuses that agent's unsigned batches. New routes `POST /api/v2/sdk/register` and `POST /api/v2/sdk/events`.
 - Compliance and Marketplace pages follow the WS-F UI rules (strings via t(), skeleton and error states, typed phrase and reason for destructive actions) and are in the desktop navigation.
 - Config: `marketplace.*`, `compliance.frameworks`. Routes: `/api/v2/compliance/*` and `/api/v2/marketplace/*` (read), `/api/v2/control/{compliance,marketplace}/*` (socket only).
-## [Unreleased] - WS-G advanced detection
+## [2.0.0-beta.1] - WS-G advanced detection
 
 ### Added
 - Anomaly baselines (item 37), canaries and honey files (38), sandboxed execution (39), usage, budgets and runaway-loop pause (41), browser automation detection with a native messaging host (43), file snapshots and rollback (44), session replay (30), signed offline bundles and air-gapped mode (46). See [docs/WSG_ADVANCED_DETECTION.md](docs/WSG_ADVANCED_DETECTION.md) and decisions WSG-1 to WSG-13.
 
-## [Unreleased] - v2.0 M6 UI screens (WS-F)
+## [2.0.0-beta.1] - v2.0 M6 UI screens (WS-F)
 
 Items 52 to 61; see [docs/V2_UI.md](docs/V2_UI.md) and decisions WSF-1 to WSF-24.
 
@@ -60,7 +83,7 @@ Items 52 to 61; see [docs/V2_UI.md](docs/V2_UI.md) and decisions WSF-1 to WSF-24
 ### Fixed
 - The report text read "The score is no earlier history to compare with" and lower-cased acronyms in recommendations ("12 mcp servers").
 
-## [Unreleased] - v2.0 WS-A Secrets and outbound (M2b)
+## [2.0.0-beta.1] - v2.0 WS-A Secrets and outbound (M2b)
 
 See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md); decisions WSA-1 to WSA-15 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
 
@@ -74,7 +97,7 @@ See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md);
 - Config: `broker.*`, `redaction.*`, `egress.correlation_window_s`, `egress.block_threshold`, `egress.correlation_learn_days`, `features.broker`, `features.redaction`; every weakening needs the admin role and a reason.
 - Dependency: `@peculiar/x509` (MIT) for the CA.
 
-## [Unreleased] - v2.0 WS-B: MCP and agent supply chain
+## [2.0.0-beta.1] - v2.0 WS-B: MCP and agent supply chain
 
 ### Added
 - **Pinned registry hosts (item 12 security).** Registry, OSV and threat-feed fetches go only to a pinned host list over HTTPS with certificate validation on plus SPKI pins (primary and backup per host) and pinned redirects. A mismatch fails closed (the verdict follows the offline rule), raises a HIGH `supply.pin_mismatch` alert and is audited. New `packages.registry_pins` key; changing or removing pins is a weakening.
@@ -90,14 +113,14 @@ See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md);
 
 ### Fixed
 - `contentText` included structural keys such as `type` in the text it scanned.
-## [Unreleased] - v2.0 WS-D governance
+## [2.0.0-beta.1] - v2.0 WS-D governance
 
 ### Added
 - Consent and notice (items 76 to 78): notice generated from the active configuration, full-window first-run screen on managed devices, signed append-only consent records, withdrawal in Settings > Privacy (desktop only), restricted mode, `cortextrace consent accept` for headless engines.
 - Escalation (item 79): routing, fair-process messages, acknowledgement SLA, exceptions, grouping of system-caused failures.
 - Encrypted backups, off-device replica, restore drills, legal holds and signed audit retention cuts (item 81).
 - Read routes `/api/v2/consents`, `/escalations`, `/backups`, `/legal-holds`, `/audit`, `/consent/notice`, `/consent/history`; Consent and Escalations pages; Settings > Backups. See [docs/GOVERNANCE.md](docs/GOVERNANCE.md).
-## [Unreleased] - WS-C Fleet server
+## [2.0.0-beta.1] - WS-C Fleet server
 
 ### Added
 - Web console (`console/`, React 19, Vite, `@cortextrace/ui`): sign-in through the existing OIDC and SAML flows, Home with the posture score, devices and device detail with lock, wipe, isolate, release, uninstall token and revoke, enrolment tokens, policies with dry run, promote, signed bundles and staged rollout, the approvals inbox (keyboard and mobile), events and alerts, users, groups, roles and tenants with a tenant switcher, audit log with chain verification, the setup checklist, role-based views, and a "not available on this server yet" state for routes this build does not serve. Served by the fleet server under `/console/` with a strict CSP (`console:` config, `npm run build:console`, WSC-23 to WSC-27, `docs/CONSOLE.md`).
@@ -111,7 +134,7 @@ See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md);
 - SAML 2.0 single sign-on (item 19, WSC-20): SP-initiated, HTTP-POST binding, signed assertion required; unsigned, wrong audience, expired, replayed and signature-wrapped assertions are refused. Uses `@node-saml/node-saml` (devDependency).
 - ClickHouse `EventStore` adapter and `storage.events` backend switch (item 21, WSC-21): daily partitions, TTL from retention, batched inserts, cursor pages, typed query parameters; tested against an in-process fake and, with `CLICKHOUSE_URL`, a real server.
 - Signing keys outside the server (items 18 and 32, WSC-22): `Signer` with local, external-command and AWS KMS (SigV4 over fetch, no SDK) providers; `signing:` config; `signing_keys.provider`/`key_ref` (migration C).
-## [Unreleased] - v2.0 WS-E Integrations (M5)
+## [2.0.0-beta.1] - v2.0 WS-E Integrations (M5)
 
 ### Added
 - SIEM export in OCSF 1.3 with Splunk HEC, Sentinel, Elastic, syslog over TLS and signed webhook destinations, at-least-once delivery, dead letters and lag alerts.
@@ -127,7 +150,7 @@ See [docs/BROKER.md](docs/BROKER.md) and [docs/REDACTION.md](docs/REDACTION.md);
 
 Documentation: [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md); decisions WSE-1 to WSE-21.
 
-## [Unreleased] - v2.0 STEP 1 Contracts
+## [2.0.0-beta.1] - v2.0 STEP 1 Contracts
 
 Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](docs/V2_CONTRACTS.md) and decisions C-1 to C-32 in [docs/V2_DECISIONS.md](docs/V2_DECISIONS.md).
 
@@ -152,7 +175,7 @@ Frozen interfaces for the parallel v2 workstreams; see [docs/V2_CONTRACTS.md](do
 - `POST /api/v2/events` refuses the engine-only v2 event types with 422. v1 types are unchanged.
 - Text colour tokens now meet WCAG 4.5:1 in every theme: muted text, severity text, the accent as text, and primary buttons.
 
-## [Unreleased] - v2.0 M2a Enforcement core (gate, policies, approvals, kill switch, egress)
+## [2.0.0-beta.1] - v2.0 M2a Enforcement core (gate, policies, approvals, kill switch, egress)
 
 Personal mode is unchanged by default: the gate starts in `observe` (nothing is held or blocked, hooks stay fail-open), and the egress proxy only applies to agents started with `cortextrace run`. First run and Settings › Gate recommend "Ask on risky actions" with a one-click switch.
 
@@ -193,7 +216,7 @@ Personal mode is unchanged by default: the gate starts in `observe` (nothing is 
 - **Security (red-team backport):** `bash -c "rm -rf ~/"` is detected; host names are canonicalised (case, trailing dot) for egress rules, the DoH list and gate network targets; every loopback spelling is refused by the proxy self-access check, also on the resolved address; agents (ingest, custom mappings) cannot submit engine-only v2 event types; adding an enforced allow that outranks a protective policy, narrowing or de-prioritising one, a new per-agent gate override below the default and demoting a v1 policy now count as weakenings; secret-looking key names (`db_password`, `AWS_SECRET_ACCESS_KEY`, `sessionToken`) are redacted; malformed OTLP fields no longer drop the whole batch and kvlist nesting is bounded; only the packaged renderer page is a trusted IPC sender.
 - Quitting could show "A JavaScript error occurred in the main process: statement has been finalized" and hang: the final event flush scheduled a tray update that ran after the database closed (present since v0.1). Held gate actions are resolved before shutdown, the store refuses use after close, and shutdown of each listener is bounded at 5 s as a safety net.
 
-## [Unreleased] - v2.0 M1 Foundations
+## [2.0.0-beta.1] - v2.0 M1 Foundations
 
 Builds on v0.1.0 toward v2.0 (`docs/V2_SPEC.md`). Personal mode keeps working unchanged: `/v1` API aliases stay for 12 months, v1 events stay readable, and installed hooks are upgraded automatically.
 

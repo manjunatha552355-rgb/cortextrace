@@ -132,10 +132,10 @@ test('watchdog: restarts a killed or crashed engine, records why, leaves a delib
     await wait(() => (w as unknown as { child: unknown }).child != null);
     requestStop(d2.dir);
     (w as unknown as { child: { kill(s?: string): void } }).child.kill();
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(w.restarts, 1);
+    // wait until the watchdog has handled the exit (a fixed sleep let w.stop() win under load and the record was never written)
+    await wait(() => readFileSync(join(d2.dir, 'restarts.jsonl'), 'utf8').includes('"deliberate":true'));
+    assert.equal(w.restarts, 1, 'a deliberate stop is not restarted');
     w.stop();
-    assert.ok(readFileSync(join(d2.dir, 'restarts.jsonl'), 'utf8').includes('"deliberate":true'));
     d2.cleanup();
   } finally { t.cleanup(); }
 });
