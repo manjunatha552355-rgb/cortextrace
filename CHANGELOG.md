@@ -2,6 +2,18 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [2.0.0-beta.2] - 2026-12-09
+
+Second public beta. 2.0.0-beta.1 was tagged and built but never published; its release step rejected the newer signature formats.
+
+### Fixed
+- Runaway-loop protection: file changes seen only by the filesystem watcher (a build or render rewriting its output) were counted as repeated agent calls and paused the session. They are no longer counted.
+- Resuming a paused session did not stick: a repeat window that slid and refilled paused the session again within seconds. The count restarts after a pause and on resume.
+- A paused session now still allows read-only actions; writes, commands and other risky actions stay denied.
+- Attack-chain node labels overflowed their boxes (cut by character count, not width). Labels are now fitted by measured width, and the built-in checker reports node text outside its shape as a serious issue.
+- Test suite: two failures seen once during a video render were investigated; four full runs under CPU, disk and render load and a 20-run end-to-end gate did not reproduce them. Not claimed fixed.
+- Release verification accepts cosign's bundle format and the SLSA generator's Sigstore v0.3 bundle, still checking every field.
+
 ## [2.0.0-beta.1] - 2026-12-09
 
 First public beta of v2. Every `v2.0` section below ships in this release (spec: docs/V2_SPEC.md, decisions: docs/V2_DECISIONS.md, manual checks: docs/V2_MANUAL_CHECKS.md).
