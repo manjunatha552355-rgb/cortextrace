@@ -344,3 +344,12 @@ test('filter URL: console setParams writes the page URL and a fresh read restore
     assert.ok(fireNav.length >= 2, 'subscribers are told so the screen re-reads the URL');
   } finally { g.window = saved.window; g.location = saved.location; g.history = saved.history; delete g.Event; }
 });
+
+test('counted console strings use the singular form for one', async () => {
+  const { ctn } = await import('../console/src/strings.ts');
+  assert.equal(ctn('factor.silent', 1), '1 device has not sent a heartbeat for 15 minutes');
+  assert.equal(ctn('factor.silent', 3), '3 devices have not sent a heartbeat for 15 minutes');
+  assert.equal(ctn('factor.critical', 1), '1 critical event in the last 24 hours');
+  assert.equal(ctn('bell.alerts', 2), '2 high or critical events in the last 24 hours');
+  for (const id of ['silent', 'risk', 'approvals', 'critical', 'high', 'bundle', 'mdm']) assert.doesNotMatch(ctn(`factor.${id}` as never, 1), /^1 \w+s\b(?! is| has| needs| does)/, id);
+});

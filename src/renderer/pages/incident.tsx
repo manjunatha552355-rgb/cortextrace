@@ -121,7 +121,7 @@ export function IncidentPage({ route, nav }: PageProps) {
       </Card>
 
       <AlertLines severity={top.severity} at={last} what={det?.rule_name ?? top.title} why={det?.reason ?? t('incident.dets_in_timeline')}
-        evidence={det?.evidence.slice(0, 3).map((e, i) => ({ label: e.slice(0, 60), href: `#/incident?id=${id}&e=${i}` }))}
+        evidence={det?.evidence.slice(0, 3).map((e, i) => ({ label: e, href: `#/incident?id=${id}&e=${i}` }))}
         next={[{ id: 'rec', label: det?.recommended_action ?? t('incident.review_timeline'), onClick: () => setTab('timeline') }, ...(sessionId ? [{ id: 'kill', label: t('incident.kill'), kind: 'danger' as const, onClick: () => void kill() }] : [])]} />
       {msg && <div className="banner" role="status">{msg}</div>}
 

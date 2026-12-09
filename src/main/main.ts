@@ -274,7 +274,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
       w.webContents.reload();
       await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
       progress(`visual ${theme}: page clock ${await ejsv('new Date().toISOString()')}`);
-      await w.webContents.insertCSS('*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; scroll-behavior: auto !important; }');
+      await w.webContents.insertCSS('*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; scroll-behavior: auto !important; pointer-events: none !important; }'); // no :hover from the real mouse resting over the window
       // Mask, not a skipped screen: [data-volatile] marks the one kind of text that is the wall-clock time the engine wrote a row (audit entry times).
       // The fixed page clock cannot change a stored timestamp, so that text is hidden (layout kept) and everything else on the screen is still compared.
       // The hidden text still sized its auto-width table column, so a wider time ("10:12:55" vs "9:41:11") moved every column after
@@ -319,6 +319,9 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   progress('onboarding captured');
   // CORTEXTRACE_E2E_THEME=dark|high-contrast re-runs the a11y checks (contrast) in another theme
   rt!.engine.config.update({ ui: { onboarded: true, ...(process.env.CORTEXTRACE_E2E_THEME ? { theme: process.env.CORTEXTRACE_E2E_THEME as 'dark' } : {}) } });
+  // CORTEXTRACE_E2E_SIZE=1024x640 re-runs the page checks (text fit, target size) at another window size, e.g. the minimum
+  const size = /^(\d+)x(\d+)$/.exec(process.env.CORTEXTRACE_E2E_SIZE ?? '');
+  if (size) w.setContentSize(Number(size[1]), Number(size[2]));
   w.webContents.reload();
   await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()));
   await wait(1500);

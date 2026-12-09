@@ -28,7 +28,7 @@ export const CONSOLE_EN = {
   'view.analyst': 'Analyst', 'view.developer': 'Developer', 'view.executive': 'Executive',
   'bell.none': 'Nothing needs your attention.',
   'bell.approvals': '{count} approvals waiting',
-  'bell.alerts': '{count} high or critical events in the last 24 hours',
+  'bell.alerts': '{count} high or critical events in the last 24 hours', 'bell.alerts.one': '1 high or critical event in the last 24 hours',
   'bell.silent': '{count} devices silent',
   'banner.offline': 'You are offline or the server is unreachable. Showing data from the last sync, {time}.',
   'banner.offline_never': 'You are offline or the server is unreachable. Nothing has been loaded yet.',
@@ -68,3 +68,6 @@ export type ConsoleKey = keyof typeof CONSOLE_EN;
 const ALL: Catalogue & Record<string, string> = { ...STRINGS_EN, ...CONSOLE_EN };
 /** Look up a console or shared-library string; `{name}` placeholders are filled with text (React escapes it). */
 export const ct = (key: ConsoleKey | StringKey, vars: Record<string, string | number> = {}): string => t(key as StringKey, vars, ALL);
+/** Count-aware lookup: `<key>.one` when count is 1 and that key exists, else `<key>` ("1 device", not "1 devices"). */
+export const ctn = (key: ConsoleKey, count: number, vars: Record<string, string | number> = {}): string =>
+  ct((count === 1 && `${key}.one` in ALL ? `${key}.one` : key) as ConsoleKey, { ...vars, count });

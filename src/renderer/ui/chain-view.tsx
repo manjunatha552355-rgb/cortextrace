@@ -7,7 +7,7 @@ import { t } from './strings.ts';
 import { saveFile, stamp } from './download.ts';
 import { localTime } from './format.ts';
 
-const W = 168, H = 42, GX = 214, GY = 66, PAD = 24;
+const W = 168, H = 42, GX = 240, GY = 66, PAD = 24;
 
 function shape(type: NodeType, w: number, h: number): string {
   switch (type) {
@@ -110,10 +110,12 @@ export function AttackChainView({ events, onOpenEvent, height = 420, mini = fals
             const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2;
             const d = e.back ? `M${a.x + W / 2} ${a.y}C${a.x + W / 2} ${a.y - 40} ${b.x + W / 2} ${b.y - 40} ${b.x + W / 2} ${b.y}` : `M${x1} ${y1}C${x1 + 40} ${y1} ${x2 - 40} ${y2} ${x2} ${y2}`;
             const on = hl ? hl.edges.has(e.id) : e.critical;
+            // forward label ends just before its arrival point: edges fanning out of one node share their start but their ends are apart; the 72 px gap (GX - W) fits the longest kind
+            const lx = e.back ? (a.x + b.x + W) / 2 : x2 - 8, ly = e.back ? Math.min(a.y, b.y) - 32 : y2 - 6;
             return (
               <g key={e.id} className="chain-edge" aria-hidden="true">
                 <path d={d} fill="none" stroke={on ? (hl ? 'var(--accent)' : 'var(--sev-critical)') : 'var(--text-2)'} strokeOpacity={on ? 1 : 0.55} strokeWidth={on ? 2.4 : 1.2} strokeDasharray={e.back ? '4 3' : undefined} markerEnd={on && !hl ? 'url(#arr-c)' : 'url(#arr)'} />
-                {!mini && <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 4} className="chain-elabel" textAnchor="middle">{e.back ? '↺ ' : ''}{e.kind.replace('_', ' ')}</text>}
+                {!mini && <text x={lx} y={ly} className="chain-elabel" textAnchor={e.back ? 'middle' : 'end'}>{e.back ? '↺ ' : ''}{e.kind.replace('_', ' ')}</text>}
               </g>
             );
           })}
@@ -125,6 +127,7 @@ export function AttackChainView({ events, onOpenEvent, height = 420, mini = fals
                 <path d={shape(n.type, W, H)} fill="var(--surface)" fillRule="evenodd" stroke={stroke(n)} strokeWidth={n.critical || hl?.nodes.has(n.id) ? 2.4 : 1.3} strokeDasharray={n.type === 'untrusted_input' ? '5 3' : undefined} />
                 <text x="12" y={H / 2 + 4} className="chain-glyph" aria-hidden="true">{GLYPH[n.type]}</text>
                 <text x="28" y={H / 2 - 3} className="chain-type" aria-hidden="true">{NODE_LABEL[n.type]}</text>
+                <title>{n.label}</title>
                 <text x="28" y={H / 2 + 11} className="chain-label" aria-hidden="true">{n.label.length > 22 ? `${n.label.slice(0, 21)}…` : n.label}</text>
               </g>
             );

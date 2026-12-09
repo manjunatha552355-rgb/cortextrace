@@ -3,7 +3,7 @@
 // Variants by view (item 58): analyst sees everything, developer sees their devices and approvals, executive sees
 // posture only.
 import { Card, SeverityLabel, Stat } from '../../../src/renderer/ui/components.tsx';
-import { ct, type ConsoleKey } from '../strings.ts';
+import { ct, ctn, type ConsoleKey } from '../strings.ts';
 import { useApp } from '../app-context.tsx';
 import { useAsync } from '../hooks.ts';
 import { navigate } from '../router.ts';
@@ -57,7 +57,7 @@ export function Home() {
     : devices.data ? computePosture({ devices: devices.data, approvals: approvals.data ?? [], severity24h: null, now }) : null;
   const first = summaryOk ? summary : devices;
   const pendingApprovals = sm ? sm.approvals.pending : approvals.data?.length;
-  const factorText = (f: Factor) => ct(`factor.${f.id}` as ConsoleKey, { count: f.count });
+  const factorText = (f: Factor) => ctn(`factor.${f.id}` as ConsoleKey, f.count);
 
   if (!summaryOk && !can(me, 'listDevices')) return <><PageHeader title={ct('home.title')} />{view === 'executive' && <p className="muted">{ct('home.exec_note')}</p>}<DeniedState role={requiredRole('getDashboardSummary')} /></>;
   if (first.loading && !first.data) return <><PageHeader title={ct('home.title')} /><Skeleton rows={6} /></>;

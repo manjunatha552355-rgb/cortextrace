@@ -107,6 +107,17 @@ function translucentAncestor(el: Element): boolean {
 }
 
 /** Runs every rule on the document. `serious` violations fail e2e. */
+/** Text cut with an ellipsis shows its full value as a tooltip on hover, everywhere: set when the pointer reaches a truncated box. */
+export function showFullTextOnHover(doc: Document) {
+  doc.addEventListener('pointerover', (e) => {
+    for (let el = e.target as HTMLElement | null; el && el !== doc.body; el = el.parentElement) {
+      if (getComputedStyle(el).textOverflow !== 'ellipsis') continue;
+      if (el.scrollWidth > el.clientWidth + 1 && !el.title) el.title = (el.textContent ?? '').trim();
+      return;
+    }
+  });
+}
+
 export function checkDocument(doc: Document = document): A11yViolation[] {
   const out: A11yViolation[] = [];
   const add = (rule: string, impact: A11yViolation['impact'], el: Element | null, message: string) => out.push({ rule, impact, target: el ? describe(el) : 'document', message });
@@ -149,6 +160,43 @@ export function checkDocument(doc: Document = document): A11yViolation[] {
     const r = ratio(over(fg, bg), bg);
     const need = isLarge(parseFloat(s.fontSize), Number(s.fontWeight)) ? 3 : 4.5;
     if (r + 0.02 < need) add('color-contrast', 'serious', el, `Contrast ${r.toFixed(2)}:1 is below ${need}:1 (${s.color} on rgb(${bg.slice(0, 3).map(Math.round).join(', ')})).`);
+  }
+  // text that does not fit its box (1.4.10/1.4.12): spilling out of it or clipped without an ellipsis
+  const tw = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const fit = new Set<Element>();
+  for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+    const el = n.parentElement;
+    if (!el || fit.has(el) || !n.textContent?.trim() || el.closest('svg, .sr-only, option, script, style, [aria-hidden="true"]') || !visible(el)) continue;
+    fit.add(el);
+    let box: Element = el;
+    while (box.parentElement && getComputedStyle(box).display.startsWith('inline') && box !== doc.body) box = box.parentElement;
+    const s = getComputedStyle(box), b = box.getBoundingClientRect();
+    if (!b.width) continue;
+    const range = doc.createRange(); range.selectNodeContents(n);
+    const t = range.getBoundingClientRect();
+    if (!t.width) continue;
+    const out1 = t.right > b.right + 1 || t.left < b.left - 1;
+    const scrolls = /auto|scroll/.test(s.overflowX);
+    // CSS ellipsis is visual only (assistive technology reads the full text; showFullTextOnHover gives it to pointer users)
+    if (s.textOverflow !== 'ellipsis' && out1 && !scrolls) {
+      add(s.overflowX === 'visible' ? 'text-overflow' : 'text-clipped', 'moderate', box, `Text runs past its box by ${Math.round(Math.max(t.right - b.right, b.left - t.left))} px: "${n.textContent.trim().slice(0, 60)}".`);
+    } else if (!out1 && s.whiteSpace === 'nowrap' && box.parentElement) {
+      // a nowrap box (a button, a chip) sized by its text can itself run past its container
+      const p = box.parentElement, pb = p.getBoundingClientRect();
+      if ((b.right > pb.right + 1 || b.left < pb.left - 1) && !/auto|scroll/.test(getComputedStyle(p).overflowX)) add('text-overflow', 'moderate', box, `Box runs past its container by ${Math.round(Math.max(b.right - pb.right, pb.left - b.left))} px: "${n.textContent.trim().slice(0, 60)}".`);
+    }
+  }
+  // reflow (1.4.10): the page pane must not scroll sideways; name the outermost element that pushes past its edge
+  for (const c of doc.querySelectorAll<HTMLElement>('.content')) {
+    if (c.scrollWidth <= c.clientWidth + 1) continue;
+    const edge = c.getBoundingClientRect().left + c.clientWidth;
+    const pushes = (el: Element) => el.getBoundingClientRect().right > edge + 1;
+    for (const el of c.querySelectorAll('*')) {
+      if (!pushes(el) || el.parentElement !== c && pushes(el.parentElement!) || el.closest('svg') && el.tagName !== 'svg') continue;
+      let p = el.parentElement, inScroller = false;
+      for (; p && p !== c; p = p.parentElement) if (/auto|scroll|hidden|clip/.test(getComputedStyle(p).overflowX)) { inScroller = true; break; }
+      if (!inScroller) add('page-scroll-x', 'moderate', el, `Page scrolls sideways: this box ends ${Math.round(el.getBoundingClientRect().right - edge)} px past the pane.`);
+    }
   }
   // target size (2.5.8): undersized targets pass when no other target is within the 24 px square around them
   const targets = [...doc.querySelectorAll(TARGETS)].filter((el) => visible(el) && !el.closest('p, li > a:only-child'));

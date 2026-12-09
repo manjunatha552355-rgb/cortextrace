@@ -33,8 +33,10 @@ html[data-density='compact'] .stat { padding: 7px 10px; }
 .alert3-row { display: grid; grid-template-columns: 120px 1fr; gap: 10px; align-items: baseline; }
 .alert3-k { color: var(--text-3); font-size: 12px; font-weight: 560; }
 .alert3-v { min-width: 0; overflow-wrap: anywhere; }
-.alert3-ev { display: inline-flex; gap: 6px; margin-left: 8px; }
+.alert3-ev { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-left: 8px; max-width: 100%; }
+.alert3-ev .badge { display: inline-block; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alert3-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.alert3-actions .btn { white-space: normal; height: auto; min-height: 24px; padding-block: 3px; max-width: 100%; text-align: left; }
 
 /* ---------- list screen ---------- */
 .list-screen { display: flex; flex-direction: column; min-width: 0; }
@@ -121,7 +123,7 @@ kbd { font: 12px var(--mono); border: 1px solid var(--border-strong); border-bot
 .chain-glyph { font: 700 13px var(--mono); fill: var(--text); }
 .chain-type { font: 600 9.5px var(--font); fill: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
 .chain-label { font: 12px var(--mono); fill: var(--text); }
-.chain-elabel { font: 10px var(--font); fill: var(--text-2); }
+.chain-elabel { font: 10px var(--font); fill: var(--text-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
 .chain-glyph-l { font: 700 12px var(--mono); width: 14px; display: inline-block; text-align: center; }
 .chain-tools { align-items: center; }
 .chain-foot { margin-top: 8px; display: grid; gap: 8px; }

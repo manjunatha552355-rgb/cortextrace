@@ -398,7 +398,7 @@ async function visualRuns() {
       if (!(await go(wc, r.path))) report.errors.push(`[${run.name}] ${r.path} never finished loading`);
       const text = await js(wc, `document.getElementById('main').innerText`);
       if (!new RegExp(r.expect, 'i').test(text)) report.errors.push(`[${run.name}] ${r.path}: expected /${r.expect}/ not found`);
-      await wc.insertCSS('*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }'); // insertCSS is not subject to the page's strict CSP
+      await wc.insertCSS('*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; pointer-events: none !important; }'); /* no :hover from the real mouse over the window */ // insertCSS is not subject to the page's strict CSP
       if (!(await waitFor(wc, `document.documentElement.getAttribute('data-theme') === '${theme}'`, 5000))) report.errors.push(`[${run.name}] theme ${theme} was not applied`);
       // the page must have painted (window showing, fonts loaded, two frames drawn, the screen's content present) before the capture; a blank frame is a failed capture
       // polled, never awaited inside the page: a window that is not drawing never runs requestAnimationFrame, and an awaited promise would hang the run

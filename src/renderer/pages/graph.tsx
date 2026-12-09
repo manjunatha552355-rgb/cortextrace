@@ -1,3 +1,4 @@
+import { placeLabels } from '../ui/labels.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, type SimulationNodeDatum, type SimulationLinkDatum } from 'd3-force';
 import type { PageProps } from '../App.tsx';
@@ -111,6 +112,11 @@ function ForceGraph({ nodes, links, onSelect, selected }: { nodes: GNode[]; link
     return { x: (clientX - r.left - view.x) / view.k, y: (clientY - r.top - view.y) / view.k };
   };
 
+  // Labels never pile up: placed in priority order (hovered/selected, agents, MCP servers, events by risk, then the rest when zoomed in)
+  // and a label whose box would overlap one already placed is left out; hover, select or zoom shows it.
+  const labelText = (n: GNode) => (n.kind === 'agent' ? agentName(n.label) : n.label.length > 32 ? `${n.label.slice(0, 30)}…` : n.label);
+  const labelled = placeLabels(nodes, view.k, hover, selected?.id ?? null, labelText, radius);
+
   return (
     <svg ref={svgRef} role="img" aria-label={t('pg.graph.agent_relationship_graph')}
       onWheel={(e) => {
@@ -154,14 +160,15 @@ function ForceGraph({ nodes, links, onSelect, selected }: { nodes: GNode[]; link
               {n.kind === 'agent'
                 ? <rect data-id={n.id} x={-r} y={-r} width={r * 2} height={r * 2} rx={5} style={{ fill: KIND_COLOR[n.kind], stroke: 'var(--surface)' }} strokeWidth={2 / view.k} />
                 : <circle data-id={n.id} r={r} style={{ fill: KIND_COLOR[n.kind], stroke: selected?.id === n.id ? 'var(--text)' : 'var(--surface)' }} strokeWidth={(selected?.id === n.id ? 2.5 : 1.5) / view.k} />}
-              {(n.kind === 'agent' || n.kind === 'mcp_server' || n.kind === 'security_event' || hover === n.id || selected?.id === n.id || view.k > 1.6) && (
-                <text y={r + 12 / view.k} textAnchor="middle" fontSize={11 / view.k} style={{ fill: 'var(--text-2)', pointerEvents: 'none', paintOrder: 'stroke', stroke: 'var(--surface)', strokeWidth: 3 / view.k }}>
-                  {n.kind === 'agent' ? agentName(n.label) : n.label.length > 32 ? `${n.label.slice(0, 30)}…` : n.label}
-                </text>
-              )}
             </g>
           );
         })}
+        {/* labels in their own layer above every node, so a later node never covers one */}
+        {nodes.filter((n) => labelled.has(n.id)).map((n) => (
+          <text key={n.id} x={n.x ?? 0} y={(n.y ?? 0) + radius(n) + 12 / view.k} textAnchor="middle" fontSize={11 / view.k} opacity={neighbors && !neighbors.has(n.id) ? 0.2 : 1} style={{ fill: 'var(--text-2)', pointerEvents: 'none', paintOrder: 'stroke', stroke: 'var(--surface)', strokeWidth: 3 / view.k }}>
+            {labelText(n)}
+          </text>
+        ))}
       </g>
     </svg>
   );

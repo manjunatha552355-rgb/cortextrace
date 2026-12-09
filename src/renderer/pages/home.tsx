@@ -64,7 +64,7 @@ export function HomePage({ nav }: PageProps) {
   const oldest = (pending.data ?? []).reduce((m, a) => Math.min(m, a.created_at), Infinity);
   const blocked24 = (decisions.data?.items ?? []).filter((x) => x.ts >= now - DAY).length;
   const tileBody: Record<TileId, () => ReactNode> = {
-    incidents: () => <Stat label={t('home.tiles.incidents')} value={incidents.length} hint={<>{(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((s) => <span key={s} style={{ marginRight: 8 }}>{SEVERITY[s].label} {bySev(s)}</span>)}</>} onClick={() => nav('threats')} />,
+    incidents: () => <Stat label={t('home.tiles.incidents')} value={incidents.length} hint={<>{(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const).map((s) => <span key={s} style={{ marginRight: 8, whiteSpace: 'nowrap', display: 'inline-block' }}>{SEVERITY[s].label} {bySev(s)}</span>)}</>} onClick={() => nav('threats')} />,
     approvals: () => <Stat label={t('home.tiles.approvals')} value={(pending.data ?? []).length} hint={pending.data?.length ? t('home.oldest_wait', { wait: waitTime(now - oldest) }) : t('home.none_waiting')} onClick={() => nav('approvals')} />,
     sessions: () => <Stat label={t('home.tiles.sessions')} value={ov.data?.kpis.active_sessions ?? '—'} hint={ov.data ? t('home.active_agents', { count: ov.data.kpis.active_agents }) : undefined} onClick={() => nav('sessions')} />,
     blocked: () => <Stat label={t('home.tiles.blocked')} value={decisions.error ? '—' : blocked24} hint={t('home.denied_by_gate')} onClick={() => nav('decisions')} />,

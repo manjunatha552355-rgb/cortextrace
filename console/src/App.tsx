@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Icon, Logo } from '../../src/renderer/ui/components.tsx';
 import { THEMES } from '../../src/renderer/ui/tokens.ts';
-import { ct, type ConsoleKey } from './strings.ts';
+import { ct, ctn, type ConsoleKey } from './strings.ts';
 import { authState, get, getToken, post, setToken, subscribeAuth, subscribeSync, sync } from './api.ts';
 import { AppContext, applyTheme, storedTheme, useApp, type ThemeChoice } from './app-context.tsx';
 import { useAsync, useInterval } from './hooks.ts';
@@ -178,7 +178,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
         <div className="menu-pop" role="status" aria-live="polite">
           {total === 0 && <p className="muted">{ct('bell.none')}</p>}
           {att.approvals > 0 && <a href="/console/approvals" onClick={(e) => { e.preventDefault(); navigate('/approvals'); }}>{ct('bell.approvals', { count: att.approvals })}</a>}
-          {att.alerts > 0 && <a href="/console/alerts" onClick={(e) => { e.preventDefault(); navigate('/alerts'); }}>{ct('bell.alerts', { count: att.alerts })}</a>}
+          {att.alerts > 0 && <a href="/console/alerts" onClick={(e) => { e.preventDefault(); navigate('/alerts'); }}>{ctn('bell.alerts', att.alerts)}</a>}
           {att.silent > 0 && <a href="/console/devices" onClick={(e) => { e.preventDefault(); navigate('/devices'); }}>{ct('bell.silent', { count: att.silent })}</a>}
         </div>
       </details>
