@@ -11,7 +11,7 @@
  * The sandbox is defence in depth, not a guarantee; escape attempts seen in a sandboxed session raise CRITICAL.
  */
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, copyFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep, basename } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -94,9 +94,12 @@ export function hasCommand(cmd: string): boolean {
 /** Builds the launch for this OS and profile. Throws when no unprivileged mechanism is available (fail closed). */
 export function buildLaunch(i: SandboxInput, helperPs1: string): LaunchSpec {
   const platform = i.platform ?? process.platform;
-  const project = resolve(i.project);
+  // An AppContainer cannot list C:\Users, so it cannot resolve an 8.3 short path (C:\Users\RUNNER~1): hand it long paths.
+  const long = (p: string) => { try { return platform === 'win32' ? realpathSync.native(p) : p; } catch { return p; } };
+  const project = long(resolve(i.project));
   mkdirSync(i.runDir, { recursive: true, mode: 0o700 });
-  const workDir = i.profile === 'strict' ? join(i.runDir, 'work') : project;
+  const runDir = long(i.runDir);
+  const workDir = i.profile === 'strict' ? join(runDir, 'work') : project;
   const network: LaunchSpec['network'] = i.profile === 'strict' ? 'llm_only' : 'proxy';
   const env: Record<string, string> = { CORTEXTRACE_SANDBOX: i.profile };
   if (i.proxyUrl) Object.assign(env, { HTTPS_PROXY: i.proxyUrl, HTTP_PROXY: i.proxyUrl, https_proxy: i.proxyUrl, http_proxy: i.proxyUrl, NODE_USE_ENV_PROXY: '1', NO_PROXY: 'localhost,127.0.0.1,::1' });
@@ -128,7 +131,7 @@ export function buildLaunch(i: SandboxInput, helperPs1: string): LaunchSpec {
     const full = /[\\/]/.test(cmd) ? resolve(cmd) : whereExe(cmd);
     if (full) {
       if (existsSync(full) && !/\\windows\\system32\\/i.test(full)) {
-        const rt = join(i.runDir, 'runtime');
+        const rt = join(runDir, 'runtime');
         mkdirSync(rt, { recursive: true });
         exe = join(rt, basename(full));
         if (!existsSync(exe)) copyFileSync(full, exe);

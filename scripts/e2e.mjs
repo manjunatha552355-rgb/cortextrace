@@ -26,7 +26,9 @@ const env = { ...process.env, CORTEXTRACE_HOME: home, CORTEXTRACE_AGENT_HOME: ag
 delete env.ELECTRON_RUN_AS_NODE;
 // E2E_APP runs an installed/packaged binary instead of the source checkout.
 // Headless Linux (xvfb) has no GPU; page capture fails with UnknownVizError unless GPU compositing is off.
-const gpuArgs = process.platform === 'linux' ? ['--disable-gpu'] : [];
+// macOS: safeStorage asks the login keychain at start; on an unattended Mac its access dialog is never answered and the
+// app waits forever (sampled: SecItemCopyMatching on the main thread). The run uses Chromium's mock keychain instead.
+const gpuArgs = process.platform === 'linux' ? ['--disable-gpu'] : process.platform === 'darwin' ? ['--use-mock-keychain'] : [];
 // Phase timestamps: tell slow app start, slow app run, slow process exit and slow post-checks apart.
 const T0 = Date.now(); const lap = (m) => console.log(`[e2e +${((Date.now() - T0) / 1000).toFixed(1)} s] ${m}`);
 const app = process.env.E2E_APP ? spawn(process.env.E2E_APP, gpuArgs, { env, stdio: 'inherit' }) : spawn(electron, [root, ...gpuArgs], { env, stdio: 'inherit' });

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -99,7 +99,8 @@ test('sandbox: engine run fails closed when no mechanism is available', async ()
 });
 
 test('sandbox (Windows AppContainer): cannot read ~/.ssh or reach the network, can write the project', { skip: process.platform !== 'win32' || !available().ok }, async () => {
-  const home = tmp('ct-home-'), proj = tmp('ct-proj-'), run = tmp('ct-run-');
+  // long paths in the command itself: the sandboxed process cannot expand an 8.3 short temp path (C:\Users\RUNNER~1)
+  const home = realpathSync.native(tmp('ct-home-')), proj = realpathSync.native(tmp('ct-proj-')), run = realpathSync.native(tmp('ct-run-'));
   mkdirSync(join(home, '.ssh'));
   writeFileSync(join(home, '.ssh', 'id_test'), 'PRIVATE-KEY-MATERIAL');
   const srv = createServer((s) => s.end('hi'));
