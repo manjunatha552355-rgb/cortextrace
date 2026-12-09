@@ -20,6 +20,9 @@ First public beta of v2. Every `v2.0` section below ships in this release (spec:
 - CI ingest token: signatures are compared in canonical form, closing a rare acceptance of a re-encoded signature.
 - End-to-end runs: native window occlusion, the macOS keychain dialog and GPU-dependent antialiasing no longer affect test results (test harness only).
 - Dependencies: `tar` raised to 8.1.5 for a high-severity advisory (build tooling only).
+- Windows: the running app no longer locks other applications' `.asar` files it observes (Electron's archive-aware fs kept them open; another app's build or update then failed with EBUSY). The main process uses `original-fs`, and the build fails if plain `fs` reappears.
+- Console: counts of one use singular wording ("1 alert", not "1 alerts").
+- Interface: text no longer runs outside its box at the minimum window size (1024 x 640). Attack-chain edge labels sit in the gap between nodes, graph labels are decluttered and drawn above nodes, long incident actions wrap, evidence chips and other truncated text show the full value on hover, and wide tables scroll inside their own card instead of the page. The built-in checker now reports text overflow, boxes running past their container and sideways page scrolling.
 
 ### Known issues
 - On macOS the unsigned app asks for keychain access on first start; the local API starts after the dialog is answered.
