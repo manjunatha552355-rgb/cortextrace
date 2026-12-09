@@ -276,7 +276,7 @@ export const PAGE_STRINGS = {
   'pg.gate.review_the_proposed_allowlist_below': 'Review the proposed allowlist below and switch to Enforce.',
   'pg.gate.egress_proxy': 'Egress proxy',
   'pg.gate.agents_started_with': 'Agents started with',
-  'pg.gate.send_their_traffic_through_this': 'send their traffic through this proxy. Agents that ignore proxy settings are not covered until the privileged sensor (M8).',
+  'pg.gate.send_their_traffic_through_this': 'send their traffic through this proxy. Agents that ignore proxy settings are not covered until the privileged endpoint sensor is turned on.',
   'pg.gate.mode_2': 'Mode:',
   'pg.gate.blocked_connections': 'Blocked connections',
   'pg.gate.in_enforce_mode_connections_to': 'In enforce mode, connections to destinations not on an agent\'s allowlist are blocked and listed here.',

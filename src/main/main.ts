@@ -414,7 +414,8 @@ async function runE2E(w: BrowserWindow, outDir: string) {
     // wait for the modal showing THIS action (every modal has the same buttons; the previous one may still be on screen)
     for (let i = 0; i < 40 && !modal; i++) { await wait(100); modal = await w.webContents.executeJavaScript(`(document.querySelector('[data-testid=gate-modal] [data-testid=gate-target]')?.textContent ?? '').endsWith('e2e-${verdict}') && !!document.querySelector('[data-testid=gate-modal] [data-testid=${testid}]')`); }
     if (modal) {
-      if (verdict === 'allow_once') await shot('98-gate-modal');
+      // capture the settled dialog, not its 140 ms entry fade
+      if (verdict === 'allow_once') { await w.webContents.executeJavaScript("Promise.all(document.querySelector('[data-testid=gate-modal]').getAnimations({ subtree: true }).map((a) => a.finished)).then(() => true)"); await shot('98-gate-modal'); }
       await w.webContents.executeJavaScript(typeReason);
       await wait(100);
       await w.webContents.executeJavaScript(`document.querySelector('[data-testid=gate-modal] [data-testid=${testid}]').click()`);

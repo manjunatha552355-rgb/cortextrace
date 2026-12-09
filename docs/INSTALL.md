@@ -3,13 +3,13 @@
 ## Windows 10 / 11
 
 1. Run `Cortextrace-x.y.z-win-x64.exe`. It installs per user into `%LOCALAPPDATA%\Programs\cortextrace` and needs no administrator rights. The `.msi` suits managed deployment (`msiexec /i Cortextrace-x.y.z-win-x64.msi /qn`).
-2. Unsigned builds show a SmartScreen prompt; choose *More info → Run anyway*. Official releases are Authenticode-signed.
+2. Builds are not code-signed yet, so SmartScreen shows a prompt; choose *More info → Run anyway*.
 3. Silent install/uninstall: `Cortextrace-x.y.z-win-x64.exe /S`, `"%LOCALAPPDATA%\Programs\cortextrace\Uninstall Cortextrace.exe" /S`.
 
 ## macOS 12+
 
 1. Open the `.dmg` and drag Cortextrace to Applications, or run the `.pkg`.
-2. Notarized releases open normally. For local unsigned builds: right-click → Open.
+2. Builds are not notarized yet: on first open, go to System Settings → Privacy & Security and choose *Open Anyway*.
 3. Notifications: allow when prompted (System Settings → Notifications → Cortextrace).
 4. The process and connection list use `ps` and `lsof` and need no extra permissions. Cortextrace never asks for Full Disk Access. If you want file-change events for workspaces under protected folders (Desktop, Documents), macOS may prompt for access to those folders.
 

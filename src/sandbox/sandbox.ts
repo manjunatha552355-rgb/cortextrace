@@ -87,8 +87,13 @@ function whereExe(cmd: string): string | null {
   try { return execFileSync('where', [cmd], { encoding: 'utf8' }).split(/\r?\n/).find((l) => /\.exe$/i.test(l.trim()))?.trim() ?? null; } catch { return null; }
 }
 
-export function hasCommand(cmd: string): boolean {
-  try { execFileSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { stdio: 'ignore' }); return true; } catch { return false; }
+/** Is `cmd` on PATH? Looked up in-process: spawning `where`/`which` blocked the event loop for seconds on Windows,
+ *  stalling every API call while the sandbox status was read. */
+export function hasCommand(cmd: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  const win = platform === 'win32';
+  const pathVar = (win ? Object.entries(env).find(([k]) => k.toUpperCase() === 'PATH')?.[1] : env.PATH) ?? '';
+  const exts = win && !/\.[a-z0-9]+$/i.test(cmd) ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : [''];
+  return pathVar.split(win ? ';' : ':').filter(Boolean).some((dir) => exts.some((e) => { try { return statSync(join(dir, cmd + e)).isFile(); } catch { return false; } }));
 }
 
 /** Builds the launch for this OS and profile. Throws when no unprivileged mechanism is available (fail closed). */

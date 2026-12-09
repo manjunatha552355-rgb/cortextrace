@@ -89,6 +89,7 @@ Trying Cortextrace on a Mac with no developer account: [tools/mac-friend](tools/
 
 ## Documentation
 
+- **[User guide](docs/user-guide/README.md)**: install, monitor, investigate, control and govern, step by step
 - [Installation](docs/INSTALL.md) · [Privacy](docs/PRIVACY.md) · [Legal templates](docs/legal/README.md) · [Threat model](docs/THREAT_MODEL.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Event schema](docs/EVENT_SCHEMA.md) · [Detection & risk](docs/DETECTION.md)
 - [Adapters, custom agents & API](docs/ADAPTERS.md) · [Design decisions](docs/DECISIONS.md)
