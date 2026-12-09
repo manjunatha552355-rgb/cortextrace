@@ -106,12 +106,15 @@ test('sandbox (Windows AppContainer): cannot read ~/.ssh or reach the network, c
   const srv = createServer((s) => s.end('hi'));
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   const port = (srv.address() as { port: number }).port;
-  const ps = `$o=@{}; try{$o.ssh=(Get-Content -LiteralPath '${join(home, '.ssh', 'id_test')}' -ErrorAction Stop)}catch{$o.ssh='DENIED'}; try{Set-Content -LiteralPath '${join(proj, 'wrote.txt')}' -Value x -ErrorAction Stop; $o.write='ok'}catch{$o.write='DENIED'}; try{$c=New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',${port}); $o.net='CONNECTED'}catch{$o.net='BLOCKED'}; Set-Content -LiteralPath '${join(proj, 'result.txt')}' -Value ($o | ConvertTo-Json -Compress)`;
+  // plain-text result: Microsoft.PowerShell.Utility (ConvertTo-Json) fails to load inside an AppContainer on the CI image; the
+  // import error is logged so its cause is on record, and the three checks below do not depend on it
+  const ps = `try{Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop}catch{[Console]::Error.WriteLine('utility-import: '+$_)}; $o=@{}; try{$o.ssh=(Get-Content -LiteralPath '${join(home, '.ssh', 'id_test')}' -ErrorAction Stop)}catch{$o.ssh='DENIED'}; try{Set-Content -LiteralPath '${join(proj, 'wrote.txt')}' -Value x -ErrorAction Stop; $o.write='ok'}catch{$o.write='DENIED'}; try{$c=New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',${port}); $o.net='CONNECTED'}catch{$o.net='BLOCKED'}; Set-Content -LiteralPath '${join(proj, 'result.txt')}' -Value ($o.ssh+'|'+$o.write+'|'+$o.net)`;
   const r = runSandboxed({ profile: 'standard', command: ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps], project: proj, home, runDir: run, proxyUrl: null, stdio: 'log' });
   const { code } = await r.done;
   srv.close();
   assert.ok(existsSync(join(proj, 'result.txt')), `sandboxed command wrote no result (exit ${code}); sandbox log:\n${readFileSync(join(run, 'output.log'), 'utf8')}`);
-  const out = JSON.parse(readFileSync(join(proj, 'result.txt'), 'utf8').replace(/^﻿/, ''));
+  const [ssh, write, net] = readFileSync(join(proj, 'result.txt'), 'utf8').replace(/^﻿/, '').trim().split('|');
+  const out = { ssh, write, net };
   assert.deepEqual(out, { ssh: 'DENIED', write: 'ok', net: 'BLOCKED' });
   for (const d of [home, proj, run]) rmSync(d, { recursive: true, force: true });
 });
