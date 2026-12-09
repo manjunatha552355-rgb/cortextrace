@@ -1,8 +1,7 @@
 // Item 76: the consent and notice text, generated from the active configuration so it is always accurate.
-// LEGAL WORDING IS NOT FINAL. The default English template below is a placeholder written by engineering; the legal
-// basis per tier and every sentence of the notice must be reviewed by a lawyer before release (V2_MANUAL_CHECKS.md,
-// release-checklist blocker). Managed devices show the organisation's own reviewed text from the signed fleet bundle
-// (policyBundleSchema.notice), which replaces the template; it cannot be altered locally.
+// This default English text is a TEMPLATE (decision LEGAL-1, docs/legal/): the deployer adapts it to local law, or replaces it
+// with its own text through the signed fleet bundle (policyBundleSchema.notice), which cannot be altered locally.
+// docs/legal/monitoring-consent-notice.md is the long form of the same text. Nothing here is legal advice.
 import { createHash } from 'node:crypto';
 import type { Config } from '../core/config.ts';
 import { canonical } from '../storage/audit.ts';
@@ -82,7 +81,8 @@ function localText(c: Config, items: NoticeItem[], viewers: string): string {
   ];
   if (items.some((i) => i.id === 'baseline') && c.consent.device_mode !== 'personal') lines.push('If baseline monitoring is withdrawn on a company-owned device, the device moves to restricted mode and your manager and IT security are told that protection was turned off, not why.');
   if (items.some((i) => i.id === 'work_profile')) lines.push(`If you withdraw on a personal device, the work profile is turned off and company data in it is removed after ${c.consent.byod_wipe_grace_h} hours unless you agree again.`);
-  lines.push('You have the right to complain to the Data Protection Board of India.');
+  lines.push('You can ask to see, correct or delete records about you, and to be told how they were used. Records are kept only as long as stated above. Contact the grievance contact first; you also have the right to complain to a data protection authority, for example the Data Protection Board of India.');
+  lines.push('This is the standard template notice. Your organisation should adapt it to local law.');
   return lines.join('\n\n');
 }
 

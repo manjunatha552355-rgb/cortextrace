@@ -1,6 +1,6 @@
 // Strings for the WS-D governance screens (items 76 to 81), externalised the same way as @cortextrace/ui strings.
 // English is complete. Hindi and Kannada cover the first-run consent screen (item 76.4: they ship first); every
-// translation here needs native-speaker and legal review before release (V2_MANUAL_CHECKS.md, WS-D).
+// translation here needs a native-speaker check before use; the deployer adapts the wording (docs/legal/).
 
 export const G_EN = {
   'consent.title': 'Before Cortextrace starts, please read this notice',
@@ -15,7 +15,9 @@ export const G_EN = {
   'consent.not_now': 'Not now',
   'consent.not_now_hint': 'If you choose Not now, nothing is collected and the device stays in restricted mode: agents can run read-only actions only.',
   'consent.pick_required': 'Tick the first box to agree. Optional boxes are never ticked for you.',
-  'consent.review_legal': 'This notice is a draft that has not had legal review.',
+  'consent.review_legal': 'This is the standard template notice. Your organisation should adapt it to local law before use.',
+  'consent.badge.template': 'template, adapt before use',
+  'consent.badge.org': 'organisation text',
   'consent.banner.pending': 'Cortextrace is waiting for your answer to the privacy notice. Nothing is being collected.',
   'consent.banner.restricted': 'This device is in restricted mode because baseline monitoring consent is off.',
   'consent.banner.work_profile_off': 'The work profile is off on this device.',

@@ -191,3 +191,27 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo build --locked
       - run: cargo test --locked
+
+  # The macOS friend kit (tools/mac-friend) run exactly as a person would run it: ci, typecheck, full tests, source e2e,
+  # unsigned .app build, ad-hoc sign, packaged-app smoke test, report zip. macos-latest is free on public repositories.
+  mac-kit:
+    name: Mac friend kit (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Run the kit
+        run: bash tools/mac-friend/RUN-ME.command
+        env:
+          CT_STRICT: '1'
+          CT_REPORT_DIR: ${{ runner.temp }}/report
+          CT_WORK_DIR: ${{ runner.temp }}/ct-work
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cortextrace-mac-report
+          path: ${{ runner.temp }}/report/*.zip

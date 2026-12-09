@@ -234,7 +234,7 @@ export function ConsentAdminPage({ nav }: PageProps) {
         <State error={nv.error} loading={nv.loading && !nv.data} retry={() => void nv.refetch()}>
           {!v ? <Empty title={t('pg.governance.no_notice_published_yet')}><p><button className="btn sm" onClick={() => void nv.refetch()}>{t('cta.refresh')}</button></p></Empty> : (<>
             <div className="toolbar"><select className="input" aria-label={t('pg.governance.notice_version')} value={v.version} onChange={(e) => setVer(e.target.value)}>{nv.data.map((x: any) => <option key={x.version} value={x.version}>{x.version} ({x.source})</option>)}</select>
-              <span className="badge">{v.legal_review === 'pending' ? 'legal review pending' : 'organisation text'}</span></div>
+              <span className="badge">{tg(v.legal_review === 'pending' ? 'consent.badge.template' : 'consent.badge.org')}</span></div>
             {Object.entries(v.texts as Record<string, string>).map(([lang, text]) => (
               <details key={lang} open={lang === 'en'}><summary>{lang}</summary>
                 {(v.diff[lang] ?? []).length > 0 && <pre className="mono" aria-label={`Changes since the previous version (${lang})`}>{v.diff[lang].join('\n')}</pre>}

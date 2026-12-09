@@ -1,225 +1,145 @@
-# CorteXtrace v2: progress
+# CortexTrace v2: progress
 
-Last updated: 2026-11-28, 10:15 IST. This is the living status of the v2.0 build (81 items from [V2_SPEC.md](V2_SPEC.md)).
+Last updated: 2026-12-04. Source: the final spec-coverage review of 2026-12-02 (`COVERAGE_81.md`, written against `v2/integration` HEAD `076bf6f`), updated for what has merged since. This replaces the 2026-11-28 status, which was stale: all ten workstreams are now merged into `v2/integration` and the 81 items are mapped to tests.
 
 Related documents:
-- [V2_DECISIONS.md](V2_DECISIONS.md): every decision and why.
+- [V2_DECISIONS.md](V2_DECISIONS.md): every decision and why (owner decisions LEGAL-1, COST-1 and MAC-1 are the newest).
 - [V2_CONTRACTS.md](V2_CONTRACTS.md): the frozen interfaces.
 - [V2_MANUAL_CHECKS.md](V2_MANUAL_CHECKS.md): checks that need real hardware, services or other agents.
-- [V2_OPEN_QUESTIONS.md](V2_OPEN_QUESTIONS.md): M1 questions, all decided.
+- [legal/README.md](legal/README.md): legal and privacy templates (the deployer adapts them).
+- [../tools/mac-friend/README-FOR-FRIEND.md](../tools/mac-friend/README-FOR-FRIEND.md): the macOS test kit.
 
-**Nothing has been pushed to GitHub.** The remote still holds only v1 (v0.1.0, plus three v1-era CI/docs commits and the Dependabot branches, which count as v1).
+**Nothing has been pushed to GitHub.** Version in the tree: `2.0.0-beta.1`.
 
----
+## 1. Status at a glance
 
-## 0. Status at a glance (2026-11-28, 10:15 IST)
-
-**Done**
-- **13 of 81 spec items**: 1, 2, 3, 4, 5, 6, 7, 8, 15, 28, 33, 34, 80.
-- Milestones through the quality gate: M1, M2a, **M2b** (20 / 20 e2e on `v2/integration`, 248 tests, latency budgets met).
-- Security backport of the red-team findings into `v2/m2a`, `v2/contracts`, `v2/integration`; all workstream branches rebased onto it (`v2/m2a` 20 / 20 e2e afterwards).
-- Workstreams reported and verified: **all 10** (WS-A … WS-J; WS-C with gaps, second pass running).
-- Flaky timing tests fixed (INT-1): all latency budgets (gate, redaction, MCP shim) now run alone in `npm run bench:budgets`.
-
-**In progress now**
-- **M3 gate on `v2/integration`**: 10 / 20 e2e green so far (restarted 09:58). WS-B merged (conflicts resolved keeping both workstreams); typecheck clean, 286 tests (285 pass, 0 fail, 1 skipped); budgets met (gate p99 0.9 ms / 15, redaction p95 1.0 ms / 5, MCP shim p95 0.02 ms / 3); 20-run e2e streak: first attempt 7 / 7 green, then the laptop lid was closed (event log 22:52, "Button or Lid"); restarted 2026-11-28 09:58.
-- WS-H (sensor) reported and verified 2026-11-28 10:00.
-- WS-I (SDKs and compliance) and the **WS-B follow-up** (registry TLS pinning, spec item 12: pinned CA keys, fail closed, HIGH alert, 244 / 245 tests) reported and verified 10:10. The pinning commit merges into `v2/integration` after the M3 gate and is covered by the M4 gate.
-- Agents (Sonnet): **WS-C second pass** (15 commits so far: offline buffer, retention archive, …) and **WS-F follow-up** (restore bulk approvals for identical low-risk requests per item 3; move page text into strings.ts with a guard test) (offline buffer, duplicate-certificate and clock-skew checks, Compose and Helm, SCIM, break-glass, custom roles, retention archive, user-space integrity watchdog).
-
-**Planned next, in order**
-1. M3 gate passes → items 9–14, 16, 40, 42, 45 done.
-2. Merge WS-C + WS-D (M4) once the WS-C second pass reports. Contract change requests to decide and log: WS-C uninstall-token routes, bundle long-poll, role CRUD; WS-I WSI-CR1 (`rule_pack`, `evidence_pack` signed payload types). All are additive (no weakening).
-3. M5 (WS-E), M6 (WS-F), M7 (WS-G), M8 (WS-H), M9 (WS-I) merges and gates, in that order.
-4. WS-B follow-up: registry TLS pinning (spec), optional ONNX classifier. WS-F follow-up: page copy into strings.ts; review of the removed bulk-approve bar.
-5. Final gate: full suite, 20 e2e, red team (98 scenarios written; 20 waiting for features), fuzzing, benchmarks, coverage table of all 81 items, release checklist.
-
-**Waiting on the owner** (section 6): manual checks that need other machines, services, agents or a lawyer.
-
-**Not pushed.** Nothing leaves this machine until the owner says "push v2".
-
-## 0a. How much is done, and when it should finish (2026-11-28, 10:15 IST)
-
-**Overall: about 55–60 % done, 40–45 % to go.** How the figure is worked out (weights chosen so that "code exists" does not count as "finished"):
-
-| Part of the work | Weight | Done | Why |
-|---|---|---|---|
-| Build: code and tests for all 81 items on their branches | 60 % | **~86 %** | All 10 workstreams reported and were verified here. 59 items are built to spec; 22 are partial and count half: WS-H 62–75 (engine side done, native sensor never compiled), WS-C 19, 21, 31, 32 (second pass running), WS-F 61, WS-I 29, 35, 36 sub-features |
-| Integrate: merge into `v2/integration` and pass each milestone gate (tests, 20 e2e, budgets) | 25 % | **~16 %** | 13 of 81 items through the gate (M1, M2a, M2b). M3 (10 items) is at 10 / 20 e2e |
-| Finish: review step, remaining red-team scenarios, final gate, coverage table, release checklist | 15 % | **~10 %** | 98 red-team scenarios written (78 pass, 20 wait for features), 7 fuzz properties; review step and final gate not started |
-| **Weighted total** | | **≈ 57 %** | |
-
-**Estimated time to finish what can be finished on this machine: about 2–3 more days (around 30 November – 1 December 2026).**
-
-| Remaining step | Agent time (estimate) |
+| | Count of 81 items |
 |---|---|
-| M3 gate (running) | ~15 min |
-| WS-C second pass, WS-F follow-up (running) | 1–2 h |
-| M4–M9 merges: 6 merges, each conflict resolution + full suite + 20-run e2e streak (~25–30 min) + fixing what breaks | 6–9 h |
-| Contract change decisions (4 additive requests) | 30 min |
-| Review step (all workstreams against spec + principles), red-team scenarios for the merged features | 2–3 h |
-| Final gate: full suite, 20 e2e, red team ≥ 50, fuzzing, benchmarks, 81-item coverage table, release checklist | 2–3 h |
-| **Total** | **~12–18 h of agent work** |
+| DONE (in-repo part complete, no manual check left) | 26 |
+| DONE-WITH-MANUAL-CHECK (in-repo part complete; the check is listed in V2_MANUAL_CHECKS.md) | 46 |
+| PARTIAL | 9 (3, 19, 32, 33, 35, 52, 53, 57, 81) |
+| MISSING | 0 |
 
-Why that becomes 2–3 days: the 5-hour usage limit stops all agents after about 1.5–3 h of work per window (it has stopped them five times so far), and e2e streaks need the laptop awake with the lid open. The estimate assumes no large regression at a merge; a big one adds about half a day.
+Changes since the 2026-12-02 review:
+- **WS-C merged into `v2/integration`** (commit `b5e91c4`): fleet-server consent, escalation, backup, verify and legal-hold routes, key rotation, live feed and the executive dashboard. This addresses the server halves the review listed as missing for items **52, 53, 77, 79 and 81** (the review saw those routes answer 503). They have **not been re-scored here**; treat 52, 53 and 81 as PARTIAL until the coverage review is re-run against the merged tree.
+- **Legal (item 76 and the release checklist):** decision **LEGAL-1**. The "lawyer review" release blocker is replaced by templates in `docs/legal/` that each deployer adapts. Item 76's remaining manual check is now only the Hindi and Kannada native-speaker check and the deployer's own adaptation. The in-app default notice reads as a template.
+- **Free-only releases (COST-1):** the release workflow now adds a CycloneDX SBOM, GitHub artifact attestations and keyless Sigstore signatures. This narrows (does not close) item 32's missing "CI fails if any artefact lacks a signature, SBOM or provenance" gate.
+- **macOS (MAC-1):** `tools/mac-friend/RUN-ME.command` and a `mac-kit` job in `.github/workflows/ci.yml` run install, typecheck, the full tests, e2e, an unsigned `.app` build and a packaged-app smoke test on `macos-latest`. A new test (`tests/sensor-unavailable.test.ts`) proves a missing privileged sensor is refused quietly rather than crashing.
+- **Stale manual check fixed:** duplicate-connection detection exists (`DuplicateCertDetector`, `tests/wsc-health.test.ts`); the WS-C row in V2_MANUAL_CHECKS.md no longer says "not built".
 
-**Not included** (needs the owner, other machines, services or people; listed in V2_MANUAL_CHECKS.md and section 6): compiling, signing and testing the native sensor on Windows/macOS/Linux VMs (Atomic Red Team, 7-day soak), real Postgres/ClickHouse/cloud/IdP/MDM/chat tenants, real agents (Claude Code, Cursor, Codex), lawyer review of the consent and notice text, native-speaker review of Hindi/Kannada, screen-reader passes. These decide when v2.0 can actually ship and cannot be estimated from here.
+## 2. Verification on this branch (`v2/ws-e-integrations` after merging `v2/integration`, 2026-12-04)
 
-## 1. Overall status
-
-| | |
+| Check | Result |
 |---|---|
-| Spec items done (built, tested, committed, milestone quality bar met) | **13 of 81**: 1, 2, 3, 4, 5, 6, 7, 8, 15, 28, 33, 34, 80. Item 4 is done for the local kill switch; its fleet part comes with WS-C |
-| Also built (not spec items) | Foundations (event schema v2, config conventions), remote anchor receiver (owner addition), frozen contracts |
-| Reported and verified, not yet through the milestone gate | M3 9–14, 16, 40, 42, 45 (gate running); M4 17–21, 31, 32, 76–79, 81; M5 22–27, 47–51; M6 52–61; M7 30, 37–39, 41, 43, 44, 46 |
-| Tests | `v2/m2a`: 168 run, 167 pass, 0 fail, 1 skipped. `v2/contracts`: 200 run, 199 pass, 0 fail, 1 skipped. Skipped = POSIX-only file-permission check |
-| e2e | `v2/m2a` after the security backport: **20 / 20 consecutive green runs** (0 uncaught errors) |
-| Typecheck | clean on `v2/m2a`, `v2/contracts`, `v2/integration` |
-| Branch for integration | `v2/integration` (checked out in `F:\Cortextrace\Cortextrace`) |
+| `npm run typecheck` | clean (0 errors) |
+| `npm test` | 827 tests: 824 pass, 0 fail, 2 skipped, 1 todo |
+| `npm run e2e` | `e2e ok: 52 pages rendered without renderer errors`, audit chain verified (one run; the `decisions` page took 55.8 s to render on this cold first launch, others under 0.4 s: worth a second look) |
+| macOS kit | not run: no Mac here. `RUN-ME.command` was checked with `bash -n` and ShellCheck 0.12 (clean at style level), and its time-box and function-runner were exercised on Git Bash. The first real run is the friend's Mac or the `mac-kit` CI job |
 
-## 2. Milestones
+## 3. Still needs people or other machines
 
-| Milestone | Items | Status | Spec items done / total | Tests | Last e2e streak | Open issues |
-|---|---|---|---|---|---|---|
-| M1 Foundations | 28, 34, 80 (+ schema v2, config) | **done** (`v2/m1`) | 3 / 3 | 123 / 123 (1 skipped) | 5 runs (before the 20-run rule) | red-team fixes to M1 code backported via `v2/m2a` |
-| M2a Enforcement core | 1, 2, 3, 4, 15 | **done**, security backport applied (`v2/m2a`) | 5 / 5 | 167 / 168 (1 skipped) | **20 / 20** after the backport | macOS/Linux kill: not yet run, manual check |
-| Contracts | all interfaces | **done** (`v2/contracts`), backport merged | (not spec items) | 199 / 200 (1 skipped) | 4 runs | none |
-| M2b Secrets and outbound | 5, 6, 7, 8 | **done** (gate passed on `v2/integration`) | 4 / 4 | 248 / 249 (1 skipped) | **20 / 20** | — |
-| M3 Agent supply chain and injection | 9, 10, 11, 12, 13, 14, 16, 40, 42, 45 | **gate running** (WS-B merged into `v2/integration`) | 0 / 10 (10 on gate pass) | 285 / 286 (1 skipped) | 10 / 20 so far | ONNX classifier (optional) not built; TLS pinning done on the branch, merges next |
-| M4 Fleet server and governance | 17, 18, 19, 20, 21, 31, 32, 76, 77, 78, 79, 81 | WS-C and WS-D reported and verified; WS-C has gaps (see section 4) | 0 / 12 | WS-C 230 / 231, WS-D 214 / 215 (1 skipped each) | 3–4 runs each | WS-C: SAML, SCIM, gRPC, Compose/Helm, ClickHouse, offline buffer, watchdog not built |
-| M5 Integrations | 22, 23, 24, 25, 26, 27, 47, 48, 49, 50, 51 | WS-E reported and verified; M5 gate later | 0 / 11 | 255 / 256 on `v2/ws-e-integrations` | 3 runs | real tenants, MDM, VMs, clusters: manual |
-| M6 Experience (UI and UX) | 52–61 | WS-F reported and verified; M6 gate later | 0 / 10 | 231 / 232 on `v2/ws-f-ui` | 3 + 2 theme runs | item 61 partial |
-| M7 Advanced detection | 30, 37, 38, 39, 41, 43, 44, 46 | WS-G reported and verified; M7 gate later | 0 / 8 | 232 / 233 on `v2/ws-g-detection` | 2 runs | Linux/macOS sandbox manual |
-| M8 Privileged sensor | 62–75 | WS-H reported and verified (engine side); M8 gate later | 0 / 14 | 238 / 239 on `v2/ws-h-sensor` | 3 runs | native code unbuilt: Atomic Red Team, soak, per-OS blocking need VMs and toolchains |
-| M9 Hardening and release | 29, 33, 35, 36 | 33 done (WS-J); WS-I reported and verified; M9 gate later | 1 / 4 | 227 / 228 on `v2/ws-i-devx-compliance` | 3 runs | WSI-CR1 contract change to decide |
-
-A milestone is **done** only when typecheck is clean, all tests are green, **20 consecutive e2e runs** are green, benchmarks are within the spec budgets, and every open question has a logged decision (owner's quality bar).
-
-## 3. What has been built
-
-### M1 Foundations (`v2/m1`, 6 commits)
-
-| Area | What it does |
+| What | Where |
 |---|---|
-| **Event schema v2 + migration** | `tenant_id`, `device_id`, `user_id`, `classification`, `decision`, `attack` fields; 16 new event types; old v1 rows are upgraded when read (never rewritten); ingest accepts v1 and v2; identity and decision fields are always set by the engine |
-| **Config conventions** | Namespaced keys (`api.*`, `audit.*`, …). Changes that weaken protection need the admin role and a reason (reason dialog in the app) and are audited before they apply |
-| **Item 34: locked-down API and IPC** | `/api/v2` with ingest, read and meta routers (`/v1` kept as an alias for 12 months); **no control actions over HTTP**; user-only socket / named pipe; headless-only CLI control (`cortextrace alerts ack`) with a per-run token deleted on exit; tokens rotated every launch; hooks read the token from a file (`curl -H @file`, curl ≥ 7.55 checked); every IPC channel validated with zod; Electron hardening; OTLP gzip with an 8 MB / 32 MB (decompressed) cap; secret files user-only (explicit ACL on Windows) |
-| **Item 28: tamper-evident audit log** | SHA-256 hash chain in SQLite, append-only through triggers, anchors in a table and in `audit-anchors.jsonl`, verifier at ~194k rows/s (projected 8.6 min per 100M rows), JSONL export, Audit Log page, `cortextrace audit verify` |
-| **Item 80: governance logging** | Categories (consent, policy, protection, privilege, identity, data_lifecycle, system), per-subject views, bulk parent/child entries |
-| **Remote anchor receiver** (`anchor-receiver/`, owner addition) | Off-device anchors signed with AWS KMS (ECC P-256) and stored in S3 Object Lock (COMPLIANCE); rollback protection; mandatory key pinning with rotation records signed by the old key; random per-installation device id; Terraform (test mode with 1-day retention); deploy/teardown guide and cost estimate |
+| Native sensor (Rust, Swift, C minifilter, eBPF): compile, sign, load; Atomic Red Team; 7-day soak | V2_MANUAL_CHECKS.md, WS-H |
+| Real Postgres, ClickHouse, cloud, IdP (Keycloak is the free option), MDM and chat tenants | V2_MANUAL_CHECKS.md, WS-C and WS-E |
+| Real agents (Claude Code, Cursor, Codex) fail-closed hooks | V2_MANUAL_CHECKS.md, M2a |
+| macOS and Linux kill switch, sandbox, signature checks | V2_MANUAL_CHECKS.md; macOS through the friend kit |
+| Hindi and Kannada consent wording read by a native speaker | V2_MANUAL_CHECKS.md, WS-D |
+| Deployer adapts `docs/legal/` templates to its jurisdiction | decision LEGAL-1 (no lawyer review is commissioned) |
+| Owner pins the real marketplace release key | V2_MANUAL_CHECKS.md, WS-I |
 
-### M2a Enforcement core (`v2/m2a`, 5 commits)
+## 4. Coverage of all 81 items (2026-12-02 review)
 
-| Item | What it does |
-|---|---|
-| **1. Pre-execution gate** | Claude Code, Codex and Cursor hooks wait for a decision before the action runs; `POST /api/v2/gate/decide` for SDKs; modes **observe** (personal default: records, never blocks), **ask on risky actions** (recommended, one click in onboarding and Settings), **enforce**. Risky hooks fail closed when Cortextrace is unreachable (ask/enforce only), read-only hooks fail open. "Allow always" cache, approval-fatigue protection, timeouts default to deny. Read-only decisions well under 15 ms p99 |
-| **2. Policy as code** | YAML `cortextrace.io/v2` policies with all operators; RE2-style safe regexes; protection against malicious YAML; shadowed-rule warnings; 7-day backtest; immutable versions with SHA-256 integrity (a tampered version is never loaded); dry run → promote; rollback; CLI `policy lint/test/apply`; Gate Policies page |
-| **3. Approvals** | Held-action modal with countdown and "Why held?"; Allow once / Allow always / Deny / Deny and kill; reason required to deny and to allow HIGH+; **CRITICAL needs a second confirmation**; first approver wins; bulk only for identical low-risk requests; Approvals page; OS notification |
-| **4. Kill switch (local)** | Kills the agent's process tree in under 6 s (Windows verified), marks the session killed, denies everything it asks afterwards, revokes its proxy access, blocks the agent type for 15 min (**persisted across restarts**); reason + confirmation; audited |
-| **15. Egress allowlists** | `cortextrace run` launches agents through a loopback proxy with per-session credentials; learning mode proposes the allowlist after 7 days; enforce mode with host / wildcard / CIDR / port rules, DNS-aware raw-IP matching, DoH blocking; blocked connections offer **Request access** → approval → rule; Egress Control page |
+Status key: DONE / DWMC (done with a manual check) / PARTIAL / MISSING. T = tests/ file. MC = V2_MANUAL_CHECKS.md section. Item 76's "lawyer review" entry below predates LEGAL-1.
 
-### Contracts (`v2/contracts`, 9 commits)
+| # | Title | M | Status | Evidence / missing piece |
+|---|---|---|---|---|
+| 1 | Pre-execution policy gate | M2 | DWMC | src/gate/gate.ts. T gate.test.ts "item 1: rm -rf ~ denied", "read-only allowed", "unreachable fail closed"; scripts/e2e.mjs asserts all 4 modal buttons; budgets.bench p99. Manual: real Claude Code/Cursor/Codex fail-closed hooks (MC M2a). |
+| 2 | Policy-as-code, dry-run | M2 | DONE | src/gate/policy.ts, policy-store.ts. T gate-policy.test.ts: operators table, shadowed rules, tamper, dry-run never blocks, promote. e2e promote flow not seen in e2e.mjs but covered in test "dry-run ... promote makes it enforce". |
+| 3 | Human approval queue | M2 | PARTIAL | Done: approvals, bulk rule, self-approval, reason rules, first-write-wins, Slack signature (T gate.test.ts, wsc-fleet-ops "approvals", wse-channels "Slack Approve"). MISSING: tiered escalation `approvals.escalate_after_s` (no such key in src/core/config.ts or src/gate; only `self_approval`, `require_reason`); no "routing and escalation timing test with fake timers" (gate.test.ts fake timer covers only default-deny timeout). Approver metrics / delegation not located. |
+| 4 | Kill switch | M2 | DWMC | src/gate/kill.ts. T kill-egress.test.ts "tree killed < 6 s", respawn block persisted; wsc-endpoint "signed fleet kill"; wsc-fleet-ops fleet kill (>10 devices, 2nd approver). Manual: macOS/Linux kill (MC M2a, "not yet run"). Note: "100 simulated endpoints" count not seen in fleet-kill test; 10,000-device rollout test exists. |
+| 5 | Secrets broker | M2 | DWMC | src/broker/. T wsa-engine "issue and revoke within 1 s", "killed session tokens revoked", "zero secret values scan", "pid outside tree refused" (fake probe). Manual: real pid check macOS/Linux (MC WS-A). |
+| 6 | Vault connectors | M2 | DWMC | src/broker/connectors, T connectors.test.ts (Vault, AWS, Azure, GCP, 1Password, keychain, fakes). Manual: Vault dev server, LocalStack, real tenants (MC WS-A). |
+| 7 | Credential-exposure/egress correlation | M2 | DONE | src/detection/correlation.ts. T correlation.test.ts ".env then new domain blocked", "AWS key to amazonaws not blocked", "FP under 1 per 1,000"; wsa-engine item 7. |
+| 8 | Outbound redaction | M2 | DWMC | src/egress/outbound.ts, ca.ts, core/pii.ts. T outbound.test.ts (500-sample corpus, split chunks, 32 KB), pii.test.ts (Aadhaar checksum), ca.test.ts. Manual: p95 < 5 ms on reference hardware, real agent interception (MC WS-A). |
+| 9 | MCP inventory/allowlist | M3 | DWMC | src/supply/mcp.ts, shim.ts. T wsb-mcp "discovery in every agent config", wsb-shim, wsb-engine; p95 3 ms in budgets.bench. Manual: shim with real agents, blocked server cannot start (MC WS-B). |
+| 10 | Tool manifest pinning | M3 | DONE | src/supply/pinning.ts. T wsb-mcp "order-only passes; one word blocked; invisible Unicode flagged", wsb-shim "changed manifest blocks". |
+| 11 | Permission diff on updates | M3 | DONE | T wsb-mcp "item 11: no change auto-approves; new shell tool to review; publisher change reviews". |
+| 12 | Package/dependency risk | M3 | DWMC | src/supply/packages.ts. T wsb-supply (reqeusts->requests, OSV malicious, hallucinated, < 300 ms warm), wsb-pinning. Manual: live registries (MC WS-B). |
+| 13 | Signed agent identity | M3 | DWMC | src/supply/identity.ts. T wsb-trust "renamed curl flagged; modified binary broken" with mocked platform tools. Manual: real signatures on each OS, "not yet run" (MC WS-B). |
+| 14 | Injection detection | M3 | DONE | src/supply/injection.ts. T wsb-injection "300+ samples, recall >= 90%, FP < 2%"; wsb-engine "tainted session asks before shell". |
+| 15 | Per-agent egress allowlists | M2 | DONE | src/egress/. T kill-egress "learning mode proposes the observed set", "enforce blocks, Request access approves", "raw IP to allowed host passes". |
+| 16 | Data classification | M3 | DONE | src/supply/classify.ts. T wsb-supply "highest label wins; marker cannot downgrade", wsb-engine "restricted read then new host = CRITICAL". |
+| 17 | Central server + mTLS | M4 | DWMC | server/, src/fleet/, deploy/{Dockerfile.server,docker-compose.yml,helm}. T wsc-endpoint (TLS 1.3 only), wsc-fleet-core (revocation within 60 s), wsc-buffer (no duplicates), wsc-fleet-ops (10,000 devices). Manual: 15-minute compose install, 50k ev/s on 3 nodes, real Postgres 16, Helm (MC WS-C). gRPC EventStream not built (WSC-5). |
+| 18 | Fleet policy management | M4 | DONE | server/rollout.ts. T wsc-fleet-ops "10,000 simulated devices converge", "tampering and downgrade caught", "spike rolls back automatically". |
+| 19 | SSO (OIDC, SAML) + RBAC | M4 | PARTIAL | Done: SAML end-to-end with test IdP (wsc-saml, 5 tests incl. signature wrapping), access matrix over every route (wsc-fleet-core "access matrix"), custom roles, SCIM, break-glass. MISSING: OIDC login flow is tested only at ID-token verification level (wsc-misc "oidc: ID token signature..."); no Keycloak (or fake OIDC IdP) login test, and none in CI. |
+| 20 | Multi-tenancy | M4 | DONE | T wsc-fleet-core "every route with another tenant's id -> 404", crypto-shred; wsc-storage RLS forced; wsc-retention shred. |
+| 21 | Scalable server storage | M4 | DWMC | server/storage/pg-*, clickhouse-event-store.ts. T wsc-clickhouse (fake, conformance suite, TTL), wsc-storage, wsc-retention (archive then delete). Manual: real ClickHouse, 1 billion events p95 < 500 ms (MC WS-C). |
+| 22 | CI runners, containers, K8s | M5 | DWMC | src/integrations/ci.ts, deploy/ci, deploy/k8s. T wse-mdm-inventory-ci "OIDC token exchange", "workload identity from CI/Docker/K8s admission", "cortextrace ci fails job on deny". Manual: GitHub Action run, kind cluster (MC WS-E). No kind test in CI. |
+| 23 | SIEM export OCSF | M5 | DWMC | src/integrations/ocsf.ts. T wse-ocsf-siem (every event type maps; validator; Splunk, Elastic, Sentinel, syslog fakes). Gap vs spec: validation is an in-house validator, not the official OCSF schema; Splunk/Elastic are fakes. Manual: real destinations (MC WS-E). |
+| 24 | Sigma + ATT&CK/ATLAS | M5 | DONE | src/detection/rules.ts, mitre.ts. T wse-rules (every built-in has examples and exports to Sigma; 20 community rules fire), rules.test.ts examples. |
+| 25 | Identity correlation | M5 | DWMC | src/integrations/idp.ts, identity.ts. T wse-identity (Okta, Entra, Google fixtures; risky sign-in + token use = one detection). Manual: real tenants (MC WS-E). |
+| 26 | Ticketing and chat alerting | M5 | DWMC | src/integrations/channels.ts. T wse-channels (Jira, ServiceNow, PagerDuty, Opsgenie, Teams, SMTP, Slack; Slack approve end to end). Manual: real services (MC WS-E). |
+| 27 | Live posture score | M5 | DONE | src/integrations/posture.ts. T wse-posture "deterministic from fixtures; a fix changes the score", bands, caps. |
+| 28 | Hash-chained audit log | M1 | DWMC | src/storage/audit.ts, core/remote-anchor.ts. T audit.test.ts (alter any field, delete last 10 rows via anchors, re-hashed chain), remote-anchor.test.ts, tests/perf/audit.bench.ts. Manual: 100M-row verify < 10 min on reference hardware (MC M1). |
+| 29 | Compliance evidence packs | M9 | DWMC | src/compliance/. T ws-i-compliance (manifest verify, every control reaches met and non-met, pseudonymised ids). Manual: counsel review of framework text (MC WS-I). |
+| 30 | Session replay | M7 | DONE | src/replay/replay.ts. T wsg-detection "replay: ordered steps, explicit gaps, content needs analyst role". |
+| 31 | Self-protection | M4 | DWMC | src/fleet/integrity.ts, watchdog.ts, core/hook-integrity.ts. T wsc-selfprotect, wsc-misc (uninstall token), hook-integrity, wsc-contract-additions. Manual: service/extension/eBPF kill denial (MC WS-C). |
+| 32 | Signed builds, SBOM, SLSA | M4 | PARTIAL | T wsc-misc "artefact verification refuses re-signed tampered build, hash mismatch, downgrade, missing SBOM" (updater side done). MISSING: "CI fails if any artefact lacks a signature, SBOM or provenance". .github/workflows/release.yml only runs tests, builds, writes checksums, drafts a release; no signing, SBOM (`npm run sbom` exists, unused), SLSA provenance step. Real signing is manual (MC WS-C). |
+| 33 | Fuzzing + red-team suite | M9 | PARTIAL | Red team: tests/redteam (99 scenarios, 98 pass, 1 pending env, scorecard in docs/redteam); tests/redteam.test.ts asserts >= 50. Fuzz: tests/fuzz.test.ts, seeded, 1,500 iterations per target (hooks, OTLP, policy YAML, config, sensor frames). MISSING: "fuzzers run 1 hour per target nightly" (no scheduled workflow); REST API routes are fuzzed only by the red-team scenarios, no property fuzz. |
+| 34 | Locked-down local API/IPC | M1 | DWMC | src/api/server.ts, main/trust.ts. T api-v2.test.ts (control refused over HTTP, browser POST refused), redteam-backport (IPC trusted sender), RT-API-01..16. Manual: Electronegativity zero HIGH (MC M1). |
+| 35 | Python/TS SDKs | M9 | PARTIAL | sdk/typescript, sdk/python. T ws-i-sdk (guard, buffer, < 2 ms/call, examples against real engine; Python tests skip if no Python 3.10+). MISSING: example agents for each listed framework in CI. Examples present: LangChain, OpenAI, Anthropic, OTel only; LangGraph, LlamaIndex, CrewAI, AutoGen, OpenAI Agents SDK, Vercel AI SDK, MCP SDKs absent (listed in MC WS-I). Type stubs/docs generation not located. |
+| 36 | Rule marketplace | M9 | DWMC | src/marketplace/. T ws-i-marketplace (signing, revocation, downgrade, malformed submission via CI tool). Manual: owner pins the real release key (`release-key.ts` has none; no key may be faked) (MC WS-I). |
+| 37 | Behaviour anomaly detection | M7 | DONE | src/detection/anomaly.ts. T wsg-sandbox "anomaly: after 30 days injected anomalies caught with few false alerts", cold start INFO only, tainted sessions not learned. (Recall >= 80 percent assumed from the test's threshold; not re-read.) |
+| 38 | Canary tokens / honey files | M7 | DWMC | src/detection/canary.ts. T wsg-detection (honey file CRITICAL and kills, indexers ignored, fingerprint trip, signed callback); sensor-manager "DNS lookups reach canary hook". Manual: real callback service; DNS triggers need the sensor (MC WS-G). |
+| 39 | Sandbox mode | M7 | DWMC | src/sandbox/. T wsg-sandbox (launch specs per platform, strict merge-back, Windows AppContainer test runs on Windows only). Manual: Linux bwrap, macOS sandbox-exec (MC WS-G). Strict VM mode not implemented (documented). |
+| 40 | Git guardrails | M3 | DONE | src/supply/git.ts. T wsb-supply item 40 (force-push denied, fake AWS key commit blocked, allowed remote passes), wsb-engine. |
+| 41 | Cost/token tracking | M7 | DONE | src/detection/usage.ts, llm.ts. T wsg-detection (usage parsing per provider, looping agent paused, budgets 80/100 percent). |
+| 42 | Model/LLM allowlists | M3 | DONE | src/supply/llm.ts. T wsb-trust "blocked provider refused; unknown OpenAI-shaped host is shadow AI". |
+| 43 | Browser/computer-use detection | M7 | DWMC | src/detection/browser.ts, extension/. T wsg-detection "Playwright login on sensitive domain held", wsg-api. Manual: load extension, CDP detection on each OS (MC WS-G). |
+| 44 | Automatic rollback | M7 | DONE | src/rollback/snapshots.ts. T wsg-detection "agent deletes 100 files, all restored byte-identical", conflict markers (no silent overwrite). 2 GB tree is a manual check. |
+| 45 | Threat-intel feeds | M3 | DONE | src/supply/intel.ts. T wsb-trust "STIX import; seeded indicator triggers retro-hunt", signed feeds, feed outage stale. Real TAXII is a manual check. |
+| 46 | Offline / air-gapped | M7 | DWMC | src/offline/bundle.ts. T wsg-sandbox "signed bundle imports, tamper rejected", "air-gapped egress allows only loopback/internal". Manual: `unshare -n` full test run (MC WS-G). |
+| 47 | Email-aware detection | M5 | DONE | src/integrations/mail.ts. T wse-mail-labels (Gmail MCP read then POST to unknown host detected; internal approved app not). |
+| 48 | DLP label integration | M5 | DWMC | src/integrations/labels.ts. T wse-mail-labels (Office/PDF labels, Highly Confidential to public LLM blocked). Manual: real Purview (MC WS-E). |
+| 49 | MDM rollout | M5 | DWMC | src/integrations/mdm.ts. T wse-mdm-inventory-ci (Intune, Jamf, Kandji connectors, templates, locked managed setting). Gap vs spec: "silent MSI/PKG install in CI VMs" is manual (MC WS-E). |
+| 50 | AI app/plugin inventory | M5 | DWMC | src/integrations/inventory.ts. T wse-mdm-inventory-ci "fixture devices produce expected inventory on Linux, macOS, Windows". Manual: real machines (MC WS-E). |
+| 51 | Account-based policies | M5 | DONE | src/integrations/accounts.ts. T wse-identity item 51 (group-scoped policy, personal account in company repo flagged). |
+| 52 | Home dashboard | M6 | PARTIAL | src/renderer/pages/home.tsx, ui/posture.ts; T wsf-ui "posture: score, caps, ordering and bands"; console-vm posture. MISSING: `GET /v2/dashboard/home` (server/routes/dashboard.ts exists only on v2/ws-c-fleet; 503 on integration); no visual-regression snapshots in light/dark/high contrast; FMP < 1.5 s on 10,000 devices is manual (MC WS-F). |
+| 53 | Live activity feed | M6 | PARTIAL | src/renderer/pages/live.tsx, console/src/screens/Events.tsx. MISSING: WebSocket `events` topic (server/stream.ts only on v2/ws-c-fleet; console says "live updates not available", MC WS-E last row); no test for "filter URL round trip" (grep of tests found none); 60 fps at 100,000 rows is manual (MC WS-F). |
+| 54 | Attack-chain graph | M6 | DONE | src/renderer/ui/chain.ts. T wsf-ui "chain: injected prompt to secret read to egress is the critical path", keyboard navigation and screen-reader labels, cycles, time slider. |
+| 55 | Visual policy builder | M6 | DONE | ui/policy-model.ts. T wsf-ui "round trip YAML to builder to YAML lossless for every template", "every template validates with the gate policy parser". |
+| 56 | Approval inbox | M6 | DWMC | ui/inbox-model.ts, console. T console-vm "approvals inbox: urgency order, mine, mandatory reasons and keyboard map", wsf-engine bulk rule. Manual: 375 px viewport and real phones (MC WS-F, WS-E). |
+| 57 | Incident timeline + replay view | M6 | PARTIAL | src/renderer/pages/incident.tsx, ui/replay.tsx, incident.ts. T wsf-ui "incident: markdown report lists every timeline event and action", "status mapping and SLA". MISSING: no test found for the acceptance "e2e from a synthetic exfiltration to an incident with all response actions available"; e2e.mjs only walks pages and the gate modal. |
+| 58 | Role-based views | M6 | DONE | ui/nav.ts. T wsf-ui "nav: snapshot of navigation per role", console-vm "navigation per role" and "every role the console names exists on that route in the frozen table". |
+| 59 | Dark mode, a11y, shortcuts | M6 | DWMC | ui/tokens.*, shortcuts.ts, a11y.ts. T ui-tokens (4.5:1 in all 3 themes), wsf-ui shortcuts, e2e in-house a11y check (fails on "serious"); scripts/console-a11y.cjs. Manual: axe-core run, NVDA and VoiceOver on 5 flows (MC WS-F). Known gap: RiskMeter level only in tooltip (frozen contract 7). |
+| 60 | Guided onboarding + health check | M6 | DWMC | pages/health-check.tsx, ui/health.ts. T wsf-ui "health: every failing fixture gives a state and a fix", wsf-engine self-test, console-vm onboarding. Manual: usability test with 5 people (MC WS-F). |
+| 61 | Executive reports | M6 | DWMC | ui/report*.ts, core/report-schedule.ts. T wsf-report (golden md/html/csv/model/slides files, pptx validity, schedule slots, branding contrast, user-only files). Gap vs spec: no golden PDFs (PDF is print-to-PDF); time-zone firing not tested across zones. Manual: PPTX opens, golden files with fleet data (MC WS-F). |
+| 62 | EDR for all processes | M8 | DWMC | src/sensor/, sensor/ (Rust, never compiled). T sensor-attack ">= 50 techniques, every rule fires on its telemetry", sensor-channel (handshake, compat mode), sensor-codec. Manual WS-H-1..21: Atomic Red Team on VMs, CPU < 3 percent, 7-day soak. Native Rust/driver build and signing unverified. |
+| 63 | Device inventory/health | M8 | DWMC | T sensor-controls "item 63", sensor-report, sensor-fleet. Manual WS-H-30. |
+| 64 | Disk encryption/firewall/patch checks | M8 | DWMC | T sensor-controls "item 64: passing and failing fixture per OS". Manual WS-H-31. |
+| 65 | Application allowlisting | M8 | DWMC | T sensor-controls "item 65", sensor-fleet rules. Manual WS-H-27. |
+| 66 | USB/removable media control | M8 | DWMC | T sensor-controls "item 66". Manual WS-H-26. |
+| 67 | Email security | M8 | DWMC | src/sensor/mail.ts. T sensor-controls item 67 (>= 90 percent, < 1 percent FP on a synthetic corpus). Manual WS-H-34 (public corpus). |
+| 68 | DLP | M8 | DWMC | T sensor-controls "item 68". Manual WS-H-28 (each channel per OS). |
+| 69 | Remote lock/wipe/isolate | M8 | DWMC | T sensor-manager "isolate, release, kill", "lock and selective wipe ... second approver ... cancel window". Manual WS-H-22..25. |
+| 70 | Network isolation | M8 | DWMC | T sensor-manager isolate; sensor-fleet. Manual WS-H-22 (isolated VM reaches only server). |
+| 71 | Ransomware detection/rollback | M8 | DWMC | src/sensor/ransomware.ts. T sensor-controls "stopped within 10 files, every file restored", sensor sensor-manager restore. Manual WS-H-29. |
+| 72 | Vulnerability scanning | M8 | DWMC | T sensor-controls item 72, sensor-feeds (NVD, OSV, KEV), sensor-fleet. Manual WS-H-32 (live feeds). |
+| 73 | Browser extension control | M8 | DWMC | T sensor-controls item 73, sensor-fleet. Manual WS-H-33 (removal in lab VMs). |
+| 74 | Work-profile mode | M8 | DWMC | T sensor-controls "item 74: out-of-scope data dropped before recording", sensor-manager, sensor-wiring selective wipe. Manual: outbound capture on real device. |
+| 75 | Privileged mode | M8 | DWMC | src/sensor/privileged.ts, authority.ts. T sensor-channel "items 75 + 76", sensor-config, sensor-fleet. Manual WS-H-35..37 (enable/disable cycles with no residue; driver signing and notarisation). |
+| 76 | First-run consent and notice | M4 | DWMC | src/governance/notice.ts, consent.ts. T ws-d-governance "item 76: nothing but the consent event recorded or emitted before acknowledgement", "notice changes when a capability is enabled". Manual (release blocker): lawyer review of notice and legal basis; Hindi/Kannada review (MC WS-D). |
+| 77 | Consent record per user/device | M4 | DONE | T ws-d-governance "item 77: every consent event creates exactly one record linked into the chain, export verifies", "consent records ship to fleet endpoint (stub server)". Fleet-server `/v2/consents` handler is on v2/ws-c-fleet only (local API `GET /api/v2/consents` and `/consent/history` are on integration). |
+| 78 | Consent withdrawal | M4 | DONE | T ws-d-governance "item 78: withdrawal only from app window, rate limited, restricted mode...", optional capability anonymised unless legal hold, work-profile wipe cancelled by re-consent; api-v2 "consent cannot be withdrawn or given over HTTP". |
+| 79 | Escalation | M4 | DWMC | src/governance/escalation.ts. T ws-d-governance "routing rules (missing manager, manager is actor, tamper, system-caused)", "one escalation per trigger; mass failures group; SLA fires once; exceptions logged". Manual: real IdP manager, chat channel, PagerDuty (MC WS-D). Server `/v2/escalations` handler only on v2/ws-c-fleet. |
+| 80 | Governance logging | M1 | DONE | T audit.test.ts "item 80: scripted 30 governance actions produce 30 linked entries and chain verifies"; ws-d-governance weakening/audit tests; local `GET /api/v2/audit?category=`. |
+| 81 | Encrypted log backup and retention | M4 | PARTIAL | Engine side done: src/governance/backup.ts; T ws-d-governance "item 81: encrypted backup to local and replica stores, tamper detected, restore drill verifies, recovery key, deletion refused", "failed backup alerts and never deletes audit data", legal hold pauses wipe, Q7 retention cut. MISSING on integration: fleet-server `/v2/backups`, `/v2/backups/verify`, `/v2/legal-holds` (503 at HEAD; server/backup.ts and routes/governance.ts exist only on v2/ws-c-fleet, console Backups page in progress); the acceptance "restore drill in CI from backup to a working server" and "backup deleted with production role refused" at server level are on that branch only; Postgres WAL/ClickHouse/WORM object lock are operational (MC WS-D). |
 
-All frozen. Changing one requires a logged decision; CI fails otherwise (pinned schemas in `tests/contracts/pins.json`).
+## 5. Branches
 
-| Contract | Where |
-|---|---|
-| Event schema v2 payloads for every event type; v2 types engine-only (agents cannot submit them) | `src/core/schema/payloads.ts` |
-| ActionRequest, gate result, `/gate/decide`, SDK `guard()` shape (fails closed) | `src/contracts/gate.ts` |
-| Policy YAML v2 + signed bundle envelope (Ed25519, domain-separated) | `src/contracts/policy.ts` |
-| Storage interfaces: ConfigStore, EventStore, BlobStore (+ local adapters) | `src/contracts/storage.ts`, `src/storage/adapters.ts`, `src/storage/blobs.ts` |
-| Fleet server API: 63 routes (OpenAPI 3.1) + gRPC protos | `src/contracts/fleet.ts`, `docs/fleet-openapi.json`, `proto/cortextrace/fleet/v1/` |
-| Connector interfaces: vaults, SIEM (OCSF 1.3), IdP, MDM, ticketing/chat, mail | `src/contracts/connectors.ts` |
-| UI library `@cortextrace/ui`: design tokens (light / dark / high contrast, all text ≥ 4.5:1), components, strings (i18n), screen contracts | `src/renderer/ui/` |
-| Sensor ↔ engine protocol (length-prefixed protobuf, signed hello, heartbeats) | `proto/cortextrace/sensor/v1/sensor.proto`, `src/contracts/sensor.ts` |
+All ten workstream branches (`v2/ws-a-secrets` to `v2/ws-j-redteam`) are merged into `v2/integration`. `v2/ws-e-integrations` carries the legal, macOS-kit and cost-documentation work on top of it. `main` still matches the remote (v1).
 
-## 4. Workstreams (step 2: building in parallel)
+## 6. Performance budgets (spec)
 
-Each workstream has its own git worktree and branch. **All branches were rebased onto the fixed `v2/contracts` on 2026-11-27** (security backport). Execution agents run on Sonnet, 3 at a time in milestone order; Opus orchestrates, reviews and integrates.
-
-| Workstream | Items | Branch | Worktree | State | Spec items done / total | Tests | e2e |
-|---|---|---|---|---|---|---|---|
-| WS-A Secrets and outbound | 5, 6, 7, 8 | `v2/ws-a-secrets` | `F:\Cortextrace\wt\ws-a` | **done, integrated** (M2b gate passed) | 4 / 4 | 248 pass, 0 fail, 1 skipped | 3 / 3 (branch); 20 / 20 (integration) |
-| WS-B MCP and supply chain | 9–14, 16, 40, 42, 45 | `v2/ws-b-mcp-supply` | `wt\ws-b` | **done, merged** into `v2/integration` (M3 gate running); follow-up done: registry TLS pinning (item 12). ONNX classifier (optional) not built | 10 / 10 reported | 244 pass, 0 fail, 1 skipped | 2 runs green + 1 after pinning |
-| WS-C Fleet server | 17–21, 31, 32 (+ fleet kill, approvals inbox) | `v2/ws-c-fleet` | `wt\ws-c` | **second pass running** (first pass: 17, 18, 20 pass; 19 OIDC only; 21 Postgres only; 31 server side only; 32 verify CLI + SBOM only) | 3 full + 4 partial of 7 | 230 pass, 0 fail, 1 skipped (first pass) | 3 / 3 |
-| WS-D Governance | 76–79, 81 | `v2/ws-d-governance` | `wt\ws-d` | **done** (reported, verified; server half of 81 and IdP manager lookup deferred to WS-C/WS-E; notice text needs lawyer review) | 5 / 5 reported (counted at the M4 gate) | 214 pass, 0 fail, 1 skipped | 4 runs (one 180 s timeout under load, to investigate) |
-| WS-E Integrations | 22–27, 47–51 | `v2/ws-e-integrations` | `wt\ws-e` | **done** (reported, verified; real tenants, MDM installs and K8s are manual checks) | 11 / 11 reported (counted at the M5 gate) | 255 pass, 0 fail, 1 skipped | 3 / 3 |
-| WS-F UI screens | 52–61 + global UI rules | `v2/ws-f-ui` | `wt\ws-f` | **follow-up running** (restore bulk approvals, strings rule). First pass done and verified; 61 partial: PPTX, schedules and branding deferred; fleet tiles deferred to WS-C | 9 full + 1 partial of 10 | 231 pass, 0 fail, 1 skipped | 3 runs + dark + high contrast; in-house WCAG check, 0 serious violations |
-| WS-G Advanced detection | 30, 37–39, 41, 43, 44, 46 | `v2/ws-g-detection` | `wt\ws-g` | **done** (reported, verified; Linux/macOS sandbox and browser extension are manual checks; DNS canary trigger moved to WS-H) | 8 / 8 reported (counted at the M7 gate) | 232 pass, 0 fail, 1 skipped | 2 runs confirmed |
-| WS-H Privileged sensor | 62–75 | `v2/ws-h-sensor` | `wt\ws-h` | **done** (reported, verified): engine side built and tested (fail-closed sensor trust, signed device actions, 81 ATT&CK techniques mapped, controls, ransomware, posture, mail, DLP logic). Native Rust / minifilter / eBPF / Endpoint Security sources written but **never compiled or run** (no toolchains or VMs here): 37 manual checks WS-H-1..37 | engine side of 14 / 14; native 0 | 238 pass, 0 fail, 1 skipped | 3 / 3 |
-| WS-I SDKs and compliance | 29, 35, 36 | `v2/ws-i-devx-compliance` | `wt\ws-i` | **done** (reported, verified): Python + TypeScript SDKs (guard() fails closed), 5 compliance frameworks with met/gap evidence checks (informational, not legal advice), signed rule-pack marketplace (pinned keys, downgrade and revocation protection, dry-run first). Gaps: SDK `secret()` / `scan_untrusted()`, some framework integrations, telemetry, two pack content types. Contract change request WSI-CR1 | 3 / 3 reported (some sub-features partial) | 227 pass, 0 fail, 1 skipped | 3 / 3 |
-| WS-J Red team and fuzzing | 33 | `v2/ws-j-redteam` | `wt\ws-j` | **done** (98 scenarios: 78 pass, 0 fail, 20 pending for later workstreams; 7 fuzz properties) | 1 / 1 | 285 pass, 0 fail, 1 skipped, 20 todo | 3 / 3 |
-
-**Next steps:**
-- **Step 3:** a reviewer checks every workstream against its spec items and the design principles. WS-J runs its attack scenarios against each workstream as it matures.
-- **Step 4:** merge into `v2/integration` in milestone order (M2b → M3 → M4 → M5 → M6 → M7 → M8 → M9). At each step: replace stubs with real parts, run the full suite, 20 consecutive e2e runs and the benchmarks.
-- **Step 5:** final gate.
-
-## 5. Bugs found and fixed (all with regression tests written first)
-
-### 5a. Security backport (2026-11-27)
-
-The red-team findings in M1/M2a code were fixed on `v2/m2a` (commit `e6ba53b`), merged into `v2/contracts` (`bc24c27`) and `v2/integration`, and every workstream branch was rebased onto the fixed contracts.
-
-| Finding | Severity | Fix |
-|---|---|---|
-| A gated action with an over-long field (padded command, oversized session or tool id) failed validation and ran without a gate decision | CRITICAL | Truncation only for storage and display. Any gated action with a field over its limit is **denied** in ask/enforce and raises a **HIGH** `gate.oversized_field` alert in every mode; events that fail validation on a gated hook are denied (decision M2a-19). Red-team scenario RT-GATE-16: safe padding + `rm -rf ~` past the limit is denied |
-| `bash -c "rm -rf ~/"` not detected | HIGH | rm-root rule matches inside child shells |
-| Case / trailing-dot host spellings evaded egress deny rules and the DoH list; loopback spellings reached the engine through its own proxy | HIGH | Host canonicalisation; loopback check on the name and on the resolved address |
-| Agents could submit engine-only v2 event types (ingest, custom mappings) | HIGH | Only agent event types accepted |
-| New enforced allow outranking a deny, narrowing or de-prioritising a deny, new per-agent override below the default, demoting a v1 policy: no reason needed | MEDIUM | All count as weakenings (admin + reason, audited) |
-| `db_password`, `AWS_SECRET_ACCESS_KEY`, `sessionToken` stored in clear | MEDIUM | Substring key match |
-| One malformed OTLP field dropped the batch; unbounded kvlist nesting | LOW | Array guards, depth limit |
-| Any `file://` page trusted as the IPC sender | LOW | Only the packaged renderer page |
-
-Regression tests: `tests/redteam-backport.test.ts` on `v2/m2a` (16 tests; 15 failed before the fix). Results: `v2/m2a` 168 tests, 167 pass, 0 fail, 1 skipped; `v2/contracts` 200 tests, 199 pass, 0 fail, 1 skipped; red team 78 pass, 0 fail. 20-run e2e streak on `v2/m2a`: the first attempt passed 9 runs; run 10 stopped when the machine slept for six hours in the middle of the run (progress log gap 04:38 → 10:39 UTC), so the streak was restarted from zero. **Second attempt: 20 / 20 green** (17:02–17:23 IST).
-
-**Fixed (INT-1):** two timing assertions (gate p99, redaction p95) failed intermittently. Root cause: wall-clock budgets inside the parallel `node --test` suite measured scheduler contention. They now run alone in `npm run bench:budgets` (0.9 ms vs 15 ms, 1.1 ms vs 5 ms) with unchanged budgets, checked at every milestone gate.
-
-**Environment:** two e2e streaks were broken by the PC going to sleep mid-run (event log 04:38 and 17:46). Streaks now run with sleep blocked (Windows SetThreadExecutionState, user level, released when the streak ends). That blocks idle sleep only: closing the lid or pressing the power button still suspends the machine (third break, 22:52 on 2026-11-27). Keep the lid open while a streak runs, or set the lid action to "Do nothing" when plugged in.
-
-### 5b. Earlier
-
-| Bug | Cause | Fix |
-|---|---|---|
-| e2e rewrote the owner's real `~/.claude/settings.json` hooks (M1 development) | The e2e app used the real home directory and the hook refresh rewrote hooks it didn't own | Restored from the backup. The refresh now only touches hooks this instance owns; e2e uses a throwaway agent home and fails if a real agent config changes |
-| **"statement has been finalized" error dialog and hang on quit** (seen by the owner) | The final event flush on quit scheduled a tray update that ran after the database closed; an action still held at quit could do the same through its timer. Present since v0.1, made frequent by M2a | The engine marks itself stopped first; held actions resolve before anything closes; the store refuses use after close; e2e fails on any uncaught main-process error |
-| Literal NUL byte in `schema.ts` | Source contained a raw NUL in `stableId()` | Replaced with `\u0000` (same ids) |
-| YAML alias bomb threw instead of being rejected | `toJS` raised past the alias cap | Converted to a validation error |
-| Proxy reached `::1` while the upstream listened on IPv4 | `localhost` resolves to IPv6 first on Windows | Prefer IPv4 addresses |
-| Audit verifier too slow for the spec budget (30 min / 100M rows) | Per-row JSON parsing | Hash stored canonical text directly: 194k rows/s, 8.6 min / 100M |
-
-## 6. Blocked or waiting for the owner
-
-| What | Why | Where the steps are |
-|---|---|---|
-| Electronegativity scan, LocalStack receiver test, `terraform validate`, 100M-row audit benchmark | Need tools or services not available in the agent environment | V2_MANUAL_CHECKS.md (M1) |
-| Real-agent checks: Claude Code / Cursor / Codex fail-closed hooks, held actions, `cortextrace run` with a real agent | Other agents are not installed here | V2_MANUAL_CHECKS.md (M2a) |
-| Kill switch on macOS and Linux | Not yet run: manual check (no macOS/Linux machine here) | V2_MANUAL_CHECKS.md (M2a) |
-| Sensor native code (Rust, Swift, C minifilter, eBPF): compile, sign, load; Atomic Red Team; 7-day soak | No Rust/clang/Swift toolchain, no VMs, no driver signing here | Will be listed by WS-H. Installing `rustup` would allow the Rust core to compile here (owner's choice) |
-| Real Postgres / ClickHouse / cloud / MDM / IdP / chat tenants | Not installed or no accounts; Docker daemon not running | Will be listed by WS-C and WS-E |
-| Consent and notice wording, legal basis per consent tier | Must be reviewed by a lawyer (spec release checklist) | Will be listed by WS-D |
-
-## 7. Branches and worktrees
-
-| Branch | Worktree | Contents |
-|---|---|---|
-| `main` | — | v1 (unchanged, matches the remote) |
-| `v2/m1` | — | M1 Foundations |
-| `v2/m2a` | — | M2a Enforcement core (on top of M1) |
-| `v2/contracts` | `F:\Cortextrace\wt\contracts` | Frozen contracts (on top of M2a) |
-| `v2/integration` | `F:\Cortextrace\Cortextrace` | Integration branch (starts at contracts); workstreams merge here in milestone order |
-| `v2/m2a` (backport) | `F:\Cortextrace\wt\m2a` | Worktree for the security backport and its e2e streak |
-| `v2/ws-a-secrets` … `v2/ws-j-redteam` | `F:\Cortextrace\wt\ws-a` … `ws-j` | One per workstream, rebased onto the fixed `v2/contracts` |
-
-## 8. Performance budgets (spec)
-
-| Budget | Target | Status |
-|---|---|---|
-| Local gate decision p99 | < 15 ms | **met** (read-only decisions, `tests/gate.test.ts`) |
-| Redaction latency p95 (32 KB) | < 5 ms | met in WS-A's head start (outbound redactor test); confirmed at M2b integration |
-| MCP shim overhead p95 | < 3 ms | WS-B |
-| Endpoint CPU / memory without sensor | < 2 % / < 250 MB | to be measured at integration |
-| Server ingest | ≥ 50,000 events/s per 3-node cluster | WS-C |
-| Console list queries p95 (30 days) | < 500 ms | WS-C / WS-F |
-| Audit verifier | 100M rows < 10 min | projected 8.6 min (manual check on reference hardware) |
+Budgets (gate p99 under 15 ms, redaction p95 under 5 ms, MCP shim p95 under 3 ms) run alone in `npm run bench:budgets`. Server ingest, console query and 100M-row audit verification need reference hardware (manual checks).
