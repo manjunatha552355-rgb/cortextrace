@@ -6,6 +6,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
 import { createReadStream, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import type { Store } from '../storage/db.ts';
+import { winPsEnv } from '../collectors/os.ts';
 
 export type SigStatus = 'valid' | 'unsigned' | 'unexpected_publisher' | 'broken';
 
@@ -43,7 +44,7 @@ const bare = (p: string) => basename(p.replace(/\\/g, '/')).replace(/\.(?:exe|cm
 
 export interface RawSignature { signed: boolean; valid: boolean; publisher: string | null; cert_sha256: string | null; team_id: string | null; detail: string }
 export type Exec = (file: string, args: string[]) => Promise<string>;
-export const defaultExec: Exec = (file, args) => new Promise((res, rej) => execFile(file, args, { timeout: 15_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (e, out, err) => (e && !out && !err ? rej(e) : res(`${out}\n${err}`))));
+export const defaultExec: Exec = (file, args) => new Promise((res, rej) => execFile(file, args, { timeout: 15_000, windowsHide: true, env: winPsEnv(), maxBuffer: 4 * 1024 * 1024 }, (e, out, err) => (e && !out && !err ? rej(e) : res(`${out}\n${err}`))));
 
 /** Platform signature check of one file. `platform` and `exec` are injectable for tests. */
 export async function rawSignature(path: string, platform = process.platform, exec: Exec = defaultExec): Promise<RawSignature> {

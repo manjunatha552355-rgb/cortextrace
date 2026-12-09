@@ -1,6 +1,6 @@
 // End-to-end: starts the packaged-mode app on a throwaway data dir, drives synthetic agent traffic through the real
 // HTTP hook/OTLP/API endpoints, lets the app walk every page, then asserts on the renderer report and stored data.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -12,6 +12,8 @@ const electron = createRequire(import.meta.url)('electron');
 const home = mkdtempSync(join(tmpdir(), 'ct-e2e-home-'));
 const shots = process.env.E2E_OUT ?? join(tmpdir(), `ct-e2e-shots-${Date.now()}`);
 const apiPort = 30000 + Math.floor(Math.random() * 10000);
+// A stuck app tells nothing on its own: say whether it is still running and, on macOS, where its main thread waits.
+const stuck = (p) => (p.exitCode !== null || p.signalCode ? `app had exited (code ${p.exitCode}, signal ${p.signalCode})` : `app still running${process.platform === 'darwin' ? `; main-thread sample:\n${(spawnSync('sample', [String(p.pid), '3'], { encoding: 'utf8' }).stdout ?? '').split('\n').slice(0, 80).join('\n')}` : ''}`);
 // Every listener on its own random port so several worktrees can run e2e at the same time.
 writeFileSync(join(home, 'config.json'), JSON.stringify({ api: { port: apiPort }, monitoring: { otlp: { port: apiPort + 1 } }, egress: { port: apiPort + 2 }, ui: { minimize_to_tray: false } }));
 
@@ -38,7 +40,7 @@ for (let i = 0; i < 100 && !apiUp; i++) {
   if (!apiUp) await new Promise((r) => setTimeout(r, 200));
 }
 // Say so plainly instead of failing later with a bare ECONNREFUSED from the synthetic load.
-if (!apiUp) { app.kill(); throw new Error(`local API not answering on ${base} after 20 s of app start`); }
+if (!apiUp) { const why = stuck(app); app.kill(); throw new Error(`local API not answering on ${base} after 20 s of app start: ${why}`); }
 const { simulate, httpSink } = await import(pathToFileURL(join(root, 'src/synthetic/agent.ts')).href);
 const tokens = JSON.parse(readFileSync(join(home, 'tokens.json'), 'utf8'));
 const sent = await simulate(httpSink(base, `http://127.0.0.1:${apiPort + 1}`, tokens.ingest), { agents: 12, eventsPerMinute: 3000, suspiciousRatio: 0.05, durationSec: 6 });
@@ -142,7 +144,7 @@ lap('store and audit-chain checks done');
   const vArgs = ['--force-device-scale-factor=1', ...gpuArgs];
   const vApp = process.env.E2E_APP ? spawn(process.env.E2E_APP, vArgs, { env: vEnv, stdio: 'inherit' }) : spawn(electron, [root, ...vArgs], { env: vEnv, stdio: 'inherit' });
   const vExit = await Promise.race([new Promise((r) => vApp.on('exit', r)), new Promise((r) => setTimeout(() => r('timeout'), 180_000).unref())]);
-  if (vExit === 'timeout') { vApp.kill(); failures.push('visual capture launch did not finish'); }
+  if (vExit === 'timeout') { const why = stuck(vApp); vApp.kill(); failures.push(`visual capture launch did not finish: ${why}`); }
   else {
     const vReport = existsSync(join(vOut, 'report.json')) ? JSON.parse(readFileSync(join(vOut, 'report.json'), 'utf8')) : null;
     if (!vReport) failures.push('visual capture wrote no report');

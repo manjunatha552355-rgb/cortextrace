@@ -168,7 +168,7 @@ export class SensorClient extends EventEmitter {
     let frames: Buffer[];
     try { ({ frames, rest: this.rx } = splitFrames(this.rx)); } catch (e) { this.refuse((e as Error).message); return; }
     for (const raw of frames) {
-      if (!this.sock) return;
+      if (!this.sock || this.sock.destroyed) return; // a refusal earlier in this chunk ends the session: nothing after it counts
       let f: Frame;
       try { f = decodeFrame(raw); } catch (e) { this.refuse(`undecodable frame: ${(e as Error).message}`); return; }
       if (f.seq !== this.seqIn + 1) { this.refuse(`sequence ${f.seq} after ${this.seqIn}: frames must be gap-free`); return; }

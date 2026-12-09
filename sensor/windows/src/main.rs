@@ -466,7 +466,7 @@ mod imp {
         /// PowerShell's Get-AuthenticodeSignature is the independent oracle for chain status and signer thumbprint.
         fn powershell_signature(exe: &Path) -> (String, String) {
             let script = format!("$s = Get-AuthenticodeSignature -LiteralPath '{}'; \"$($s.Status)|$($s.SignerCertificate.Thumbprint)\"", exe.display());
-            let o = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+            let o = std::process::Command::new("powershell").env_remove("PSModulePath").args(["-NoProfile", "-Command", &script]).output().unwrap();
             let t = String::from_utf8_lossy(&o.stdout).trim().to_string();
             let (st, th) = t.split_once('|').unwrap_or((&t, ""));
             (st.to_string(), th.to_ascii_lowercase())

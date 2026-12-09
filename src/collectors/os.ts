@@ -4,6 +4,13 @@ import { platform } from 'node:os';
 import { promisify } from 'node:util';
 import type { ProcInfo } from '../adapters/types.ts';
 
+/** Environment for a Windows PowerShell 5.1 child. A PSModulePath inherited from PowerShell 7 makes 5.1 load PS7 modules and fail (Get-Acl, Get-AuthenticodeSignature, ...); without it 5.1 uses its own default. */
+export function winPsEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
+  const e: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  for (const k of Object.keys(e)) if (k.toLowerCase() === 'psmodulepath') delete e[k];
+  return e;
+}
+
 const run = promisify(execFile);
 
 export interface Conn {
@@ -47,7 +54,7 @@ class PowerShellHost {
   private ensure() {
     if (this.child && this.child.exitCode === null) return this.child;
     const encoded = Buffer.from(PS_SCRIPT, 'utf16le').toString('base64');
-    const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true });
+    const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], { windowsHide: true, env: winPsEnv() });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (d: string) => this.onData(d));
     child.on('exit', () => {
@@ -164,7 +171,8 @@ function linuxProbe(): OsProbe {
           const pid = inodeToPid.get(c[9]!);
           if (pid == null) continue;
           const [rip, rport] = c[2]!.split(':');
-          conns.push({ pid, local: c[1]!, remote_ip: v6 ? hexToIpv6(rip!) : hexToIpv4(rip!), remote_port: parseInt(rport!, 16) });
+          const [lip, lport] = c[1]!.split(':');
+          conns.push({ pid, local: `${v6 ? hexToIpv6(lip!) : hexToIpv4(lip!)}:${parseInt(lport!, 16)}`, remote_ip: v6 ? hexToIpv6(rip!) : hexToIpv4(rip!), remote_port: parseInt(rport!, 16) });
         }
       }
       return conns;

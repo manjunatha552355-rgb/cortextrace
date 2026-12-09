@@ -49,7 +49,7 @@ export class MarketplaceService {
     let loc = source;
     if (base && !/^[a-z][a-z0-9+.-]*:/i.test(source) && !/^[A-Za-z]:[\\/]/.test(source) && !source.startsWith('/')) {
       loc = /^https?:\/\//i.test(base) ? new URL(source, base).toString() : resolve(dirname(base), source);
-    } else if (base && /^https?:\/\//i.test(source) && new URL(source).origin !== new URL(base).origin) {
+    } else if (base && /^https?:\/\//i.test(source) && (!/^https?:\/\//i.test(base) || new URL(source).origin !== new URL(base).origin)) {
       throw new HttpError(422, 'pack URLs must be on the same origin as the index');
     }
     if (/^https?:\/\//i.test(loc)) {

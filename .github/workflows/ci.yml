@@ -81,7 +81,8 @@ jobs:
     runs-on: ubuntu-latest
     services:
       localstack:
-        image: localstack/localstack
+        # pinned: from 2026-03-23 the unpinned image needs a paid licence; 4.12 is the last free Community release LocalStack names
+        image: localstack/localstack:4.12
         ports: ['4566:4566']
         env:
           SERVICES: s3,kms

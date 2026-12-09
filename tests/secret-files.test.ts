@@ -9,13 +9,14 @@ import { tmpdir } from 'node:os';
 import { startRuntime } from '../src/runtime.ts';
 import { currentUserSid, WINDOWS_ALLOWED_SIDS } from '../src/core/engine.ts';
 import { tempDir } from './helpers.ts';
+import { winPsEnv } from '../src/collectors/os.ts';
 
 const FILES = ['tokens.json', 'ingest.header', 'control.token', 'device.json'];
 
 function windowsAcl(file: string): { protected: boolean; sids: string[] } {
   const ps = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const script = `$a = Get-Acl -LiteralPath $env:CT_FILE; [pscustomobject]@{ protected = $a.AreAccessRulesProtected; sids = @($a.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value }) } | ConvertTo-Json -Compress`;
-  const out = execFileSync(ps, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, env: { ...process.env, CT_FILE: file } });
+  const out = execFileSync(ps, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', windowsHide: true, env: winPsEnv({ CT_FILE: file }) });
   const r = JSON.parse(out);
   return { protected: r.protected, sids: [].concat(r.sids) };
 }

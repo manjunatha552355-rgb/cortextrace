@@ -234,7 +234,7 @@ test('TS framework examples (LangGraph.js, Vercel AI SDK, OpenAI Agents SDK, MCP
   }
 });
 
-const filesUnder = (d: string): string[] => readdirSync(d).flatMap((n) => { const f = join(d, n); try { return statSync(f).isDirectory() ? filesUnder(f) : [f]; } catch { return []; } });
+const filesUnder = (d: string): string[] => readdirSync(d).flatMap((n) => { const f = join(d, n); try { const st = statSync(f); return st.isDirectory() ? filesUnder(f) : st.isFile() ? [f] : []; } catch { return []; } });
 
 test('TS SDK secret() runs on the WS-A broker: gate, scope, vault failure and unreachable fail closed; revoked at session end; value never stored', async () => {
   const c = new sdk.Cortextrace({ agent: 'ts-secret', dataDir: dir.dir, flushIntervalMs: 0 });

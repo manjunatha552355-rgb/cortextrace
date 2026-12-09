@@ -1,6 +1,7 @@
 import { createSign } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
+import { winPsEnv } from '../../collectors/os.ts';
 import { sign as sigv4, type Credentials as AwsCreds } from '../sigv4.ts';
 
 import type { SecretValue, TestResult, VaultConnector } from '../../contracts/connectors.ts';
@@ -201,7 +202,7 @@ export class OnePasswordConnect implements VaultConnector {
 // ---------- OS keychain (personal mode) ----------
 type Run = (file: string, args: string[], env?: Record<string, string>) => Promise<string>;
 const run: Run = (file, args, env) => new Promise((resolve, reject) =>
-  execFile(file, args, { windowsHide: true, timeout: 10_000, env: { ...process.env, ...env }, maxBuffer: 1024 * 1024 }, (e, out) => (e ? reject(new Error(`${file.split(/[\\/]/).pop()} failed`)) : resolve(out))));
+  execFile(file, args, { windowsHide: true, timeout: 10_000, env: winPsEnv(env), maxBuffer: 1024 * 1024 }, (e, out) => (e ? reject(new Error(`${file.split(/[\\/]/).pop()} failed`)) : resolve(out))));
 const PS = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 /** service/account -> macOS `security`, Windows PasswordVault (WinRT, via PowerShell), Linux `secret-tool` (libsecret). */
 export class OsKeychain implements VaultConnector {

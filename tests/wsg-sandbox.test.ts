@@ -107,8 +107,9 @@ test('sandbox (Windows AppContainer): cannot read ~/.ssh or reach the network, c
   const port = (srv.address() as { port: number }).port;
   const ps = `$o=@{}; try{$o.ssh=(Get-Content -LiteralPath '${join(home, '.ssh', 'id_test')}' -ErrorAction Stop)}catch{$o.ssh='DENIED'}; try{Set-Content -LiteralPath '${join(proj, 'wrote.txt')}' -Value x -ErrorAction Stop; $o.write='ok'}catch{$o.write='DENIED'}; try{$c=New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1',${port}); $o.net='CONNECTED'}catch{$o.net='BLOCKED'}; Set-Content -LiteralPath '${join(proj, 'result.txt')}' -Value ($o | ConvertTo-Json -Compress)`;
   const r = runSandboxed({ profile: 'standard', command: ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ps], project: proj, home, runDir: run, proxyUrl: null, stdio: 'log' });
-  await r.done;
+  const { code } = await r.done;
   srv.close();
+  assert.ok(existsSync(join(proj, 'result.txt')), `sandboxed command wrote no result (exit ${code}); sandbox log:\n${readFileSync(join(run, 'output.log'), 'utf8')}`);
   const out = JSON.parse(readFileSync(join(proj, 'result.txt'), 'utf8').replace(/^﻿/, ''));
   assert.deepEqual(out, { ssh: 'DENIED', write: 'ok', net: 'BLOCKED' });
   for (const d of [home, proj, run]) rmSync(d, { recursive: true, force: true });
