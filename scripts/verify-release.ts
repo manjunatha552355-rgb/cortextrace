@@ -39,7 +39,11 @@ export function verifyRelease(dir: string): { ok: boolean; problems: string[]; a
     if (!lines.length) problems.push(`provenance ${pf} is empty`);
     for (const line of lines) {
       try {
-        const env = JSON.parse(line) as { payloadType?: string; payload?: string; signatures?: unknown[] };
+        // slsa-github-generator v2 wraps the DSSE envelope in a Sigstore bundle (v0.3: { mediaType, verificationMaterial, dsseEnvelope });
+        // a bare envelope is the older form. Both carry the same signed in-toto statement.
+        const raw = JSON.parse(line) as { mediaType?: string; verificationMaterial?: unknown; dsseEnvelope?: unknown };
+        if (raw.mediaType !== undefined && (!raw.mediaType.startsWith('application/vnd.dev.sigstore.bundle') || !raw.verificationMaterial || !raw.dsseEnvelope)) throw new Error('not a Sigstore bundle with a DSSE envelope');
+        const env = (raw.dsseEnvelope ?? raw) as { payloadType?: string; payload?: string; signatures?: unknown[] };
         if (env.payloadType !== 'application/vnd.in-toto+json' || !env.payload || !Array.isArray(env.signatures) || !env.signatures.length) throw new Error('not a signed in-toto envelope');
         const st = JSON.parse(Buffer.from(env.payload, 'base64').toString('utf8')) as { _type?: string; predicateType?: string; subject?: { name?: string; digest?: { sha256?: string } }[] };
         if (!/^https:\/\/in-toto\.io\/Statement\//.test(st._type ?? '') || !/^https:\/\/slsa\.dev\/provenance\//.test(st.predicateType ?? '')) throw new Error('not a SLSA provenance statement');
@@ -49,10 +53,16 @@ export function verifyRelease(dir: string): { ok: boolean; problems: string[]; a
   }
 
   for (const a of artefacts) {
-    // signature: a Sigstore bundle with a message signature and the verification material (certificate)
-    const sig = names.includes(a + SIG) ? (readJson(join(dir, a + SIG)) as { mediaType?: string; messageSignature?: { signature?: string }; verificationMaterial?: unknown } | undefined) : undefined;
+    // signature: either a Sigstore protobuf bundle, or the bundle `cosign sign-blob --bundle` writes by default
+    // ({ base64Signature, cert, rekorBundle }). Both must carry the signature, the certificate and the transparency-log entry;
+    // `cosign verify-blob` in the workflow then checks them cryptographically.
+    type Sig = { mediaType?: string; messageSignature?: { signature?: string }; verificationMaterial?: unknown; base64Signature?: string; cert?: string; rekorBundle?: { SignedEntryTimestamp?: string; Payload?: unknown } };
+    const sig = names.includes(a + SIG) ? (readJson(join(dir, a + SIG)) as Sig | undefined) : undefined;
+    const sigOk = !!sig && (sig.mediaType !== undefined
+      ? sig.mediaType.startsWith('application/vnd.dev.sigstore.bundle') && !!sig.messageSignature?.signature && !!sig.verificationMaterial
+      : !!sig.base64Signature && !!sig.cert && !!sig.rekorBundle?.SignedEntryTimestamp && !!sig.rekorBundle?.Payload);
     if (!names.includes(a + SIG)) problems.push(`${a}: signature missing (${a + SIG})`);
-    else if (!sig?.mediaType?.startsWith('application/vnd.dev.sigstore.bundle') || !sig.messageSignature?.signature || !sig.verificationMaterial) problems.push(`${a}: signature bundle is malformed`);
+    else if (!sigOk) problems.push(`${a}: signature bundle is malformed`);
     // provenance: the artefact is a subject with its real digest
     const want = subjects.get(a);
     if (!want) problems.push(`${a}: provenance does not cover this file`);

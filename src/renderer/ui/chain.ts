@@ -207,6 +207,14 @@ function layout(list: Omit<ChainNode, 'layer' | 'row' | 'critical'>[], edgeList:
 }
 
 /** Every node and forward edge on some path from one of `from` to one of `to` (used for the critical path and "highlight path"). */
+/** Longest prefix of `text` (with an ellipsis when cut) whose measured width fits `maxPx`. Measured, not counted: glyph widths vary by font and theme. */
+export function fitLabel(text: string, maxPx: number, measure: (s: string) => number): string {
+  if (measure(text) <= maxPx) return text;
+  let lo = 0, hi = text.length - 1; // longest n with measure(prefix(n) + '…') <= maxPx
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (measure(`${text.slice(0, mid).trimEnd()}…`) <= maxPx) lo = mid; else hi = mid - 1; }
+  return `${text.slice(0, lo).trimEnd()}…`;
+}
+
 export function pathBetween(nodes: { id: string }[], edges: ChainEdge[], from: string[], to: string[]): { nodes: Set<string>; edges: Set<string> } {
   const fwd = edges.filter((e) => !e.back);
   const reach = (start: string[], next: (id: string) => string[]) => {

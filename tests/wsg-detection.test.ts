@@ -147,6 +147,35 @@ test('usage: records cost and a looping synthetic agent is paused after the thre
   });
 });
 
+test('regression: build or render output never pauses a session; resume sticks; reads pass a pause', async () => {
+  await withEngine(async (e) => {
+    e.config.update({ cost: { loop_repeat_threshold: 5, loop_window_s: 60 } });
+    const t0 = Date.now() - 120_000;
+    const fe = (ts: number, source: string, type = 'file_modified', path = '/ws/out/frame.png') =>
+      ({ timestamp: ts, session_id: 's-render', agent_id: 'a', event_type: type, source, payload: { path } }) as any;
+    // a video render rewriting its output file 40 times: watcher-observed side effects, not agent calls
+    for (let i = 0; i < 40; i++) assert.deepEqual(e.adv.usage.check(fe(t0 + i * 100, 'filesystem'), 0), []);
+    // a real loop fires once; a window that slides and refills does not fire again right away
+    const hits = (ts: number) => e.adv.usage.check(fe(ts, 'hook', 'command_execution'), 0).filter((h) => h.rule_id === 'runaway.repeated_call').length;
+    let n = 0;
+    for (let i = 0; i < 6; i++) n += hits(t0 + i * 1000);
+    assert.equal(n, 1);
+    assert.equal(hits(t0 + 60_500), 0);
+
+    // end to end: paused session denies writes and commands but lets reads through; resume needs a fresh loop to re-pause
+    await ingest(e, Array.from({ length: 6 }, () => ev('command_execution', 'claude-code', 's-p', { command: 'npm run render' })));
+    assert.ok(e.adv.pausedReason('s-p'));
+    const decide = (kind: string, target: string) => e.gate.decide({ kind, target, agent_type: 'claude-code', session_id: 's-p' } as any);
+    assert.match((await decide('command', 'ls')).reason, /paused/);
+    assert.match((await decide('file_write', '/ws/a.txt')).reason, /paused/);
+    assert.equal((await decide('file_read', '/ws/a.txt')).reason.includes('paused'), false);
+    assert.ok(e.adv.resumeSession('s-p', admin));
+    await ingest(e, Array.from({ length: 3 }, () => ev('command_execution', 'claude-code', 's-p', { command: 'npm run render' })));
+    assert.equal(e.adv.pausedReason('s-p'), null);
+    assert.equal((await decide('command', 'ls')).reason.includes('paused'), false);
+  });
+});
+
 test('regression: backfilled old events are not a runaway or unattended session', async () => {
   await withEngine(async (e) => {
     const old = Date.now() - 40 * 86400_000;

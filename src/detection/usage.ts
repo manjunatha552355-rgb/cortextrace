@@ -99,6 +99,9 @@ export class UsageTracker {
 
   constructor(store: Store, cfg: () => Config) { this.store = store; this.cfg = cfg; }
 
+  /** Forgets a session's repeat windows, so a resumed session needs a fresh run of repeats to be paused again. */
+  resetSession(sid: string) { for (const k of this.calls.keys()) if (k.startsWith(`${sid}|`)) this.calls.delete(k); }
+
   record(e: AgentEvent, u: Usage, source: string) {
     const cost = costOf(u, this.cfg().cost.price_table);
     this.store.db.prepare('INSERT INTO usage (ts, session_id, agent_type, user_id, model, input_tokens, output_tokens, cached_tokens, cost, estimated, source) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
@@ -120,7 +123,8 @@ export class UsageTracker {
     if (e.event_type === 'prompt_observed') this.lastInput.set(sid, { input: now, fired: false });
     else if (!this.lastInput.has(sid)) this.lastInput.set(sid, { input: now, fired: false });
 
-    const isCall = ['command_execution', 'tool_call', 'mcp_call', 'file_read', 'file_modified', 'network_connection_metadata'].includes(e.event_type);
+    // Watcher-observed file changes are side effects (a build or render writing its output), not calls the agent made.
+    const isCall = e.source !== 'filesystem' && ['command_execution', 'tool_call', 'mcp_call', 'file_read', 'file_modified', 'network_connection_metadata'].includes(e.event_type);
     if (isCall) {
       const key = `${sid}|${createHash('sha256').update(`${e.event_type}|${p.tool_name ?? ''}|${p.command ?? p.path ?? p.mcp_tool ?? p.host ?? ''}|${JSON.stringify(p.arguments ?? null)}`).digest('hex').slice(0, 16)}`;
       const win = (this.calls.get(key) ?? []).filter((t) => now - t <= c.loop_window_s * 1000);
@@ -128,6 +132,7 @@ export class UsageTracker {
       this.calls.set(key, win);
       if (this.calls.size > 50_000) this.calls.clear();
       if (win.length === c.loop_repeat_threshold + 1) {
+        this.calls.delete(key); // count afresh: a window that dips and refills must not re-pause a session the user just resumed
         out.push({ rule_id: 'runaway.repeated_call', name: 'Runaway loop: the same call repeated', pause: c.pause_on_runaway,
           reason: `The same ${e.event_type.replace(/_/g, ' ')} was made ${win.length} times in ${c.loop_window_s} s (threshold ${c.loop_repeat_threshold}).` });
       }

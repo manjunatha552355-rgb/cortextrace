@@ -17,7 +17,7 @@ import { UsageTracker, usageFromEvent, LLM_HOSTS } from '../detection/usage.ts';
 import { automationOf, browserActionOfTool, browserFindings, hostOf, isSensitive, type BrowserAction } from '../detection/browser.ts';
 import { SnapshotStore, loadContentKey, type SnapshotLimits } from '../rollback/snapshots.ts';
 import { ESCAPE_COMMANDS } from '../sandbox/sandbox.ts';
-import type { ActionRequest } from '../gate/action.ts';
+import { isRisky, type ActionRequest } from '../gate/action.ts';
 import type { ChangeContext } from './config.ts';
 import { CANARY_KINDS, verifyCallback, type CanaryKind } from '../detection/canary.ts';
 import { buildReplay } from '../replay/replay.ts';
@@ -176,7 +176,7 @@ export class Advanced {
     this.paused.set(sessionId, reason);
     this.eng.appendAudit({ actor: { type: 'system', id: 'cortextrace', role: null, via: 'engine' }, action: 'session.paused', category: 'protection', target: sessionId, subject: null, reason });
   }
-  resume(sessionId: string) { return this.paused.delete(sessionId); }
+  resume(sessionId: string) { this.usage.resetSession(sessionId); return this.paused.delete(sessionId); }
   pausedReason(sessionId: string | null | undefined) { return sessionId ? this.paused.get(sessionId) ?? null : null; }
   pausedSessions() { return [...this.paused].map(([session_id, reason]) => ({ session_id, reason })); }
 
@@ -186,7 +186,7 @@ export class Advanced {
     const cfg = this.eng.cfg();
     const out: GateExtra = { hits: [], hold: false, deny: null };
     const paused = this.pausedReason(req.session_id);
-    if (paused) out.deny = `session paused: ${paused}`;
+    if (paused && isRisky(req.kind)) out.deny = `session paused: ${paused}`; // reads stay allowed so a paused session can still be inspected
     if (req.kind === 'network') {
       const host = req.target.replace(/:\d+$/, '').toLowerCase();
       if (LLM_HOSTS.test(host)) {

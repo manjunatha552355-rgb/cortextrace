@@ -186,6 +186,15 @@ export function checkDocument(doc: Document = document): A11yViolation[] {
       if ((b.right > pb.right + 1 || b.left < pb.left - 1) && !/auto|scroll/.test(getComputedStyle(p).overflowX)) add('text-overflow', 'moderate', box, `Box runs past its container by ${Math.round(Math.max(b.right - pb.right, pb.left - b.left))} px: "${n.textContent.trim().slice(0, 60)}".`);
     }
   }
+  // SVG node text (attack chain) must stay inside its node shape; SVG has no CSS overflow, so a long label just spills out
+  for (const g of doc.querySelectorAll('.chain-node')) {
+    const shape = g.querySelector('path')?.getBoundingClientRect();
+    if (!shape) continue;
+    for (const tx of g.querySelectorAll('text')) {
+      const r = tx.getBoundingClientRect();
+      if (r.width && (r.right > shape.right + 1 || r.left < shape.left - 1)) add('svg-text-overflow', 'serious', tx, `Text runs past its node by ${Math.round(Math.max(r.right - shape.right, shape.left - r.left))} px: "${(tx.textContent ?? '').slice(0, 60)}".`);
+    }
+  }
   // reflow (1.4.10): the page pane must not scroll sideways; name the outermost element that pushes past its edge
   for (const c of doc.querySelectorAll<HTMLElement>('.content')) {
     if (c.scrollWidth <= c.clientWidth + 1) continue;

@@ -76,6 +76,35 @@ test('release gate: provenance that omits a file, or carries the wrong digest, f
   assert.match(wrongStatement.problems.join('\n'), /not a SLSA provenance statement/);
 });
 
+// The formats the v2.0.0-beta.1 release run actually produced: `cosign sign-blob --bundle` (cosign-installer v3.10.1) writes
+// cosign's own bundle, and slsa-github-generator v2.1.0 wraps each DSSE envelope in a Sigstore v0.3 bundle.
+const cosignBundle = () => JSON.stringify({ base64Signature: 'MEUCIQ==', cert: 'LS0tLS1CRUdJTg==', rekorBundle: { SignedEntryTimestamp: 'MEQCIA==', Payload: { body: 'e30=', integratedTime: 1, logIndex: 1, logID: 'x' } } });
+const wrapped = (env: string) => JSON.stringify({ mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json', verificationMaterial: { certificate: { rawBytes: 'AAAA' } }, dsseEnvelope: JSON.parse(env) });
+const generatorShaped = (mutate?: (dir: string, files: string[]) => void) => broken((d, files) => {
+  for (const f of files) writeFileSync(join(d, f + '.sigstore.json'), cosignBundle());
+  writeFileSync(join(d, 'cortextrace.intoto.jsonl'), wrapped(envelope(files.map((f) => ({ name: f, sha256: sha(readFileSync(join(d, f))) })))) + '\n');
+  mutate?.(d, files);
+});
+
+test('release gate: cosign bundles and bundle-wrapped SLSA provenance (what the real release produces) pass', () => {
+  const v = generatorShaped();
+  assert.deepEqual(v.problems, []);
+  assert.equal(v.ok, true);
+});
+
+test('release gate: an incomplete cosign bundle or a bundle-wrapped provenance without a signed envelope fails', () => {
+  const noRekor = JSON.stringify({ base64Signature: 'MEUCIQ==', cert: 'LS0t' });
+  assert.match(generatorShaped((d) => writeFileSync(join(d, 'Cortextrace-2.0.0.exe.sigstore.json'), noRekor)).problems.join('\n'), /exe: signature bundle is malformed/);
+  const noCert = JSON.stringify({ base64Signature: 'MEUCIQ==', rekorBundle: { SignedEntryTimestamp: 'x', Payload: {} } });
+  assert.match(generatorShaped((d) => writeFileSync(join(d, 'Cortextrace-2.0.0.exe.sigstore.json'), noCert)).problems.join('\n'), /exe: signature bundle is malformed/);
+  const noEnvelope = JSON.stringify({ mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json', verificationMaterial: {} });
+  assert.match(generatorShaped((d) => writeFileSync(join(d, 'cortextrace.intoto.jsonl'), noEnvelope + '\n')).problems.join('\n'), /not a Sigstore bundle with a DSSE envelope/);
+  const unsignedWrapped = wrapped(JSON.stringify({ payloadType: 'application/vnd.in-toto+json', signatures: [], payload: Buffer.from('{}').toString('base64') }));
+  assert.match(generatorShaped((d) => writeFileSync(join(d, 'cortextrace.intoto.jsonl'), unsignedWrapped + '\n')).problems.join('\n'), /not a signed in-toto envelope/);
+  const tampered = generatorShaped((d) => writeFileSync(join(d, 'Cortextrace-2.0.0.dmg'), 'swapped after the build'));
+  assert.match(tampered.problems.join('\n'), /dmg: provenance digest does not match the file/);
+});
+
 test('release gate: nothing to release, or a signature with no artefact, fails', () => {
   assert.match(broken((d, files) => { for (const f of files.filter((x) => /\.(exe|dmg|AppImage)$/.test(x))) { rmSync(join(d, f)); rmSync(join(d, f + '.sigstore.json')); } }).problems.join('\n'), /no installer found/);
   assert.match(broken((d) => writeFileSync(join(d, 'ghost.deb.sigstore.json'), bundle())).problems.join('\n'), /ghost\.deb\.sigstore\.json: signature without an artefact/);

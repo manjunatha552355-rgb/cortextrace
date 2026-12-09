@@ -322,3 +322,19 @@ test('policy-model: every template validates with the gate policy parser, also a
   }
   assert.deepEqual(parsePolicies(docsToYaml([fromModel(emptyModel())])).errors, []);
 });
+
+test('attack chain: node labels are fitted by measured width, never by character count', async () => {
+  const { fitLabel } = await import('../src/renderer/ui/chain.ts');
+  const mono = (s: string) => s.length * 7.3; // 12 px mono in the dark theme at 1600x900
+  const wide = (s: string) => [...s].reduce((w, c) => w + (/[A-Z@%W]/.test(c) ? 11 : 6), 0);
+  for (const m of [mono, wide]) {
+    for (const label of ['git push origin main --force', 'C:/workspace/very/long/path/to/secrets.env', 'short', '', 'WWWWWWWWWWWWWWWWWWWWWWWWW']) {
+      const out = fitLabel(label, 130, m);
+      assert.ok(m(out) <= 130, `${JSON.stringify(out)} is ${m(out)} px`);
+      if (m(label) <= 130) assert.equal(out, label);
+      else { assert.ok(out.endsWith('…')); assert.ok(label.startsWith(out.slice(0, -1).trimEnd())); }
+    }
+  }
+  // the old 22-character rule overflowed: 21 chars + … in 12 px mono is 160 px for a 130 px slot
+  assert.ok(mono('git push origin main -…') > 130);
+});

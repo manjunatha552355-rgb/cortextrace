@@ -1,7 +1,7 @@
 // Attack-chain graph view (item 54): left-to-right DAG, distinct node shapes, labelled edges, critical path in red,
 // path highlighting, collapse and expand, time slider, SVG and PNG export, keyboard navigation with screen-reader labels.
 import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { buildChain, visibleAt, neighbour, nodeLabel, pathBetween, NODE_LABEL, type ChainEvent, type ChainNode, type NodeType } from './chain.ts';
+import { buildChain, fitLabel, visibleAt, neighbour, nodeLabel, pathBetween, NODE_LABEL, type ChainEvent, type ChainNode, type NodeType } from './chain.ts';
 import { SEVERITY } from './tokens.ts';
 import { t } from './strings.ts';
 import { saveFile, stamp } from './download.ts';
@@ -23,6 +23,19 @@ function shape(type: NodeType, w: number, h: number): string {
     case 'tool_call': default: return `M12 0H${w - 12}Q${w} 0 ${w} 12V${h - 12}Q${w} ${h} ${w - 12} ${h}H12Q0 ${h} 0 ${h - 12}V12Q0 0 12 0Z`;
   }
 }
+/** Text widths in the node box, measured with the theme's fonts (see .chain-type and .chain-label in screens.css). */
+const TEXT_X = 28, TEXT_MAX = W - TEXT_X - 10;
+let ctx2d: CanvasRenderingContext2D | null = null;
+function measurer(cls: 'type' | 'label'): (s: string) => number {
+  ctx2d ??= document.createElement('canvas').getContext('2d');
+  const cs = getComputedStyle(document.documentElement);
+  const font = cls === 'type' ? `600 9.5px ${cs.getPropertyValue('--font') || 'system-ui'}` : `12px ${cs.getPropertyValue('--mono') || 'monospace'}`;
+  return (s) => {
+    if (!ctx2d) return s.length * 8; // no canvas: a wide per-character estimate keeps the text inside
+    ctx2d.font = font;
+    return cls === 'type' ? ctx2d.measureText(s.toUpperCase()).width + s.length * 9.5 * 0.04 : ctx2d.measureText(s).width;
+  };
+}
 const GLYPH: Record<NodeType, string> = { untrusted_input: '!', prompt: '¶', tool_call: 'T', command: '$', file: 'F', secret: 'K', network: '@', mcp_server: 'M', approval: '?', detection: '⚑', group: '≡' };
 
 export function AttackChainView({ events, onOpenEvent, height = 420, mini = false, title }: { events: ChainEvent[]; onOpenEvent?: (eventId: string) => void; height?: number; mini?: boolean; title?: string }) {
@@ -41,6 +54,7 @@ export function AttackChainView({ events, onOpenEvent, height = 420, mini = fals
   const width = PAD * 2 + (Math.max(0, ...chain.nodes.map((n) => n.layer)) + 1) * GX;
   const svgH = PAD * 2 + (Math.max(0, ...chain.nodes.map((n) => n.row)) + 1) * GY;
   const sel = chain.nodes.find((n) => n.id === focus) ?? null;
+  const fit = useMemo(() => ({ type: measurer('type'), label: measurer('label') }), []);
 
   if (!chain.nodes.length) return <div className="state" role="status"><h4>{t('chain.empty')}</h4></div>;
   const key = (e: ReactKeyboardEvent) => {
@@ -126,9 +140,9 @@ export function AttackChainView({ events, onOpenEvent, height = 420, mini = fals
                 className={`chain-node ${n.id === focus ? 'focus' : ''}`} onClick={() => setFocus(n.id)} onDoubleClick={() => onOpenEvent?.(n.event_ids[0]!)} onFocus={() => setFocus(n.id)}>
                 <path d={shape(n.type, W, H)} fill="var(--surface)" fillRule="evenodd" stroke={stroke(n)} strokeWidth={n.critical || hl?.nodes.has(n.id) ? 2.4 : 1.3} strokeDasharray={n.type === 'untrusted_input' ? '5 3' : undefined} />
                 <text x="12" y={H / 2 + 4} className="chain-glyph" aria-hidden="true">{GLYPH[n.type]}</text>
-                <text x="28" y={H / 2 - 3} className="chain-type" aria-hidden="true">{NODE_LABEL[n.type]}</text>
+                <text x={TEXT_X} y={H / 2 - 3} className="chain-type" aria-hidden="true">{fitLabel(NODE_LABEL[n.type], TEXT_MAX, fit.type)}</text>
                 <title>{n.label}</title>
-                <text x="28" y={H / 2 + 11} className="chain-label" aria-hidden="true">{n.label.length > 22 ? `${n.label.slice(0, 21)}…` : n.label}</text>
+                <text x={TEXT_X} y={H / 2 + 11} className="chain-label" aria-hidden="true">{fitLabel(n.label, TEXT_MAX, fit.label)}</text>
               </g>
             );
           })}
