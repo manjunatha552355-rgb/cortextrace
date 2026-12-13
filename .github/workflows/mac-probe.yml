@@ -10,6 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         variant: [current, drawn-first]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,7 +28,7 @@ jobs:
           perl -0pi -e 's/\n  w\.minimize\(\);/\n  progress(`before minimize \${w.isVisible()} focused=\${w.isFocused()}`);\n  w.minimize();/' src/main/main.ts
       - run: npm run build
       - run: |
-          for i in $(seq 1 10); do
+          for i in $(seq 1 1); do
             CORTEXTRACE_E2E_PAGES=home E2E_OUT=probe-$i node scripts/e2e.mjs > probe-$i.log 2>&1 || true
             echo "== run $i"; grep -v "page ready\|visual" probe-$i/progress.log | head -7 | cut -c1-230
           done
