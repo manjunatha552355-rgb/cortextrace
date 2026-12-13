@@ -264,8 +264,8 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   const ejs = async (js: string, step: string) => Promise.race([w.webContents.executeJavaScript(js), wait(10_000).then(async () => { const m = `renderer did not answer within 10 s at step "${step}" ${await env()}`; progress(m); progress(`renderer stack: ${await rendererStack()}`); throw new Error(m); })]);
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
-  // capturePage is answered by the next drawn frame. An idle page in a minimized window draws none (seen on macOS: renderer
-  // and GPU at 0 %, every attempt timed out), so a repaint is requested until the capture settles.
+  // capturePage is answered by the next drawn frame, so a repaint is requested until the capture settles. That alone did not
+  // clear a rare macOS hang of the minimized window (renderer and GPU at 0 %, every attempt timed out); cause not proven.
   const shot = async (name: string) => {
     for (let attempt = 0; ; attempt++) {
       const repaint = setInterval(() => w.webContents.invalidate(), 100);
@@ -340,7 +340,8 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   // Regression (M3 gate, run 12): capture must work while the window is covered or minimized, as when the owner keeps
   // working during an e2e streak. Chromium stops painting occluded/minimized windows unless e2e mode turns that off.
   await wait(1000);
-  // the window is minimized only after it has been shown and drawn once, as a person would: page load alone does not mean either
+  // the window is minimized only after it has been shown and drawn once, as a person would: page load alone does not mean
+  // either, and the first frame took up to 5 s on a cold macOS runner
   for (const t0 = Date.now(); !w.isVisible() && Date.now() - t0 < 20_000; await wait(100));
   await shot('00-window-before-minimize');
   progress(`before minimize ${await env()}`);
