@@ -44,12 +44,12 @@ function md(src, file) {
     }
     if (l.startsWith('>')) { const b = []; for (; i < lines.length && lines[i].startsWith('>'); i++) b.push(lines[i].replace(/^> ?/, '')); out.push(`<aside>${inline(b.join(' '), file)}</aside>`); continue; }
     if (/^(\d+\.|-) /.test(l)) {
-      const ordered = /^\d+\./.test(l), items = [];
+      const ordered = /^\d+\./.test(l), start = ordered ? ` start="${parseInt(l, 10)}"` : '', items = [];
       for (; i < lines.length && /^(\d+\.|-|  +[-\w`*])/.test(lines[i]) && lines[i].trim(); i++) {
         if (/^(\d+\.|-) /.test(lines[i])) items.push(lines[i].replace(/^(\d+\.|-) /, ''));
         else items[items.length - 1] += (/^\s+- /.test(lines[i]) ? '<br>• ' : ' ') + lines[i].trim().replace(/^- /, '');
       }
-      out.push(`<${ordered ? 'ol' : 'ul'}>${items.map((t) => `<li>${inline(t, file).replace(/&lt;br&gt;• /g, '<br>• ')}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`);
+      out.push(`<${ordered ? 'ol' : 'ul'}${start}>${items.map((t) => `<li>${inline(t, file).replace(/&lt;br&gt;• /g, '<br>• ')}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`);
       continue;
     }
     const p = []; for (; i < lines.length && lines[i].trim() && !/^(#|\||>|```|(\d+\.|-) )/.test(lines[i]); i++) p.push(lines[i]);
@@ -98,7 +98,7 @@ td { border-bottom: 1px solid var(--line); padding: 2mm 2.5mm; vertical-align: t
 tr { page-break-inside: avoid; }
 aside { background: var(--accent-wash); border-left: 3px solid var(--accent); padding: 3mm 4.5mm; margin: 0 0 4.5mm; border-radius: 0 1.5mm 1.5mm 0; color: var(--ink-2); page-break-inside: avoid; }
 figure { margin: 2mm 0 6mm; page-break-inside: avoid; }
-figure img { width: 100%; border: 1px solid var(--line); border-radius: 2mm; box-shadow: 0 1mm 4mm rgb(15 23 36 / .08); display: block; }
+figure img { break-inside: avoid; width: 100%; border: 1px solid var(--line); border-radius: 2mm; box-shadow: 0 1mm 4mm rgb(15 23 36 / .08); display: block; }
 figcaption { font-size: 8.5pt; color: var(--ink-3); margin-top: 2mm; }
 </style></head><body>
 <section class="cover">

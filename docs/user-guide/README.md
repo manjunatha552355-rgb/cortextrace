@@ -8,7 +8,7 @@
 
 CortexTrace shows you what the AI agents on your computer are doing, warns you when something looks risky, and lets you stop a risky action **before it runs**. It works on your device, needs no account, and sends nothing anywhere unless you set up an export.
 
-This guide is for the people who use CortexTrace day to day: developers who run AI coding agents, the security analysts who review what those agents did, and the administrators who set the rules. Engineers who want to extend or embed CortexTrace should read the [technical documentation](../../README.md#documentation) instead.
+This guide is for the people who use CortexTrace day to day: developers who run AI coding agents, the security analysts who review what those agents did, and the administrators who set the rules. Chapters 1 to 8 cover one computer. Chapters 9 to 12 cover a whole organisation, and chapter 13 lists every feature. Engineers who want to extend or embed CortexTrace should read the [technical documentation](../../README.md#documentation) instead.
 
 > **Beta release.** 2.0.0-beta.2 is a public beta. Use it on your own devices, report problems through GitHub Issues, and do not rely on it as your only security control yet.
 
@@ -24,6 +24,13 @@ This guide is for the people who use CortexTrace day to day: developers who run 
 | Produce audit evidence and reports | [6. Govern and prove compliance](06-govern.md) |
 | Change settings, notifications and integrations | [7. Administer CortexTrace](07-administer.md) |
 | Fix a problem or look up a term | [8. Troubleshooting, FAQ and glossary](08-troubleshooting.md) |
+| Set up the server with Postgres and Keycloak, and enrol devices | [9. Set up the fleet server](09-fleet-server.md) |
+| Watch, decide and roll out policy for every device | [10. Run your fleet from the web console](10-web-console.md) |
+| Protect clusters, servers and CI jobs; install the command line | [11. Kubernetes, CI and the command line](11-kubernetes-ci.md) |
+| Connect Vault, AWS, your SIEM, chat, tickets and identity | [12. Connect your security tools](12-connect-your-tools.md) |
+| Look up a feature, command, setting, edge case or limit | [13. Feature reference](13-feature-reference.md) |
+
+**Short on time?** Developers: chapters 1 and 4. Analysts: 2, 3 and 10. Platform teams: 9, 11 and 12. Auditors and managers: 6 and 13.
 
 ## How CortexTrace works, in one minute
 

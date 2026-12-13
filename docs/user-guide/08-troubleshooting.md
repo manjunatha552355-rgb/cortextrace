@@ -1,6 +1,6 @@
 # 8. Troubleshooting, FAQ and glossary
 
-[Guide home](README.md) · Previous: [7. Administer CortexTrace](07-administer.md)
+[Guide home](README.md) · Previous: [7. Administer CortexTrace](07-administer.md) · Next: [9. Set up the fleet server](09-fleet-server.md)
 
 Start with **Health check**: it shows the status of every collector and integration and usually names the fix.
 
@@ -64,4 +64,11 @@ Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI, GitHub Copilot, Antigrav
 | **Canary** | A decoy key or file; any access to it is a strong alarm. |
 | **Audit chain** | The hash-linked audit log that shows whether any entry was changed. |
 | **Remote anchor** | A copy of the audit chain's latest hash, kept where the device cannot rewrite it. |
+| **Reference** | The entry that names a secret in your vault, who may ask for it and for how long. It never holds the value. |
+| **Lease** | The limited time for which a credential is handed out. |
+| **Policy bundle** | The signed set of policies a fleet server sends to its devices. |
+| **Enrolment** | Connecting a device to a fleet server with a one-time token. |
+| **Tenant** | One company or business unit on a shared fleet server, fully separated from the others. |
+| **SCIM** | The standard identity providers use to add and remove people automatically. |
+| **Legal hold** | Keeps records from being deleted until it is released. |
 | **Fleet server** | The optional server that manages many devices from one web console. |

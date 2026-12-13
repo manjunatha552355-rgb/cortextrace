@@ -22,9 +22,9 @@ Your data folder location is shown in **Settings**; **Open data folder** takes y
 
 | Page | Destinations | Notes |
 |---|---|---|
-| **Notifications** | Slack, Microsoft Teams, email, webhooks, PagerDuty, Opsgenie | Without a channel, alerts stay in the app and as desktop notifications. Approval buttons in chat work only for people you list as chat approvers in **Settings**. |
+| **Notifications** | Slack, Microsoft Teams, Google Chat, email, PagerDuty, Opsgenie, Jira, ServiceNow | Without a channel, alerts stay in the app and as desktop notifications. Approval buttons in chat work only for people you list as chat approvers in **Settings**. |
 | **SIEM export** | Splunk (HTTP Event Collector), Microsoft Sentinel, Elastic, syslog, webhooks | **Test connection** before saving. Events that could not be delivered are kept as *dead-lettered* and can be re-sent; **Replay last 24 h** re-sends recent events after an outage. |
-| **Connectors** | Ticketing (Jira, ServiceNow), identity (Okta), device management (Intune, Jamf), mail (Microsoft 365, Google Workspace) | Credentials are always references, such as `env:NAME` or `keychain:NAME`, never values. Mail and device-management connectors use read-only access unless you enable write access. |
+| **Connectors** | Mail (Microsoft 365, Gmail), device management (Intune, Jamf, Kandji), document labels, deployment packages. Identity providers (Okta, Entra ID, Google Workspace) are on the **Identity** page. | Credentials are always references, such as `env:NAME` or `keychain:NAME`, never values. Mail and device-management connectors use read-only access unless you enable write access. |
 
 ## Keep CortexTrace healthy
 
@@ -58,8 +58,10 @@ Views make the app simpler for each person. They are not the security boundary: 
 
 On its own, CortexTrace protects one device and needs no server. Organisations can add:
 
-- **The fleet server and web console**: one place to see every enrolled device's agents, incidents and approvals, with single sign-on (OIDC) and role-based access. Enrolling a device switches it to *managed* mode.
-- **The privileged endpoint sensor** (**Endpoint protection**): an optional native component that adds device isolation, file rollback and network enforcement for agents that ignore proxy settings. It is off by default, runs only on managed devices with consent, and is a technical preview in this beta.
+- **The fleet server and web console**: every enrolled device, incident and approval in one place, with single sign-on and roles. [Chapter 9](09-fleet-server.md) sets it up with Postgres and Keycloak, [chapter 10](10-web-console.md) shows the daily work.
+- **Kubernetes, servers and CI jobs**: the same gate and policies without a screen. See [chapter 11](11-kubernetes-ci.md).
+- **Your security tools**: vaults, SIEM, chat, tickets, identity and device management. See [chapter 12](12-connect-your-tools.md).
+- **The privileged endpoint sensor** (**Endpoint protection**): an optional native component for device isolation, file rollback and network enforcement. It is a technical preview, and this beta ships no built sensor.
 
 ### Connect this computer to a fleet server
 
@@ -69,8 +71,6 @@ On its own, CortexTrace protects one device and needs no server. Organisations c
 4. Back in the console, the computer appears under **Devices**.
 
 After joining, the settings your organisation controls show **Managed by your organisation** and cannot be changed on the computer.
-
-See `docs/FLEET_SERVER.md`, `docs/CONSOLE.md` and `docs/SENSOR.md` in the repository for setup.
 
 ## Uninstall
 

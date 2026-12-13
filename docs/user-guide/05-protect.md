@@ -16,15 +16,21 @@ AI agents are only as safe as the credentials they hold, the places they can rea
 
 Supported vaults: HashiCorp Vault, AWS Secrets Manager and STS, Azure Key Vault, Google Secret Manager, 1Password and your operating system's keychain. CortexTrace stores references and fingerprints only; it never writes a secret value to disk, logs or its database.
 
-Start an agent with a brokered secret from the command line:
+[Chapter 12](12-connect-your-tools.md#vaults-give-agents-keys-that-expire) sets up each vault step by step.
+
+![Two secret references: a short-lived AWS role and a token from HashiCorp Vault](images/secrets.png)
+
+Start an agent with a brokered secret from the [command line](11-kubernetes-ci.md#install-the-command-line):
 
 ```
 cortextrace run --agent claude-code --secret GITHUB_TOKEN=ref:gh-ci --ttl 600 -- npm publish
 ```
 
-The lease ends when its time is up, when the session ends or is killed, or when you select **Revoke now**. Credentials that a vault creates on demand (for example AWS STS) are revoked at the vault; static secrets are marked *Lease only, not revocable*, because the value stays valid at the vault.
+The lease ends when its time is up, when the session ends or is killed, or when you select **Revoke now**. What the vault's database and AWS engines create on demand is revoked at the vault. AWS STS credentials cannot be revoked by anyone and expire by themselves. Stored values stay valid at the vault. The last two are marked *Lease only, not revocable*.
 
 ## Egress control: where agents may connect
+
+![Egress control with allow and deny rules and the destinations learned for an agent](images/egress.png)
 
 Start an agent through CortexTrace's local proxy and decide which destinations it may reach:
 
@@ -56,6 +62,8 @@ Rules can name exact hosts, `*.domain` wildcards, IP ranges and ports. HTTPS tra
 
 ## Safety nets
 
+Control actions on these pages (deploying canaries, changing budgets, resuming a paused agent) need the admin role and a reason, and are audited.
+
 | Page | What it does |
 |---|---|
 | **Canaries** | Deploys decoy keys and decoy files that no real work touches. If an agent reads one, you get a **Critical** alert: a near-certain sign of an agent doing something it should not. Decoys hold no real permissions or data, and only fingerprints are stored. |
@@ -63,5 +71,3 @@ Rules can name exact hosts, `*.domain` wildcards, IP ranges and ports. HTTPS tra
 | **Usage and cost** | Tracks tokens and cost per agent, sets budgets and pauses a runaway loop that keeps calling a model. |
 | **Normal behaviour** | Learns each agent's usual activity and flags unusual activity, for example a sudden burst of file deletions. |
 | **Sensitive sites** | Detects agents driving a web browser and flags visits to sites you mark as sensitive, such as banking or admin consoles. |
-
-Control actions on these pages (deploying canaries, changing budgets, resuming a paused agent) need the admin role and a reason, and are audited.
