@@ -20,6 +20,7 @@ export type AuditEntry = z.infer<typeof C.auditEntryWire>;
 export type AuditVerify = z.infer<typeof C.auditVerifyResult>;
 export type Me = z.infer<typeof C.meSchema>;
 export type Tenant = z.infer<typeof C.tenantSchema>;
+export type ApiKey = z.infer<typeof C.apiKeySchema>;
 export type RoleBinding = z.infer<typeof C.roleBinding>;
 export type CustomRole = z.infer<typeof C.customRoleSchema>;
 export type ConsentView = z.infer<typeof C.consentView>;

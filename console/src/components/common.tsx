@@ -52,7 +52,7 @@ export function StateView({ state, children }: { state: ConsoleState; children: 
   switch (state.kind) {
     case 'loading': return <Skeleton />;
     case 'ready': return <>{children}</>;
-    case 'empty': return <Empty title={state.title}><button className="btn primary" onClick={state.cta.onClick}>{state.cta.label}</button></Empty>;
+    case 'empty': return <Empty title={state.title}>{state.body && <p className="muted">{state.body}</p>}<button className="btn primary" onClick={state.cta.onClick}>{state.cta.label}</button></Empty>;
     case 'error': return <ErrorState message={state.message} supportId={state.support_id} onRetry={state.onRetry} />;
     case 'offline': return <Banner kind="offline" lastSync={state.last_sync_at} />;
     case 'permission_denied': return <DeniedState role={state.required_role} />;

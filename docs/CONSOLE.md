@@ -58,7 +58,7 @@ Destructive and weakening actions open `ConfirmDialog`: impact in plain words, a
 | Alerts (events at MEDIUM and above in the what, why, next pattern) | `/alerts` | listEvents |
 | Incidents (item 57): list by status, severity and owner with the time left to acknowledge | `/alerts?tab=incidents` | listIncidents |
 | Incident: summary, facts, timeline with the alerts pinned, attack chain, replay, notes, status with a closing note, owner, ticket link, stop session, isolate and release, merge, split, Markdown report | `/alerts/incidents/:id?view=chain\|replay\|timeline` | getIncident, updateIncident, addIncidentNote, incidentAction, mergeIncidents, splitIncident, incidentReport |
-| Users, groups, roles (built-in, custom and deny CRUD), role bindings | `/access?tab=` | listRoleBindings, createRoleBinding, deleteRoleBinding, listRoles, createRole, updateRole, deleteRole |
+| Users, groups, roles (built-in, custom and deny CRUD), role bindings (a binding for a new email address invites the person), API keys (the key is shown once) | `/access?tab=` | listRoleBindings, createRoleBinding, deleteRoleBinding, listRoles, createRole, updateRole, deleteRole, listApiKeys, createApiKey, revokeApiKey |
 | Tenants (list, create, switch) | `/tenants` | listTenants, createTenant, switchTenant |
 | Audit log with chain verification and the signed 24-hour export | `/audit` | listAudit, verifyAudit, exportAudit |
 | Setup checklist (item 60) computed from server state | `/onboarding` | listAudit, listRoleBindings, listEnrolmentTokens, listDevices, listPolicies |
@@ -85,4 +85,4 @@ Computed in the browser (`console/src/vm/posture.ts`) from devices, pending appr
 
 ## Limits and manual checks
 
-See decisions WSC-23 to WSC-27 in `docs/V2_DECISIONS.md` and the console rows of `docs/V2_MANUAL_CHECKS.md`. Short list: sign-in against a real IdP; tablet and phone hardware; NVDA, JAWS and VoiceOver passes over the main flows; no user-directory or bundle-list route on this server; delete routes carry no reason field; the checklist cannot see whether a SIEM export or a compliance framework is set up, because that happens on the devices.
+See decisions WSC-23 to WSC-27 in `docs/V2_DECISIONS.md` and the console rows of `docs/V2_MANUAL_CHECKS.md`. Short list: sign-in against a commercial IdP (Keycloak 26 was tested); tablet and phone hardware; NVDA, JAWS and VoiceOver passes over the main flows; no user-directory or bundle-list route on this server; delete routes carry no reason field; the checklist cannot see whether a SIEM export or a compliance framework is set up, because that happens on the devices.

@@ -130,7 +130,7 @@ const policyEventId = cmdEvent.event_id;
     { path: '/approvals', expect: 'Agent wants to run', label: 'approvals' }, { path: '/events', expect: 'Events', label: 'events' }, { path: '/alerts', expect: 'Alerts and incidents', label: 'alerts' },
     { path: '/alerts?tab=incidents', expect: 'Blocked: curl evil.test', label: 'incidents' },
     ...['chain', 'replay', 'timeline'].map((v) => ({ path: `/alerts/incidents/${incident.incident_id}?view=${v}`, expect: 'pipes a download into a shell', label: `incident-${v}` })),
-    ...['users', 'groups', 'roles', 'bindings'].map((t) => ({ path: `/access?tab=${t}`, expect: 'Users and roles', label: `access-${t}` })),
+    ...['users', 'groups', 'roles', 'bindings', 'keys'].map((t) => ({ path: `/access?tab=${t}`, expect: 'Users and roles', label: `access-${t}` })),
     { path: '/tenants', expect: 'Tenants', label: 'tenants' }, { path: '/audit', expect: 'Audit log', label: 'audit' }, { path: '/onboarding', expect: 'Setup checklist', label: 'onboarding' },
     { path: '/consent', expect: 'No consent records', label: 'consent' }, { path: '/escalations', expect: 'Nothing escalated', label: 'escalations' }, { path: '/backups', expect: 'audit_anchors', label: 'backups' },
     { path: '/hunt', expect: 'Hunt', label: 'hunt' }, { path: '/quarantine', expect: 'bad.exe', label: 'quarantine' }, { path: '/ransomware', expect: 'evil.exe', label: 'ransomware' },

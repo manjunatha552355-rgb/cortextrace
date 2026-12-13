@@ -30,7 +30,7 @@ export const ENDPOINT_STRINGS = {
   'ep.checks.title': 'Compliance checks', 'ep.checks.none': 'No compliance checks have been reported for this device.',
   'ep.checks.pass': 'Pass', 'ep.checks.fail': 'Fail', 'ep.checks.unknown': 'Unknown', 'ep.checks.fix': 'How to fix', 'ep.checks.evidence': 'Evidence',
   'ep.checks.col.check': 'Check', 'ep.checks.col.pass': 'Passing', 'ep.checks.col.fail': 'Failing', 'ep.checks.col.unknown': 'Unknown', 'ep.checks.col.percent': 'Passing share',
-  'ep.checks.fleet.title': 'Fleet compliance', 'ep.checks.fleet.sub': '{count} devices reported checks', 'ep.checks.fleet.none': 'No device has reported compliance checks yet.',
+  'ep.checks.fleet.title': 'Fleet compliance', 'ep.checks.fleet.sub': 'Devices that reported checks: {count}', 'ep.checks.fleet.none': 'No device has reported compliance checks yet.',
   'ep.inv.title': 'Inventory', 'ep.inv.none': 'This device has not reported an inventory. Inventory is collected only on managed devices, after the notice is accepted.',
   'ep.inv.model': 'Model', 'ep.inv.cpu': 'Processor', 'ep.inv.ram': 'Memory', 'ep.inv.disk': 'Disk', 'ep.inv.os': 'Operating system', 'ep.inv.boot': 'Last boot', 'ep.inv.users': 'Users',
   'ep.inv.ips': 'IP addresses', 'ep.inv.macs': 'MAC addresses', 'ep.inv.security': 'Security products', 'ep.inv.ram_value': '{mb} MB', 'ep.inv.disk_value': '{gb} GB',

@@ -8,9 +8,9 @@ import { useAsync } from '../hooks.ts';
 import { navigate, params, useLocation } from '../router.ts';
 import { ROLE_IDS as ROLES, can } from '../vm/permissions.ts';
 import { groupBindings } from '../vm/access.ts';
-import type { CustomRole, Role, RoleBinding, Tenant } from '../types.ts';
+import type { ApiKey, CustomRole, Role, RoleBinding, Tenant } from '../types.ts';
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
-import { FailureNotice, Field, Modal, PageHeader, TabPanel, Tabs, Time } from '../components/common.tsx';
+import { CopyButton, FailureNotice, Field, Modal, PageHeader, TabPanel, Tabs, Time } from '../components/common.tsx';
 import { DataList, type Col } from '../components/DataList.tsx';
 
 const scopeText = (b: RoleBinding) => (b.scope.type === 'tenant' ? ct('access.scope.tenant') : `${ct(`access.scope.${b.scope.type}` as ConsoleKey)}: ${b.scope.id}`);
@@ -41,6 +41,7 @@ function NewBinding({ onClose, onSaved }: { onClose: () => void; onSaved: () => 
     <Modal title={ct('access.bind.new')} onClose={onClose}
       footer={<><button className="btn" data-close onClick={onClose}>{ct('common.cancel')}</button><button className="btn primary" disabled={busy || !valid} onClick={() => void save()}>{busy ? ct('common.working') : ct('common.create')}</button></>}>
       <Field label={ct('access.bind.subject')}>{(id) => <input id={id} className="input" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} />}</Field>
+      <p className="muted">{ct('access.bind.invite_note')}</p>
       <Field label={ct('access.bind.role')}>{(id) => <select id={id} className="input" value={role} onChange={(e) => setRole(e.target.value)}>{ROLES.map((r) => <option key={r} value={r}>{r}</option>)}{(customs.data ?? []).map((r) => <option key={r.role_id} value={`custom:${r.role_id}`}>{r.name} ({ct(r.effect === 'deny' ? 'access.role.deny' : 'access.role.allow')})</option>)}</select>}</Field>
       <Field label={ct('access.bind.scope')}>{(id) => <select id={id} className="input" value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>{(['tenant', 'device_group', 'business_unit'] as const).map((s) => <option key={s} value={s}>{ct(`access.scope.${s}`)}</option>)}</select>}</Field>
       {scope !== 'tenant' && <Field label={ct('access.bind.scope_id')}>{(id) => <input id={id} className="input" value={scopeId} onChange={(e) => setScopeId(e.target.value)} />}</Field>}
@@ -75,18 +76,74 @@ function RoleForm({ role, onClose, onSaved }: { role: CustomRole | null; onClose
   );
 }
 
+const KEY_SCOPES: ApiKey['scopes'] = ['read', 'export', 'approvals', 'commands', 'policies', 'ingest', 'admin'];
+function NewKey({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const [name, setName] = useState('');
+  const [scopes, setScopes] = useState<ApiKey['scopes']>(['read']);
+  const [days, setDays] = useState('90');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const [made, setMade] = useState<ApiKey | null>(null);
+  const create = async () => {
+    setBusy(true); setError(null);
+    try { setMade(await post<ApiKey>('/v2/api-keys', { name: name.trim(), scopes, expires_at: Date.now() + Math.floor(Number(days)) * 86_400_000 })); onCreated(); } catch (e) { setError(e); } finally { setBusy(false); }
+  };
+  if (made) return (
+    <Modal title={ct('access.key.made')} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>{ct('common.close')}</button>}>
+      <p className="muted">{ct('common.shown_once')}</p>
+      <p><code className="token mono">{made.secret}</code> <CopyButton value={made.secret ?? ''} /></p>
+    </Modal>
+  );
+  return (
+    <Modal title={ct('access.key.new')} onClose={onClose}
+      footer={<><button className="btn" data-close onClick={onClose}>{ct('common.cancel')}</button><button className="btn primary" disabled={busy || !name.trim() || !scopes.length || !(Number(days) >= 1)} onClick={() => void create()}>{busy ? ct('common.working') : ct('common.create')}</button></>}>
+      <Field label={ct('access.key.name')}>{(id) => <input id={id} className="input" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />}</Field>
+      <fieldset className="field"><legend>{ct('access.key.scopes')}</legend>{KEY_SCOPES.map((s) => <label key={s} className="check"><input type="checkbox" checked={scopes.includes(s)} onChange={(e) => setScopes(e.target.checked ? [...scopes, s] : scopes.filter((x) => x !== s))} /> {s}</label>)}</fieldset>
+      <Field label={ct('access.key.days')}>{(id) => <input id={id} className="input" type="number" min={1} max={3650} value={days} onChange={(e) => setDays(e.target.value)} />}</Field>
+      <FailureNotice error={error} />
+    </Modal>
+  );
+}
+function ApiKeys() {
+  const { me } = useApp();
+  const [n, setN] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const [target, setTarget] = useState<ApiKey | null>(null);
+  const status = (k: ApiKey) => ct(k.revoked_at ? 'access.key.revoked' : k.expires_at && k.expires_at <= Date.now() ? 'access.key.expired' : 'access.key.live');
+  const cols: Col<ApiKey>[] = [
+    { id: 'name', header: ct('access.key.name'), primary: true, cell: (k) => k.name, sort: (k) => k.name },
+    { id: 'prefix', header: ct('access.key.prefix'), cell: (k) => <span className="mono">{k.prefix}</span> },
+    { id: 'scopes', header: ct('access.key.scopes'), cell: (k) => k.scopes.join(', '), exp: (k) => k.scopes.join(' ') },
+    { id: 'status', header: ct('access.key.status'), cell: status, sort: status, exp: status },
+    { id: 'used', header: ct('access.key.used'), cell: (k) => (k.last_used_at ? <Time ts={k.last_used_at} /> : ''), sort: (k) => k.last_used_at, exp: (k) => (k.last_used_at ? new Date(k.last_used_at).toISOString() : null) },
+    { id: 'expires', header: ct('enrol.col.expires'), cell: (k) => (k.expires_at ? <Time ts={k.expires_at} /> : ''), sort: (k) => k.expires_at, exp: (k) => (k.expires_at ? new Date(k.expires_at).toISOString() : null) },
+    { id: 'act', header: '', exp: () => null, cell: (k) => (can(me, 'revokeApiKey') && !k.revoked_at ? <button className="btn sm danger" onClick={() => setTarget(k)}>{ct('access.key.revoke')}</button> : null) },
+  ];
+  const add = () => setCreating(true);
+  return (
+    <>
+      <p className="muted">{ct('access.key.note')}</p>
+      {can(me, 'createApiKey') && <p><button className="btn primary" onClick={add}>{ct('access.key.new')}</button></p>}
+      <DataList<ApiKey> name="api-keys" label={ct('access.tab.keys')} columns={cols} getKey={(k) => k.key_id} role="admin" deps={[n]} load={pageOf<ApiKey>('/v2/api-keys')} empty={{ title: ct('access.key.none'), cta: { label: ct('access.key.new'), onClick: add } }} />
+      {creating && <NewKey onClose={() => setCreating(false)} onCreated={() => setN((x) => x + 1)} />}
+      {target && <ConfirmDialog open destructive confirmLabel={ct('access.key.revoke')} title={ct('access.key.revoke_title', { name: target.name })} impact={[ct('access.key.revoke_impact')]}
+        onCancel={() => setTarget(null)} onConfirm={async (reason) => { await post(`/v2/api-keys/${encodeURIComponent(target.key_id)}/revoke`, { reason }); setTarget(null); setN((x) => x + 1); }} />}
+    </>
+  );
+}
+
 export function Access() {
   const { me } = useApp();
   const loc = useLocation();
   const t = params(loc.search).get('tab');
-  const tab = t === 'groups' || t === 'roles' || t === 'bindings' ? t : 'users';
+  const tab = t === 'groups' || t === 'roles' || t === 'bindings' || t === 'keys' ? t : 'users';
   const [n, setN] = useState(0);
   const [newBinding, setNewBinding] = useState(false);
   const [roleForm, setRoleForm] = useState<{ role: CustomRole | null } | null>(null);
   const [delBinding, setDelBinding] = useState<RoleBinding | null>(null);
   const [delRole, setDelRole] = useState<CustomRole | null>(null);
   const canWrite = can(me, 'createRoleBinding');
-  const tabs = (['users', 'groups', 'roles', 'bindings'] as const).map((id) => ({ id, label: ct(`access.tab.${id}`) }));
+  const tabs = (['users', 'groups', 'roles', 'bindings', 'keys'] as const).filter((id) => id !== 'keys' || can(me, 'listApiKeys')).map((id) => ({ id, label: ct(`access.tab.${id}`) }));
   const derived = (prefix: 'user:' | 'group:') => async () => ({ items: groupBindings(await allPages(pageOf<RoleBinding>('/v2/role-bindings')), prefix), next_cursor: null });
   const subjCols: Col<ReturnType<typeof groupBindings>[number]>[] = [
     { id: 'subject', header: ct('access.col.subject'), primary: true, cell: (r) => <span className="mono">{r.subject}</span>, sort: (r) => r.subject },
@@ -103,7 +160,7 @@ export function Access() {
   return (
     <>
       <PageHeader title={ct('access.title')}>
-        {canWrite && tab !== 'roles' && <button className="btn primary" onClick={() => setNewBinding(true)}>{ct('access.bind.new')}</button>}
+        {canWrite && tab !== 'roles' && tab !== 'keys' && <button className="btn primary" onClick={() => setNewBinding(true)}>{ct('access.bind.new')}</button>}
         {tab === 'roles' && can(me, 'createRole') && <button className="btn primary" onClick={() => setRoleForm({ role: null })}>{ct('access.role.new')}</button>}
       </PageHeader>
       <Tabs tabs={tabs} active={tab} onChange={(x) => navigate(`/access?tab=${x}`, true)} />
@@ -114,6 +171,7 @@ export function Access() {
           <DataList<RoleBinding> name="role-bindings" label={ct('access.tab.bindings')} columns={[...bindingCols(), ...(canWrite ? [{ id: 'del', header: '', cell: (b: RoleBinding) => <button className="btn sm danger" onClick={() => setDelBinding(b)}>{ct('access.bind.delete')}</button>, exp: () => null } as Col<RoleBinding>] : [])]}
             getKey={(b) => b.binding_id} role="admin" deps={[n]} load={pageOf<RoleBinding>('/v2/role-bindings')} empty={{ title: ct('access.empty.title'), cta: addCta }} />
         )}
+        {tab === 'keys' && <ApiKeys />}
         {tab === 'roles' && (
           <>
             <h2 className="section-title">{ct('access.role.builtin')}</h2>

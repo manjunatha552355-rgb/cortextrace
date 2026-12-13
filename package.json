@@ -18,6 +18,7 @@
     "url": "https://github.com/manjunatha552355-rgb/cortextrace/issues"
   },
   "type": "module",
+  "bin": { "cortextrace": "src/cli.ts" },
   "main": "dist/main.cjs",
   "engines": {
     "node": ">=24"

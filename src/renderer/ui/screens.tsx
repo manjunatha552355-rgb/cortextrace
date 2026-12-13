@@ -35,7 +35,7 @@ export function StateView({ state, children }: StateViewProps) {
   switch (state.kind) {
     case 'ready': return <>{children}</>;
     case 'loading': return <Skeleton />;
-    case 'empty': return <div className="state" role="status"><p className="state-title">{state.title}</p><button className="btn primary" onClick={state.cta.onClick}>{state.cta.label}</button></div>;
+    case 'empty': return <div className="state" role="status"><p className="state-title">{state.title}</p>{state.body && <p className="muted">{state.body}</p>}<button className="btn primary" onClick={state.cta.onClick}>{state.cta.label}</button></div>;
     case 'error': return (
       <div className="state" role="alert">
         <p className="state-title">{t('state.error.title')}</p><p>{state.message}</p>

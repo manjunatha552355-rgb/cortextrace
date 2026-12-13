@@ -35,6 +35,11 @@ Second public beta. 2.0.0-beta.1 was tagged and built but never published; its r
 - Vault: a login through AppRole or Kubernetes was not renewed when it ended, so secrets stopped until a restart.
 - Package checks: well-known packages were never checked for advisories, and the answer for one version was used for all versions.
 - Settings sent by device management (MDM) were ignored by the installers. The generated scripts now write them where the app reads them.
+- Fleet server: there was no way to add a second person. Bind a role to an email address to invite them, or connect your identity provider through SCIM, which had no address until now.
+- Compose and Helm: secrets such as the OIDC client secret could not be passed to the server. Use `deploy/secrets/server.env` or `server.envFromSecret`.
+- The `cortextrace` command named in the documentation did not exist after an install. `npm install --global .` in the source folder now provides it.
+- Windows: `cortextrace run`, `cortextrace ci` and the package checks broke arguments that contain spaces or quotes, and could not start tools installed as `.cmd` files in some cases.
+- Console: dates in the future were all shown as "soon". They now say in how many minutes, hours or days. Empty lists explain what fills them.
 - Release verification accepts cosign's bundle format and the SLSA generator's Sigstore v0.3 bundle, still checking every field.
 
 ### Added
@@ -42,6 +47,8 @@ Second public beta. 2.0.0-beta.1 was tagged and built but never published; its r
 - The desktop app can join a fleet server with the command shown in the console. The command carries the fingerprint of the server's certificate, so the first connection is already checked.
 - Reports show the posture trend over time. The setup checklist of the console also tracks the SIEM or chat channel and the first compliance report.
 - Devices send their tamper-evident audit log to the server; the console shows it on the device page and checks the chain.
+- Console: API keys can be created, listed and revoked under Users and roles.
+- User guide: five new chapters for organisations (fleet server with Postgres and Keycloak, web console, Kubernetes and CI, vaults and other connections, feature reference).
 - Approvers can ask a question from the console; it appears on the held action in the desktop app and the answer goes back.
 
 ### Changed

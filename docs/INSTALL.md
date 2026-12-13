@@ -39,6 +39,18 @@ The onboarding screen:
 
 Restart an agent after connecting an integration.
 
+## The `cortextrace` command
+
+The installers contain the app, not a terminal command. The command runs from the source of the same release and needs Node.js 24 or later:
+
+```bash
+git clone --branch v2.0.0-beta.2 https://github.com/manjunatha552355-rgb/cortextrace.git && cd cortextrace
+npm ci --ignore-scripts && npm install --global .
+cortextrace --help
+```
+
+Keep the folder: the command points to it. Do not install `cortextrace` from the npm registry; this project publishes no package.
+
 ## Headless / server mode
 
 ```bash

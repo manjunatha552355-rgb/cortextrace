@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { join } from 'node:path';
 import { readFileSync, existsSync } from 'node:fs';
@@ -250,9 +251,9 @@ if (values.enrol) {
   u.username = 'cortextrace';
   u.password = sess.token;
   const proxyUrl = u.toString().replace(/\/$/, '');
-  const { spawn } = await import('node:child_process');
-  const child = spawn(childArgv[0]!, childArgv.slice(1), {
-    stdio: 'inherit', shell: process.platform === 'win32', // .cmd shims (npm, npx) need a shell on Windows
+  const { spawnCommand } = await import('./core/spawn-command.ts');
+  const child = spawnCommand(childArgv[0]!, childArgv.slice(1), {
+    stdio: 'inherit',
     env: {
       ...process.env, ...injected, ...(sess.ca_env ?? {}), HTTPS_PROXY: proxyUrl, HTTP_PROXY: proxyUrl, https_proxy: proxyUrl, http_proxy: proxyUrl,
       NO_PROXY: 'localhost,127.0.0.1,::1', no_proxy: 'localhost,127.0.0.1,::1', NODE_USE_ENV_PROXY: '1', CORTEXTRACE_SESSION_ID: sess.session_id,
@@ -260,7 +261,7 @@ if (values.enrol) {
   });
   const close = () => fetch(`${api}/api/v2/egress/sessions/${encodeURIComponent(sess.session_id)}/close`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${tokens.ingest}` }, body: JSON.stringify({ token: sess.token }) }).catch(() => {});
   for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
-  const code = await new Promise<number>((r) => child.on('exit', (c, signal) => r(c ?? (signal ? 1 : 0))));
+  const code = await new Promise<number>((r) => { child.on('error', (e) => { console.error(`cortextrace: ${childArgv[0]} could not be started: ${e.message}`); r(127); }); child.on('exit', (c, signal) => r(c ?? (signal ? 1 : 0))); });
   await close();
   process.exitCode = code;
 } else if (cmd === 'ci') {

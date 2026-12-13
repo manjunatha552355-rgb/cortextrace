@@ -11,7 +11,7 @@ Agents get credentials only through the broker, as tokens that expire in minutes
 5. The value is registered with redaction (it is removed from outbound bodies even if it matches no known format) and with correlation (a later outbound transfer is scored).
 6. The lease ends at its TTL, when the session ends, when the session is killed, when Cortextrace stops, or on **Revoke now**. A lease left by a crash is ended at the next start.
 
-Dynamic credentials (Vault database and AWS engines, AWS STS) are minted and revoked at the vault. Static secrets are a TTL **lease**: Cortextrace stops delivering them at expiry, but the value stays valid at the vault. The UI labels these "Lease only, not revocable". Managed tenants can set `broker.allow_static_secrets: false`. GitHub App installation tokens are not implemented (the frozen vault contract has no GitHub vault type): see WSA-12.
+Dynamic credentials are made on demand. Those of the Vault database and AWS engines are revoked at the vault when the lease ends. AWS STS credentials cannot be revoked; they end by themselves at their lifetime. Static secrets are a TTL **lease**: Cortextrace stops delivering them at expiry, but the value stays valid at the vault. The UI labels these "Lease only, not revocable". Managed tenants can set `broker.allow_static_secrets: false`. GitHub App installation tokens are not implemented (the frozen vault contract has no GitHub vault type): see WSA-12.
 
 ## Caller checks
 

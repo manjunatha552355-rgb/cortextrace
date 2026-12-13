@@ -9,7 +9,7 @@ export type ScreenState =
   | { kind: 'loading' }
   | { kind: 'ready' }
   /** empty state always offers the setup call to action */
-  | { kind: 'empty'; title: string; cta: { label: string; onClick: () => void } }
+  | { kind: 'empty'; title: string; body?: string; cta: { label: string; onClick: () => void } }
   /** support_id is the request id / diagnostic log id shown to the user for support */
   | { kind: 'error'; message: string; support_id: string; onRetry: () => void }
   | { kind: 'offline'; last_sync_at: number | null }

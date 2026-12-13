@@ -37,8 +37,7 @@ export function Quarantine() {
       {note && <p className="notice notice-ok" role="status">{note}</p>}
       <DataList<QuarantineItem> name="quarantine" label={ct('ep.quar.title')} columns={cols} getKey={(q) => `${q.device_id}:${q.quarantine_id}`} role="analyst" deps={[rev]}
         load={pageOf<QuarantineItem>('/v2/quarantine')}
-        empty={{ title: ct('ep.quar.empty.title'), cta: { label: ct('ep.cta.devices'), onClick: () => navigate('/devices') } }} />
-      <p className="muted">{ct('ep.no_sensor.body')}</p>
+        empty={{ title: ct('ep.quar.empty.title'), body: ct('ep.no_sensor.body'), cta: { label: ct('ep.cta.devices'), onClick: () => navigate('/devices') } }} />
       {target && (
         <ConfirmDialog open destructive={false} title={ct('ep.quar.restore_title', { file: base(target.original_path), name: target.hostname ?? target.device_id })} confirmLabel={ct('ep.quar.restore')}
           typedConfirmation={target.hostname ?? undefined} impact={[ct('ep.quar.restore_impact', { reason: target.reason }), ct('ep.audited')]} onCancel={() => setTarget(null)}

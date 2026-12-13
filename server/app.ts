@@ -14,6 +14,7 @@ import { Db, type Q } from './db.ts';
 import { pgConfigStore } from './storage/pg-config-store.ts';
 import { argon2idVerify, sha256 } from './crypto.ts';
 import type { ServerConfig } from './config.ts';
+import { ScimService, handleScim, scimError } from './scim.ts';
 import { serveConsole } from './console-static.ts';
 import { ClockSkewTracker, DuplicateCertDetector, hostOf, quarantineDevice } from './fleet-health.ts';
 
@@ -136,6 +137,7 @@ export class FleetApp {
       const url = new URL(req.url, 'https://fleet.invalid');
       const page = serveConsole(this.config.console, req.method, url.pathname);
       if (page) return { ...page, headers: { 'x-request-id': rid, ...page.headers } };
+      if (url.pathname.startsWith('/scim/v2/')) return await this.scim(req, url, rid);
       const m =matchRoute(req.method, url.pathname);
       if (m === 'method') throw new ApiError(405, 'bad_request', 'method not allowed');
       if (!m) throw notFound('no such route');
@@ -218,6 +220,26 @@ export class FleetApp {
       this.log('error', 'request failed', { request_id: rid, error: (e as Error).message.slice(0, 300) });
       return errorRes(new ApiError(500, 'internal', 'internal error'), rid);
     }
+  }
+
+  /** item 19: the identity provider's user and group sync. SCIM decides who is in which group, so only an owner's key may call it. */
+  private async scim(req: Req, url: URL, rid: string): Promise<Res> {
+    const r = await (async () => {
+      const bearer = /^Bearer (ctk_\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+      if (!bearer) throw new ApiError(401, 'unauthenticated', 'an API key is required');
+      const p = await this.authApiKey(bearer) as Extract<Principal, { kind: 'api_key' }>;
+      if (!p.scopes.includes('admin')) throw new ApiError(403, 'forbidden', 'this API key needs the admin scope');
+      const owner = await this.db.tx(p.tenant_id, async (q) => {
+        const by = (await q<{ created_by: string; disabled: boolean | null }>('SELECT k.created_by, (SELECT disabled FROM users WHERE user_id = k.created_by) FROM api_keys k WHERE k.key_id = $1', [p.key_id]))[0];
+        return by?.created_by === 'bootstrap' || (by?.disabled === false && (await bindingsFor(q, by.created_by, [])).roles.includes('owner'));
+      });
+      if (!owner) throw new ApiError(403, 'forbidden', 'the API key for SCIM must be created by an owner');
+      let body: Record<string, unknown> = {};
+      const raw = decodeBody(req, false);
+      if (raw.length) try { body = JSON.parse(raw.toString('utf8')); } catch { throw new ApiError(400, 'bad_request', 'body is not valid JSON'); }
+      return handleScim(new ScimService(this.db, p.tenant_id, p.key_id, this.now), req.method, url.pathname.slice('/scim/v2'.length), Object.fromEntries(url.searchParams), body);
+    })().catch(scimError);
+    return { status: r.status, headers: { 'content-type': 'application/scim+json', 'cache-control': 'no-store', 'x-request-id': rid }, body: r.body == null ? '' : JSON.stringify(r.body) };
   }
 
   private async authenticate(req: Req, route: FleetRoute): Promise<Principal> {

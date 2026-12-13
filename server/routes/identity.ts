@@ -1,6 +1,7 @@
 // Identity: health, OIDC sign-in (authorization code + PKCE), sessions, API keys, role bindings, tenants (items 19, 20).
 // SAML is in saml.ts, SCIM in scim.ts; both end in finishSignIn() below.
 import { createHash, createPublicKey, randomBytes, verify as edVerify, constants } from 'node:crypto';
+import { z } from 'zod';
 import { FLEET_ROUTES, type Role } from '../../src/contracts/fleet.ts';
 import { ApiError, notFound, reply, type Ctx, type Handler } from '../app.ts';
 import { bindCustomRole, holdsOp } from '../custom-roles.ts';
@@ -93,6 +94,22 @@ export async function finishSignIn(ctx: Ctx, o: { issuer: string; subject: strin
   });
   ctx.raw = { status: 302, headers: { location: `${ctx.app.config.public_url}${o.return_to}#token=${token}`, 'cache-control': 'no-store' }, body: '' };
   return null;
+}
+
+/**
+ * A role for `user:<email>` invites that person: the account is made here and bound to the identity provider at the first
+ * sign-in. Runs in the request's transaction, so a refused binding leaves no account behind.
+ */
+async function subjectOf(ctx: Ctx, subject: string, by: string): Promise<string> {
+  const email = /^user:([^@\s]+@[^@\s]+)$/.exec(subject)?.[1]?.toLowerCase();
+  if (!email) return subject;
+  if (!z.email().safeParse(email).success) throw new ApiError(422, 'validation_failed', 'that is not a valid email address');
+  const ex = (await ctx.q<{ user_id: string }>('SELECT user_id FROM users WHERE lower(email) = $1', [email]))[0];
+  if (ex) return `user:${ex.user_id}`;
+  const id = email.replace('@', '_at_').replace(/[^a-z0-9._-]/g, '-').slice(0, 128), now = ctx.app.now();
+  await ctx.q('INSERT INTO users (user_id, email, created_at, updated_at, created_by) VALUES ($1,$2,$3,$3,$4)', [id, email, now, by]);
+  await ctx.audit({ action: 'user.invited', category: 'identity', target: id, subject: id });
+  return `user:${id}`;
 }
 
 export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Record<string, boolean>> }): Record<string, Handler> {
@@ -199,7 +216,7 @@ export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Rec
     },
     async createRoleBinding(ctx) {
       const p = user(ctx);
-      const b = ctx.body;
+      const b = { ...ctx.body, subject: await subjectOf(ctx, ctx.body.subject, p.user_id) };
       // only an owner may hand out owner or admin (no privilege escalation by an admin)
       if (b.role.startsWith('custom:')) {
         // WSC-29: custom roles bind through the same route, tenant-scoped (RLS hides another tenant's role: 404), audited, and never beyond what the caller holds

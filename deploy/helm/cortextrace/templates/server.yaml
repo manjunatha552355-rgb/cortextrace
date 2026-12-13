@@ -59,6 +59,9 @@ spec:
           args: ["/etc/cortextrace/config.yaml"]
           ports:
             - { name: https, containerPort: 8443 }
+          {{- with .Values.server.envFromSecret }}
+          envFrom: [{ secretRef: { name: {{ . | quote }} } }]
+          {{- end }}
           env:
             - name: CORTEXTRACE_SERVER_KEK
               valueFrom: { secretKeyRef: { name: {{ .Values.serverSecretName | quote }}, key: kek } }

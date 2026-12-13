@@ -52,7 +52,7 @@ export const CONSOLE_EN = {
   'common.yes': 'Yes', 'common.no': 'No', 'common.none': 'None', 'common.unknown': 'Unknown', 'common.create': 'Create', 'common.cancel': 'Cancel',
   'common.working': 'Working…', 'common.open': 'Open', 'common.never': 'Never', 'common.back': 'Back', 'common.refresh': 'Refresh', 'common.save': 'Save', 'common.at': 'Time',
   'common.shown_once': 'Shown once. Copy it now; it cannot be shown again.',
-  'time.just_now': 'just now', 'time.min': '{n} min ago', 'time.hour': '{n} h ago', 'time.day': '{n} d ago', 'time.future': 'soon',
+  'time.just_now': 'just now', 'time.min': '{n} min ago', 'time.hour': '{n} h ago', 'time.day': '{n} d ago', 'time.in_min': 'in {n} min', 'time.in_hours': 'in {n} h', 'time.in_days': 'in {n} d',
   'err.network': 'The server could not be reached.',
   'err.generic': 'The request failed.',
   'err.not_found': 'This item was not found, or it belongs to another tenant.',

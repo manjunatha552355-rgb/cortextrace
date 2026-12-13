@@ -9,7 +9,7 @@ import { createHmac } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:https';
 import { gzipSync } from 'node:zlib';
-import { spawn } from 'node:child_process';
+import { spawnCommand } from '../core/spawn-command.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Engine } from '../core/engine.ts';
 import { b64url, json, safeEqual, verifyJwtRS256, type Fetch } from './net.ts';
@@ -113,9 +113,8 @@ export async function runCi(o: {
   const sess = e.openProxySession(o.agent ?? 'ci');
   const u = new URL(sess.proxy); u.username = 'cortextrace'; u.password = sess.token;
   const proxy = u.toString().replace(/\/$/, '');
-  const child = spawn(o.command[0]!, o.command.slice(1), {
-    stdio: o.stdio ?? 'inherit', shell: process.platform === 'win32' && /^(?:npm|npx|pnpm|yarn)$|\.(?:cmd|bat)$/i.test(o.command[0]!), // only .cmd shims need a shell on Windows; a shell would mangle other arguments
-   
+  const child = spawnCommand(o.command[0]!, o.command.slice(1), {
+    stdio: o.stdio ?? 'inherit',
     env: { ...env, HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy, NO_PROXY: 'localhost,127.0.0.1,::1', NODE_USE_ENV_PROXY: '1', CORTEXTRACE_SESSION_ID: sess.session_id } as NodeJS.ProcessEnv,
   });
   const childCode = await new Promise<number>((r) => { child.on('error', () => r(127)); child.on('exit', (c, s) => r(c ?? (s ? 1 : 0))); });

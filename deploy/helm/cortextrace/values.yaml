@@ -18,6 +18,9 @@ server:
   publicUrl: ""      # https://fleet.example.com:8443 (required)
   hostnames: []      # names in the server certificate (required)
   config: {}         # merged into config.yaml (tenancy, oidc, bootstrap, retention, break_glass ...); no secrets
+  # Existing Secret whose keys become environment variables: the other secrets `config` names, such as CT_OIDC_SECRET,
+  # CORTEXTRACE_CLICKHOUSE_USER and _PASSWORD, or the AWS keys for signing with KMS.
+  envFromSecret: ""
   # TLS is always on (TLS 1.3, mutual TLS for devices). Either an existing kubernetes.io/tls Secret (recommended) or, when
   # empty, the internal CA issues the server certificate and its sealed keys are kept in the data volume.
   tlsSecretName: ""

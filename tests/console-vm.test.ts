@@ -40,6 +40,9 @@ test('time: relative labels and local plus UTC absolute time', () => {
   assert.equal(relTime(NOW - 3 * 60_000, NOW), '3 min ago');
   assert.equal(relTime(NOW - 5 * 3_600_000, NOW), '5 h ago');
   assert.equal(relTime(NOW - 2 * 86_400_000, NOW), '2 d ago');
+  assert.equal(relTime(NOW + 12 * 60_000, NOW), 'in 12 min');
+  assert.equal(relTime(NOW + 5 * 3_600_000, NOW), 'in 5 h');
+  assert.equal(relTime(NOW + 3 * 86_400_000, NOW), 'in 3 d');
   assert.equal(relTime(null, NOW), 'Never');
   assert.match(absTime(NOW), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(UTC \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\)$/);
 });

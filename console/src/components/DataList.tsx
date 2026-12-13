@@ -35,7 +35,7 @@ export interface DataListProps<T> {
   role: Role;
   /** set for lists the server may answer 503 (feature not in this build) */
   unavailable?: ConsoleKey;
-  empty: { title: string; cta: { label: string; onClick: () => void } };
+  empty: { title: string; body?: string; cta: { label: string; onClick: () => void } };
   onOpen?: (r: T) => void;
   selectedKey?: string | null;
   toolbar?: ReactNode;
@@ -114,7 +114,7 @@ export function DataList<T>(p: DataListProps<T>) {
       {exportError ? <Banner kind="degraded" /> : null}
       {paged.error ? <Banner kind="degraded" /> : null}
       {loadingFirst ? <Skeleton /> : !paged.rows.length && !paged.more ? (
-        <StateView state={{ kind: 'empty', title: p.empty.title, cta: p.empty.cta }}>{null}</StateView>
+        <StateView state={{ kind: 'empty', title: p.empty.title, body: p.empty.body, cta: p.empty.cta }}>{null}</StateView>
       ) : (
         <>
           <div className="table-wrap">

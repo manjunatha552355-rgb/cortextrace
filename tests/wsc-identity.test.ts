@@ -248,3 +248,30 @@ test('break-glass: verifyAssertion rejects a wrong relying party and a tampered 
   assert.equal(bg.verifyAssertion(cred, k.assert(ch, { type: 'webauthn.create' }), exp).ok, false);
   void sha256;
 });
+
+test('people are added by email with a role, and /scim/v2 is served for an owner-made admin key only', async () => {
+  const fx = await fixture();
+  try {
+    const a = fx.tenants.a, owner = await fx.user(a, ['owner'], 'u_owner'), admin = await fx.user(a, ['admin'], 'u_admin');
+    const bind = (token: string, subject: string, role: string) => fx.api('POST', '/v2/role-bindings', { token, body: { subject, role, scope: { type: 'tenant', id: null } } });
+    const users = (email: string) => fx.db.tx(a, (q) => q('SELECT user_id FROM users WHERE email = $1', [email]));
+    const made = await bind(owner.token, 'user:Alex.Rivera@Acme.example', 'analyst');
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    assert.equal(made.body.subject, 'user:alex.rivera_at_acme.example');
+    assert.equal((await bind(owner.token, 'user:alex.rivera@acme.example', 'approver')).body.subject, made.body.subject, 'a known address is not added twice');
+    assert.equal((await users('alex.rivera@acme.example')).length, 1);
+    assert.equal((await bind(owner.token, 'user:not an@address', 'analyst')).status, 201, 'other user ids stay as they are');
+    assert.equal((await bind(admin.token, 'user:eve@acme.example', 'owner')).status, 403);
+    assert.equal((await users('eve@acme.example')).length, 0, 'a refused binding leaves no account');
+    const key = async (token: string, scopes: string[]) => (await fx.api('POST', '/v2/api-keys', { token, body: { name: 'idp', scopes, expires_at: null } })).body.secret;
+    const scim = (key: string | undefined, method = 'GET', body?: unknown) => fx.api(method, '/scim/v2/Users', { key, body, idem: false });
+    assert.equal((await scim(undefined)).status, 401);
+    assert.equal((await scim(await key(owner.token, ['read']))).status, 403);
+    assert.equal((await scim(await key(admin.token, ['admin']))).status, 403, 'an admin could put themselves into an owner group');
+    const good = await key(owner.token, ['admin']);
+    const r = await scim(good, 'POST', { userName: 'ines@acme.example', displayName: 'Ines' });
+    assert.equal(r.status, 201); assert.equal(r.headers['content-type'], 'application/scim+json');
+    assert.equal((await scim(good)).body.Resources.some((u: any) => u.userName === 'ines@acme.example'), true);
+    assert.equal((await fx.api('GET', '/scim/v2/Nope', { key: good })).status, 404);
+  } finally { await fx.close(); }
+});

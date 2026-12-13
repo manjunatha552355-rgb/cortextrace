@@ -44,9 +44,8 @@ export function Email() {
         </div>
       )}
       <DataList<MailVerdict> name="mail-verdicts" label={ct('ep.mail.title')} columns={cols} getKey={(m) => `${m.device_id}:${m.message_id_hash}`} role="analyst" deps={[verdict]} load={pageOf<MailVerdict>('/v2/mail/verdicts', { verdict })}
-        empty={{ title: ct('ep.mail.empty.title'), cta: { label: ct('ep.cta.devices'), onClick: () => navigate('/devices') } }}
+        empty={{ title: ct('ep.mail.empty.title'), body: ct('ep.mail.empty_hint'), cta: { label: ct('ep.cta.devices'), onClick: () => navigate('/devices') } }}
         toolbar={<label className="facet"><span className="facet-l">{ct('ep.mail.f.verdict')}</span><select className="input" value={verdict} onChange={(e) => setVerdict(e.target.value)}><option value="">{ct('list.filter_all')}</option>{(['phishing', 'suspicious', 'clean'] as const).map((v) => <option key={v} value={v}>{ct(`ep.mail.v.${v}` as ConsoleKey)}</option>)}</select></label>} />
-      <p className="muted">{ct('ep.mail.empty_hint')}</p>
     </>
   );
 }

@@ -143,8 +143,7 @@ export function Extensions() {
       <p className="muted">{ct('ep.ext.sub')}</p>
       {note && <p className="notice notice-ok" role="status">{note}</p>}
       <DataList<BrowserExtension> name="extensions" label={ct('ep.ext.title')} columns={cols} getKey={(e) => e.extension_id} role="analyst" deps={[rev]} load={pageOf<BrowserExtension>('/v2/browser-extensions')}
-        empty={{ title: ct('ep.ext.empty.title'), cta: { label: ct('ep.cta.devices'), onClick: () => navigate('/devices') } }} />
-      <p className="muted">{ct('ep.no_sensor.body')}</p>
+        empty={{ title: ct('ep.ext.empty.title'), body: ct('ep.no_sensor.body'), cta: { label: ct('ep.cta.devices'), onClick: () => navigate('/devices') } }} />
       {target && (
         <ConfirmDialog open destructive={target.to === 'blocked'} title={ct(`ep.ext.${target.to === 'blocked' ? 'block' : target.to}_title` as ConsoleKey, { name: target.ext.name })} confirmLabel={ct(target.to === 'blocked' ? 'ep.ext.block' : target.to === 'allowed' ? 'ep.ext.allow' : 'ep.ext.audit')}
           typedConfirmation={target.to === 'blocked' ? target.ext.ext_id : undefined} impact={[ct(`ep.ext.${target.to === 'blocked' ? 'block' : target.to}_impact` as ConsoleKey), ct('ep.bundle_note'), ct('ep.audited')]} onCancel={() => setTarget(null)}

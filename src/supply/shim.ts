@@ -1,7 +1,7 @@
 // Item 9.4: the MCP shim (`cortextrace mcp-proxy`). It sits between an agent and one MCP server, forwards JSON-RPC,
 // enforces the server's status, pins the tool manifest (item 10) and sends every tools/call through the gate.
 // Security: runs at user level, validates every message strictly, caps messages at 4 MB, never executes content.
-import { spawn } from 'node:child_process';
+import { spawnCommand } from '../core/spawn-command.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalManifest, manifestHash, MAX_MESSAGE_BYTES, type Manifest, type ShimVerdict } from './mcp.ts';
@@ -265,11 +265,11 @@ export async function runShim(run: ShimRun): Promise<number> {
 
   if (run.command) {
     const [cmd, ...args] = run.command;
-    const child = spawn(cmd!, args, { stdio: ['pipe', 'pipe', 'inherit'], shell: process.platform === 'win32' && /\.(?:cmd|bat)$|^(?:npx|npm|pnpm|yarn|uvx)$/i.test(cmd!), windowsHide: true });
-    toServer = (l) => { child.stdin.write(l + '\n'); };
-    child.stdout.on('data', lineReader(async (l) => { const o = await core.fromServer(l); handleOut(o); watchProbe(o); }, () => process.stderr.write('Cortextrace: dropped an MCP message over 4 MB from the server\n')));
+    const child = spawnCommand(cmd!, args, { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+    toServer = (l) => { child.stdin!.write(l + '\n'); };
+    child.stdout!.on('data', lineReader(async (l) => { const o = await core.fromServer(l); handleOut(o); watchProbe(o); }, () => process.stderr.write('Cortextrace: dropped an MCP message over 4 MB from the server\n')));
     process.stdin.on('data', lineReader(async (l) => { const o = await core.fromClient(l); handleOut(o); watchProbe(o); }, () => write(process.stdout, [rpcError(null, ERR_INVALID, 'Cortextrace MCP shim: message larger than 4 MB')])));
-    process.stdin.on('end', () => child.stdin.end());
+    process.stdin.on('end', () => child.stdin!.end());
     for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
     return await new Promise<number>((resolve) => child.on('exit', (c) => resolve(c ?? 1)));
   }

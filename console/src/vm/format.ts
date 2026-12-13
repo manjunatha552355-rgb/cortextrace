@@ -5,7 +5,9 @@ import { ct } from '../strings.ts';
 export function relTime(ts: number | null | undefined, now: number): string {
   if (ts == null) return ct('common.never');
   const d = now - ts;
-  if (d < -60_000) return ct('time.future');
+  if (d <= -86_400_000) return ct('time.in_days', { n: Math.round(-d / 86_400_000) });
+  if (d <= -3_600_000) return ct('time.in_hours', { n: Math.round(-d / 3_600_000) });
+  if (d < -60_000) return ct('time.in_min', { n: Math.round(-d / 60_000) });
   if (d < 60_000) return ct('time.just_now');
   if (d < 3_600_000) return ct('time.min', { n: Math.floor(d / 60_000) });
   if (d < 86_400_000) return ct('time.hour', { n: Math.floor(d / 3_600_000) });

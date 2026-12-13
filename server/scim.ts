@@ -3,8 +3,8 @@
 // bindings (and OIDC group mapping) decide what a group may do; membership is evaluated on every request, so a removal
 // takes effect on the user's next call. Deprovisioning (active=false or DELETE) disables the user and revokes every
 // console session at once (spec: within 5 minutes). Users are never hard-deleted: audit entries keep referring to them.
-// The /scim/v2/* HTTP routes are not in the frozen route table: `handleScim` is the transport-free dispatcher the route
-// will call (authenticated by an admin-scope API key); the route itself is a contract change request.
+// /scim/v2/* is served by `App.scim` (app.ts) with an admin-scope API key that an owner created; it speaks SCIM's own
+// media type and errors, so it is not in the /v2 route table. `handleScim` is the transport-free dispatcher.
 import { ApiError } from './app.ts';
 import { randomId } from './crypto.ts';
 import type { Db, Q } from './db.ts';

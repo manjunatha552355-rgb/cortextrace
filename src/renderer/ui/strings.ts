@@ -310,7 +310,7 @@ export const STRINGS_EN = {
   'secrets.col.placeholder': 'Placeholder',
   'secrets.broken': 'Broken: path not found',
   'secrets.kind': 'Kind',
-  'secrets.kind.dynamic': 'Dynamic (minted, revocable)',
+  'secrets.kind.dynamic': 'Dynamic (made on demand)',
   'secrets.kind.static': 'Static (lease only)',
   'secrets.any_agent': 'any agent',
   'secrets.max_ttl': 'up to {s} s',

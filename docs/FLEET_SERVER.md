@@ -28,6 +28,17 @@ Several server processes may start at the same time: migrations, the CA and the 
 
 Without your own certificate the server makes one from its internal CA and renews it before it ends. The root certificate stays the same; it is in `data/ca/root.crt` (in the container `/data/ca/root.crt`). Browsers show a warning until you trust that root. With your own certificate (`tls.cert_file`, `tls.key_file`) nothing has to be trusted on the devices.
 
+## People
+
+Signing in is not enough: a person also needs an account and a role.
+
+- **By email.** An owner binds a role to `user:<email>` (console: Users and roles, or `POST /v2/role-bindings`). An address the server does not know gets an account; the identity is attached at the first sign-in with that verified email. Audited as `user.invited`.
+- **SCIM 2.0.** `/scim/v2/Users` and `/scim/v2/Groups` accept an API key with the scope `admin` that an owner created (Users and roles > API keys), or the bootstrap key. Any other key or a console session is refused, because SCIM can decide who is in an admin group. Decision WSC-49.
+
+## Secrets for the configuration
+
+`config.yaml` names environment variables (`client_secret_env`, `CORTEXTRACE_CLICKHOUSE_PASSWORD` and others). With Compose, put them into `deploy/secrets/server.env` (optional file, `NAME=value`). With Helm, put them into a Secret and name it in `server.envFromSecret`.
+
 ## Enrol a device
 
 1. Create an enrolment token (`POST /v2/enrolment-tokens`, the response carries install commands per OS). The token is shown once and stored hashed.

@@ -21,6 +21,8 @@ services:
       # required, from the secrets directory: never written into this file or the image (server/main.ts reads the files)
       CORTEXTRACE_SERVER_KEK_FILE: /run/secrets/server_kek
       CORTEXTRACE_POSTGRES_URL_FILE: /run/secrets/postgres_url
+    # optional, git-ignored: other secrets config.yaml names, one NAME=value per line (CT_OIDC_SECRET, CORTEXTRACE_CLICKHOUSE_PASSWORD, AWS_ACCESS_KEY_ID ...)
+    env_file: [{ path: ./secrets/server.env, required: false }]
     secrets: [server_kek, postgres_url]
     ports:
       - "${CORTEXTRACE_PORT:-8443}:8443"
