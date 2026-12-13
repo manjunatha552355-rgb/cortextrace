@@ -147,6 +147,26 @@ test('schedule: slots are the latest daily, Monday or first-of-month time', () =
   assert.equal(lastSlot(sched({ cadence: 'monthly' }), wed), new Date(2026, 11, 1, 7).getTime());
   assert.equal(lastSlot(sched({ cadence: 'monthly' }), new Date(2026, 11, 1, 6).getTime()), new Date(2026, 10, 1, 7).getTime());
 });
+test('schedule: slots follow the local time zone, across daylight saving changes', () => {
+  const before = process.env.TZ;
+  const slot = (tz: string, o: object, now: string) => { process.env.TZ = tz; return new Date(lastSlot(sched(o), Date.parse(now))).toISOString(); };
+  try {
+    // the same instant is a different day, so a different slot, per zone (Sun 22:00 in New York, Mon 07:30 in Kolkata, Mon 15:00 in Auckland in NZDT)
+    const at = '2026-12-07T02:00:00Z';
+    assert.equal(slot('America/New_York', {}, at), '2026-11-30T12:00:00.000Z', 'still Sunday: last Monday 07:00 EST');
+    assert.equal(slot('Asia/Kolkata', {}, at), '2026-12-07T01:30:00.000Z', 'Monday 07:00 IST just passed');
+    assert.equal(slot('Pacific/Auckland', {}, at), '2026-12-06T18:00:00.000Z', 'Monday 07:00 NZDT');
+    // 07:00 stays 07:00 on the wall clock when the offset changes (US clocks go forward on 8 March and back on 1 November 2026)
+    assert.equal(slot('America/New_York', { cadence: 'daily' }, '2026-03-07T20:00:00Z'), '2026-03-07T12:00:00.000Z');
+    assert.equal(slot('America/New_York', { cadence: 'daily' }, '2026-03-08T20:00:00Z'), '2026-03-08T11:00:00.000Z');
+    assert.equal(slot('America/New_York', { cadence: 'monthly' }, '2026-11-15T20:00:00Z'), '2026-11-01T12:00:00.000Z');
+    // 02:00 does not exist on 8 March: the report still runs once that day, at 03:00 EDT
+    assert.equal(slot('America/New_York', { cadence: 'daily', hour: 2 }, '2026-03-08T20:00:00Z'), '2026-03-08T07:00:00.000Z');
+    // 01:00 happens twice on 1 November: one slot, not two
+    const twice = ['2026-11-01T05:30:00Z', '2026-11-01T06:30:00Z'].map((n) => slot('America/New_York', { cadence: 'daily', hour: 1 }, n));
+    assert.equal(twice[0], twice[1]);
+  } finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; }
+});
 test('schedule: first sight only marks, later slots run once, disabled never', () => {
   const s = sched({ cadence: 'daily' });
   const t0 = new Date(2026, 11, 2, 10).getTime();

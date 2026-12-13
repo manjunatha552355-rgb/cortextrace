@@ -2,8 +2,11 @@
 import { ApiError, notFound, deviceVisibility, type Ctx, type Handler } from '../app.ts';
 import { decodeCursor, encodeCursor, filterSql, pgEventStore } from '../storage/pg-event-store.ts';
 import { touchDevice } from './devices.ts';
+import { globRe, tokenExchange } from '../../src/integrations/ci.ts';
+import { jwks } from './identity.ts';
 import { SEVERITIES } from '../../src/core/schema.ts';
 import { projectSensorEvents } from './sensor.ts';
+import { groupAlerts } from './incidents.ts';
 import { MAX_ID_PARAM, type ChFilter, type ClickHouseEvents } from '../storage/clickhouse-event-store.ts';
 
 /** The tenant's ClickHouse event store when `storage.events: clickhouse`, else null (Postgres). */
@@ -67,6 +70,14 @@ async function chPage(_ctx: Ctx, ch: ClickHouseEvents, f: ChFilter, cursor: stri
   catch (e) { if ((e as { code?: string }).code === 'bad_request') throw new ApiError(400, 'bad_request', 'invalid cursor'); throw e; }
 }
 
+/** Newest events of some sessions, limited to what the principal may see (incident timelines). */
+export async function relatedEvents(ctx: Ctx, f: { session_ids: string[]; device_ids: string[] }, from: number, to: number, limit: number): Promise<any[]> {
+  const ch = chOf(ctx);
+  if (ch) return (await chPage(ctx, ch, await chFilter(ctx, f, from, to), undefined, Math.min(limit, 500))).items;
+  const p: unknown[] = [];
+  return (await page(ctx, where(ctx, f, from, to, p), p, undefined, limit)).items;
+}
+
 /** Event counts by severity between `from` and `to` for what the principal may see (aggregate only; the dashboard summary uses it). */
 export async function severityCounts(ctx: Ctx, from: number, to: number): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
@@ -79,6 +90,28 @@ export async function severityCounts(ctx: Ctx, from: number, to: number): Promis
 }
 
 export const ingest: Record<string, Handler> = {
+  async ciTokenExchange(ctx) {
+    ctx.app.rateLimit(`ci:${ctx.req.remote}`, ctx.app.config.limits.enrol_per_minute);
+    const cfg = ctx.app.config.ci;
+    const audience = new URL(ctx.app.config.public_url).origin;
+    const repos = cfg.repos.filter((r) => r.provider === ctx.body.provider);
+    const r = await tokenExchange({ provider: ctx.body.provider, token: ctx.body.id_token }, {
+      secret: ctx.app.services.ciSecret, audience, gitlab_issuers: cfg.gitlab_issuers, kubernetes_issuers: cfg.kubernetes_issuers,
+      allowed_repos: repos.map((x) => x.match), jwks, now: () => ctx.app.now(), ttl_s: 900,
+      tenant_of: async (repo) => {
+        const named = repos.find((x) => globRe(x.match).test(repo))?.tenant_id;
+        if (named) return (await ctx.q<{ ok: boolean }>('SELECT ct_tenant_exists($1) AS ok', [named]))[0]?.ok ? named : null;
+        const all = await ctx.q<{ ct_active_tenants: string }>('SELECT ct_active_tenants()');
+        return all.length === 1 ? all[0]!.ct_active_tenants : null;
+      },
+    });
+    if ('error' in r) throw new ApiError(r.status, r.status === 403 ? 'forbidden' : r.status === 401 ? 'unauthenticated' : 'bad_request', r.error);
+    const w = r.workload;
+    const target = `${w.provider}:${w.repo}`;
+    await ctx.tx(w.tenant_id!, async (_q, store) => { await store.appendAudit({ actor: { type: 'system', id: `ci:${target}`, role: null, via: 'oidc' }, action: 'ci.credential_issued', category: 'identity', target, subject: w.run_id, tenant_id: w.tenant_id!, request_id: ctx.request_id, after: { sub: w.sub, run_id: w.run_id, expires_in: r.expires_in } }); });
+    return { access_token: r.ingest_token, token_type: 'Bearer' as const, expires_in: r.expires_in, workload_id: `${target}:${w.run_id ?? '0'}`.replace(/[^A-Za-z0-9._:-]/g, ':').slice(0, 128) };
+  },
+
   async ingestEvents(ctx) {
     const p = ctx.principal;
     if (p.kind !== 'device' && p.kind !== 'api_key') throw new ApiError(403, 'forbidden', 'not allowed');
@@ -98,7 +131,7 @@ export const ingest: Record<string, Handler> = {
       else if (quota != null && usedToday >= quota) rejected.push({ index, code: 'quota_exceeded' });
       else {
         // identity fields come from the credential, never from the payload (contract: tenant_id and device_id overwritten)
-        ok.push({ ...e, tenant_id: p.tenant_id, device_id: p.kind === 'device' ? p.device_id : null });
+        ok.push({ ...e, tenant_id: p.tenant_id, device_id: p.kind === 'device' ? p.device_id : null, ...(p.kind === 'api_key' && p.workload ? { user_id: p.workload } : {}) });
         usedToday++;
       }
     });
@@ -124,9 +157,10 @@ export const ingest: Record<string, Handler> = {
     }
     // item 62 to 75: sensor events also become findings (DLP, checks, incidents, extensions, application control); the device id comes from the certificate
     if (p.kind === 'device') await projectSensorEvents(ctx.q, p.device_id, ok, oldest);
+    const incidents = await groupAlerts(ctx.q, ok, ctx.app.config.incidents.window_min * 60_000);
     ctx.app.metrics.ingested += inserted;
     // live feed (WSC-28): after commit; a redelivered event is published again and the console de-duplicates by event_id
-    ctx.afterCommit(() => { for (const e of ok) { ctx.app.services.publish?.(p.tenant_id, 'events', e); if (SEVERITIES.indexOf(e.severity) >= SEVERITIES.indexOf('MEDIUM')) ctx.app.services.publish?.(p.tenant_id, 'alerts', e); } });
+    ctx.afterCommit(() => { for (const e of ok) { ctx.app.services.publish?.(p.tenant_id, 'events', e); if (SEVERITIES.indexOf(e.severity) >= SEVERITIES.indexOf('MEDIUM')) ctx.app.services.publish?.(p.tenant_id, 'alerts', e); } for (const id of incidents) ctx.app.services.publish?.(p.tenant_id, 'incidents', { incident_id: id, device_id: p.kind === 'device' ? p.device_id : null }); });
     return { accepted: inserted, duplicates: ok.length - inserted, rejected, acknowledged_seq: ack };
   },
 

@@ -124,7 +124,7 @@ export function PrivacyConsent({ cfg }: { cfg: any }) {
               </div>
             ))}
             {s.withdraw_available_at && <div className="dim" role="note">{tg('withdraw.rate', { time: fmtDateTime(s.withdraw_available_at) })}</div>}
-            <h4 style={{ margin: '16px 0 6px' }}>Notice {s.notice.version}</h4>
+            <h3 style={{ margin: '16px 0 6px', fontSize: 13 }}>Notice {s.notice.version}</h3>
             {s.notice.languages.length > 1 && <div className="toolbar"><Segmented label={t('pg.governance.notice_language')} value={lang} onChange={setLang} options={s.notice.languages.map((x: string) => ({ id: x, label: x }))} /></div>}
             <p>{s.notice.summary}</p>
             <details><summary>{tg('consent.read_full')}</summary><div style={{ whiteSpace: 'pre-wrap' }}>{s.notice.text}</div></details>
@@ -178,7 +178,7 @@ export function EscalationsPage(_p: PageProps) {
         <State error={q.error} loading={q.loading && !q.data} retry={() => void q.refetch()}>
           {!q.data?.items.length ? <Empty title={t('pg.governance.no_escalations')}>{t('pg.governance.when_someone_turns_off_a_protection')}<p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
             <table className="table" data-testid="escalation-table">
-              <thead><tr><th>{t('pg.governance.created')}</th><th>{t('pg.governance.what')}</th><th>{t('pg.governance.user')}</th><th>{t('pg.governance.device')}</th><th>{t('pg.governance.told')}</th><th>{t('pg.governance.status')}</th><th>{t('pg.governance.acknowledge_by')}</th><th /></tr></thead>
+              <thead><tr><th>{t('pg.governance.created')}</th><th>{t('pg.governance.what')}</th><th>{t('pg.governance.user')}</th><th>{t('pg.governance.device')}</th><th>{t('pg.governance.told')}</th><th>{t('pg.governance.status')}</th><th>{t('pg.governance.acknowledge_by')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
               <tbody>{q.data.items.map((e: any) => (
                 <tr key={e.escalation_id}>
                   <td title={new Date(e.created_at).toISOString()}>{fmtAgo(e.created_at)}</td><td>{e.trigger.replace(/_/g, ' ')}{e.group_count > 1 ? ` (${e.group_count} devices)` : ''}</td>
@@ -292,7 +292,7 @@ export function BackupsTab() {
       <Card title={t('pg.governance.legal_holds')} sub={t('pg.governance.pause_deletion_for_named_people_devices')}>
         {s?.held && <div className="banner warn" role="status" style={{ margin: '0 0 12px' }}>{t('pg.governance.a_legal_hold_applies_retention_deletion')}</div>}
         {!s?.holds.length ? <Empty title={t('pg.governance.no_legal_holds')}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-          <table className="table"><thead><tr><th>{t('pg.governance.scope')}</th><th>{t('pg.governance.reason')}</th><th>{t('pg.governance.created')}</th><th /></tr></thead>
+          <table className="table"><thead><tr><th>{t('pg.governance.scope')}</th><th>{t('pg.governance.reason')}</th><th>{t('pg.governance.created')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>{s.holds.map((h: any) => (
               <tr key={h.hold_id}><td>{Object.entries(h.scope).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('; ')}</td><td>{h.reason}</td><td>{fmtDateTime(h.created_at)} by {h.created_by}</td>
                 <td>{h.released_at ? <span className="dim">released {fmtAgo(h.released_at)}</span> : <button className="btn sm" onClick={() => setRel({ id: h.hold_id, reason: '' })}>{t('pg.governance.release')}</button>}</td></tr>))}</tbody></table>

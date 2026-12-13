@@ -525,7 +525,9 @@ function readBody(req: IncomingMessage, max: number, decompress?: { max: number 
       let raw = Buffer.concat(chunks);
       if (encoding !== 'identity') {
         try {
-          raw = await inflate[encoding as keyof typeof inflate](raw, { maxOutputLength: decompress!.max });
+          // Every output chunk is one thread-pool round trip. With the 16 KB default a 32 MB body needs 2,000 of them, and on a
+          // machine whose cores are all busy each one waits for a slot: the request then took tens of seconds to answer.
+          raw = await inflate[encoding as keyof typeof inflate](raw, { maxOutputLength: decompress!.max, chunkSize: MB });
         } catch (e) {
           // zlib throws ERR_BUFFER_TOO_LARGE (RangeError) the moment output passes maxOutputLength; nothing larger is allocated.
           return reject((e as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' || e instanceof RangeError

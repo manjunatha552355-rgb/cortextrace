@@ -35,10 +35,10 @@ export function StateView({ state, children }: StateViewProps) {
   switch (state.kind) {
     case 'ready': return <>{children}</>;
     case 'loading': return <Skeleton />;
-    case 'empty': return <div className="state" role="status"><h4>{state.title}</h4><button className="btn primary" onClick={state.cta.onClick}>{state.cta.label}</button></div>;
+    case 'empty': return <div className="state" role="status"><p className="state-title">{state.title}</p><button className="btn primary" onClick={state.cta.onClick}>{state.cta.label}</button></div>;
     case 'error': return (
       <div className="state" role="alert">
-        <h4>{t('state.error.title')}</h4><p>{state.message}</p>
+        <p className="state-title">{t('state.error.title')}</p><p>{state.message}</p>
         <p className="mono dim">{t('state.error.support_id', { id: state.support_id })}</p>
         <button className="btn" onClick={state.onRetry}>{t('state.error.retry')}</button>
       </div>
@@ -51,7 +51,7 @@ export function StateView({ state, children }: StateViewProps) {
     );
     case 'permission_denied': return (
       <div className="state" role="alert">
-        <h4>{t('state.denied.title')}</h4><p>{t('state.denied.role', { role: state.required_role })}</p>
+        <p className="state-title">{t('state.denied.title')}</p><p>{t('state.denied.role', { role: state.required_role })}</p>
       </div>
     );
   }
@@ -345,7 +345,7 @@ export function ListScreen<T>(p: ListScreenProps<T> & { initial?: { search?: str
             </div>
             <div className="lbody" ref={body} role="rowgroup" onScroll={(e) => onScroll(e.currentTarget.scrollTop)}>
               {!loading && rows.length === 0 ? (
-                <div className="state" role="status"><h4>{t('state.empty.no_match')}</h4>{hasFilters && <button className="btn" onClick={() => { setSearch(''); setFilters({}); }}>{t('state.empty.clear_filters')}</button>}</div>
+                <div className="state" role="status"><p className="state-title">{t('state.empty.no_match')}</p>{hasFilters && <button className="btn" onClick={() => { setSearch(''); setFilters({}); }}>{t('state.empty.clear_filters')}</button>}</div>
               ) : <div style={{ height: rows.length * rowH }} />}
               {rows.slice(start, end).map((r, i) => {
                 const idx = start + i, k = p.getKey(r);
@@ -472,13 +472,13 @@ export function PostureRing({ score, size = 132 }: { score: number | null; size?
   const b = score == null ? null : band(score);
   const sev = b ? bandSeverity(b.id) : 'INFO';
   return (
-    <figure className="ring" style={{ width: size }} aria-label={score == null ? t('home.posture') : `${t('home.posture')} ${score} of 100, ${b!.label}`} role="img">
+    <div className="ring" style={{ width: size }} aria-label={score == null ? t('home.posture') : `${t('home.posture')} ${score} of 100, ${b!.label}`} role="img">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--grid)" strokeWidth="10" />
         {score != null && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={sev === 'INFO' ? 'var(--good)' : SEVERITY[sev].color} strokeWidth="10" strokeLinecap="round"
           strokeDasharray={`${(c * score) / 100} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} className="ring-arc" />}
       </svg>
-      <figcaption><span className="ring-num num">{score ?? '—'}</span>{b && <span className="ring-band" style={{ color: sev === 'INFO' ? 'var(--good-text)' : SEVERITY[sev].text }}>{b.label}</span>}</figcaption>
-    </figure>
+      <div className="ring-cap"><span className="ring-num num">{score ?? '—'}</span>{b && <span className="ring-band" style={{ color: sev === 'INFO' ? 'var(--good-text)' : SEVERITY[sev].text }}>{b.label}</span>}</div>
+    </div>
   );
 }

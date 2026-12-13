@@ -1,5 +1,5 @@
 name: Cortextrace
-description: Run a command under Cortextrace (egress proxy, policy bundle, event upload). Fails the step when the gate denies an action.
+description: Run a command under Cortextrace (egress proxy, policy bundle, event upload). Fails the step when the gate denies an action. Puts Node 24 on the PATH of the job.
 inputs:
   run:
     description: Command to run
@@ -16,11 +16,17 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: actions/setup-node@v7
+      with: { node-version: 24 }
     - shell: bash
       env:
+        CORTEXTRACE_RUN: ${{ inputs.run }}
         CORTEXTRACE_SERVER_URL: ${{ inputs.server-url }}
         CORTEXTRACE_POLICY_FILE: ${{ inputs.policy-file }}
         CORTEXTRACE_FAIL_ON_DENY: ${{ inputs.fail-on-deny }}
       run: |
         # id-token: write permission on the job lets the runner mint the OIDC token used for the short-lived ingest credential
-        npx --yes cortextrace ci -- bash -c "${{ inputs.run }}"
+        # runs the source this action was checked out from: Cortextrace is not published on npm, so never install it by name
+        root="$GITHUB_ACTION_PATH/../../.."
+        npm ci --prefix "$root" --ignore-scripts --no-audit --no-fund --loglevel=error
+        node "$root/src/cli.ts" ci -- bash -eo pipefail -c "$CORTEXTRACE_RUN"

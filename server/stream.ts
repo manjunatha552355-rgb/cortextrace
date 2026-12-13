@@ -8,9 +8,9 @@ import { FLEET_ROUTES, STREAM_TOPICS } from '../src/contracts/fleet.ts';
 import { ApiError, deviceVisibility, scopeFor, type FleetApp, type Principal } from './app.ts';
 
 /** Topics with a producer; the other STREAM_TOPICS are accepted by the contract and refused here until they have one. */
-export const SERVED_TOPICS = ['events', 'alerts', 'approvals'] as const;
+export const SERVED_TOPICS = ['events', 'alerts', 'approvals', 'incidents'] as const;
 type Topic = (typeof SERVED_TOPICS)[number];
-const TOPIC_OP: Record<Topic, string> = { events: 'listEvents', alerts: 'listEvents', approvals: 'listApprovals' };
+const TOPIC_OP: Record<Topic, string> = { events: 'listEvents', alerts: 'listEvents', approvals: 'listApprovals', incidents: 'listIncidents' };
 const route = (op: string) => FLEET_ROUTES.find((r) => r.op === op)!;
 
 /** Same decision FleetApp.authorize takes for the list route behind the topic. */

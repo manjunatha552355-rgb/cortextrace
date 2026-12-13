@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { constants, setPriority } from 'node:os';
 import { join } from 'node:path';
 
 const alive = (pid: number) => {
@@ -10,7 +11,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Terminates a process tree (item 4). `pids` should list the root and its known descendants (from the process
  * tracker), children first or in any order.
  *  - Unix: SIGTERM to all, wait up to `graceMs`, then SIGKILL whatever is left.
- *  - Windows: `taskkill /T /F` per root, which walks the tree itself (no native code; TerminateJobObject needs one).
+ *  - Windows: one `taskkill /T /F` for all of them, which walks the trees itself (no native code; TerminateJobObject needs one).
  * Never touches our own process or its parent.
  */
 export async function killTree(pids: number[], graceMs: number): Promise<{ survivors: number[] }> {
@@ -18,7 +19,11 @@ export async function killTree(pids: number[], graceMs: number): Promise<{ survi
   if (!targets.length) return { survivors: [] };
   if (process.platform === 'win32') {
     const taskkill = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe');
-    await Promise.all(targets.map((pid) => new Promise<void>((r) => execFile(taskkill, ['/T', '/F', '/PID', String(pid)], { windowsHide: true }, () => r()))));
+    await new Promise<void>((r) => {
+      const k = execFile(taskkill, ['/T', '/F', ...targets.flatMap((pid) => ['/PID', String(pid)])], { windowsHide: true }, () => r());
+      // a runaway agent may be using every core: without this the kill waits seconds for its turn
+      try { setPriority(k.pid!, constants.priority.PRIORITY_HIGH); } catch { /* not started, or already done */ }
+    });
   } else {
     for (const pid of targets) { try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ } }
     const until = performance.now() + graceMs;

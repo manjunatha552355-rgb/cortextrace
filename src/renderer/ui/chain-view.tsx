@@ -23,7 +23,7 @@ function shape(type: NodeType, w: number, h: number): string {
     case 'tool_call': default: return `M12 0H${w - 12}Q${w} 0 ${w} 12V${h - 12}Q${w} ${h} ${w - 12} ${h}H12Q0 ${h} 0 ${h - 12}V12Q0 0 12 0Z`;
   }
 }
-/** Text widths in the node box, measured with the theme's fonts (see .chain-type and .chain-label in screens.css). */
+/** Text widths in the node box, measured with the theme's fonts (see .chain-type and .chain-label in evidence.css). */
 const TEXT_X = 28, TEXT_MAX = W - TEXT_X - 10;
 let ctx2d: CanvasRenderingContext2D | null = null;
 function measurer(cls: 'type' | 'label'): (s: string) => number {
@@ -56,7 +56,7 @@ export function AttackChainView({ events, onOpenEvent, height = 420, mini = fals
   const sel = chain.nodes.find((n) => n.id === focus) ?? null;
   const fit = useMemo(() => ({ type: measurer('type'), label: measurer('label') }), []);
 
-  if (!chain.nodes.length) return <div className="state" role="status"><h4>{t('chain.empty')}</h4></div>;
+  if (!chain.nodes.length) return <div className="state" role="status"><p className="state-title">{t('chain.empty')}</p></div>;
   const key = (e: ReactKeyboardEvent) => {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();

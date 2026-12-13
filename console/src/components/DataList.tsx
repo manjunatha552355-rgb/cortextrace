@@ -123,7 +123,7 @@ export function DataList<T>(p: DataListProps<T>) {
                 <tr>
                   {p.columns.map((c) => (
                     <th key={c.id} scope="col" aria-sort={sort?.column === c.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : c.sort ? 'none' : undefined}>
-                      {c.sort ? <button className="th-btn" title={ct('list.sort_by', { column: c.header })} onClick={() => setSort((s) => nextSort(s, c.id))}>{c.header}<span aria-hidden>{sort?.column === c.id ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</span></button> : c.header}
+                      {c.sort ? <button className="th-btn" title={ct('list.sort_by', { column: c.header })} onClick={() => setSort((s) => nextSort(s, c.id))}>{c.header}<span aria-hidden>{sort?.column === c.id ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</span></button> : c.header || <span className="sr-only">{ct('list.actions')}</span>}
                     </th>
                   ))}
                 </tr>

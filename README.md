@@ -2,9 +2,11 @@
 
 # Cortextrace
 
-**See what AI agents are doing on your computer, and get told when it looks risky.**
+**See what AI agents are doing on your computer, get told when it looks risky, and decide what they may do.**
 
-Cortextrace is a local-first desktop app for Windows, macOS and Linux. It discovers AI coding agents and AI tools on your machine and traces every session: commands, file changes, tool and MCP calls, network destinations, approvals. It also runs a real-time detection engine that explains *why* something is risky. Nothing leaves your machine unless you configure an export.
+> **v2 is in beta.** Use it on your own machine and report problems in Issues. Do not rely on it as your only security control yet.
+
+Cortextrace is a local-first desktop app for Windows, macOS and Linux. It discovers AI coding agents and AI tools on your machine and traces every session: commands, file changes, tool and MCP calls, network destinations, approvals. A real-time detection engine explains *why* something is risky, and an optional gate can hold or block risky actions before they run. Nothing leaves your machine unless you configure an export.
 
 | | |
 |---|---|
@@ -12,9 +14,14 @@ Cortextrace is a local-first desktop app for Windows, macOS and Linux. It discov
 | **Collects via** | process tree snapshots · network connection metadata · workspace file watching · native agent hooks (Claude Code, Cursor, Codex) · OpenTelemetry OTLP/HTTP · a local REST API |
 | **Detects** | 39 tested rules (destructive commands, download-and-execute, reverse shells, credential access, persistence, security-control tampering, exfiltration, prompt injection, tool poisoning, …), your policies, behavioural heuristics (mass changes, secret-access-then-egress, denied-then-executed) and learned activity baselines |
 | **Explains** | per-session and per-agent risk scores (0–100) broken down by 10 dimensions, each factor linked to its evidence |
+| **Controls** (you choose: observe, ask or enforce) | approval before risky actions · policy-as-code with dry run · kill a session · network destinations per agent · short-lived secrets instead of stored keys · MCP server and package checks · undo of an agent's file changes |
+| **Governs** | consent notice and withdrawal · tamper-evident audit log · encrypted backups and legal holds · compliance evidence packs |
+| **Scales** (optional) | self-hosted fleet server with web console, SSO, roles and signed policy rollout · SIEM (OCSF), ticketing, chat, identity and MDM connectors |
 | **Stores** | SQLite (WAL, indexed) with retention, integrity checks and JSONL/CSV export |
 
-> Cortextrace is a defensive observability tool. It runs visibly (window and tray), needs no elevated privileges, never bypasses OS security controls and never collects file contents.
+> Cortextrace is a defensive tool. It runs visibly (window and tray), never bypasses OS security controls and does not record the contents of your files by default. The app needs no elevated privileges.
+>
+> Device-level protection (EDR, device control, isolation) is a separate privileged sensor. It is off by default, needs an administrator and the user's consent, and **is not part of the beta installers**: its source builds in CI, but it has not been signed or tested on real devices. What has and has not been checked is listed in [docs/V2_PROGRESS.md](docs/V2_PROGRESS.md).
 
 ## Install
 

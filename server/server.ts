@@ -19,6 +19,7 @@ import { commandHandlers } from './routes/commands.ts';
 import { sensorHandlers } from './routes/sensor.ts';
 import { syncKev, syncAdvisoryFeeds } from './feeds.ts';
 import { ingest } from './routes/ingest.ts';
+import { incidentHandlers } from './routes/incidents.ts';
 import { auditHandlers, approvalHandlers, escalateDue } from './routes/audit-approvals.ts';
 import { dashboardHandlers } from './routes/dashboard.ts';
 import { governanceHandlers, escalationTick, activeHolds, notHeld } from './routes/governance.ts';
@@ -31,7 +32,7 @@ import { reseal } from './break-glass.ts';
 import { archiveExpiredEvents, sweepArchive } from './archive.ts';
 import { FileBlobStore } from '../src/storage/blobs.ts';
 import type { BlobStore } from '../src/contracts/storage.ts';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { clickhouseEventStore, type ClickHouseEvents } from './storage/clickhouse-event-store.ts';
 
 /** Root + issuing CA, keys sealed with the KEK on disk (ponytail: KMS/HSM-held keys replace the sealed files where available). */
@@ -80,6 +81,8 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
   const app = new FleetApp({ db: o.db, config: o.config, now: o.now, log: o.log });
   app.services.tenancy = tenancy;
   app.services.blobs = blobs;
+  app.services.ciSecret = createHmac('sha256', o.kek).update('cortextrace/ci_ingest_token/v1').digest();
+  app.services.callbackSecret = createHmac('sha256', o.kek).update('cortextrace/callback_url/v1').digest();
   app.services.clickhouse = chFor;
   const pkiInfo: Pki = { ca: pki.issuing, chain_pem: `${pki.issuing.pem}${pki.root.pem}` };
   app.register({
@@ -101,6 +104,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     ...governanceHandlers,
     ...auditHandlers({ tenancy }),
     ...approvalHandlers({ tenancy }),
+    ...incidentHandlers,
   });
 
   registerBundleLongPoll(app);
@@ -141,6 +145,11 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
         // legal holds (item 81) pause deletion for the held users and devices; a hold on an incident pauses all of it
         const hold = await activeHolds(q);
         if (!chCfg && !o.config.retention.archive_events && !hold.all) await q(`DELETE FROM events WHERE ts < $1 AND ${notHeld(2, 3)}`, [now - o.config.retention.events_days * 86_400_000, hold.users, hold.devices]);
+        // item 57: closed incidents go with the events they are about; an open one stays until a person closes it
+        if (!hold.any) {
+          const old = (await q<{ incident_id: string }>(`DELETE FROM incidents WHERE last_ts < $1 AND (merged_into IS NOT NULL OR status IN ('resolved','false_positive')) RETURNING incident_id`, [now - o.config.retention.events_days * 86_400_000])).map((r) => r.incident_id);
+          if (old.length) for (const table of ['incident_alerts', 'incident_log']) await q(`DELETE FROM ${table} WHERE incident_id = ANY($1)`, [old]);
+        }
         // escalation clock (item 79): SLA breach adds the IT manager once; an expired exception reopens
         await escalationTick(q, now, async (a) => { await store.appendAudit({ actor: sys, action: a.action, category: 'protection', target: a.target, subject: a.subject, tenant_id: t, after: a.after as never, links: { escalation_id: a.target } }); }, (title, detail) => app.alert({ severity: 'MEDIUM', title, detail, tenant_id: t }));
       });

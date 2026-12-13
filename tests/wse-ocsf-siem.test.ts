@@ -4,7 +4,7 @@ import { createServer as tlsServer } from 'node:tls';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EVENT_TYPES, makeEvent, type AgentEvent } from '../src/core/schema.ts';
-import { toOcsf, validateOcsf } from '../src/integrations/ocsf.ts';
+import { toOcsf, validateOcsf, OCSF_CLASS_DEFS, OCSF_OBJECTS, OCSF_AT_LEAST_ONE } from '../src/integrations/ocsf.ts';
 import { createExporter, passesFilters, rfc5424, writeOcsfFile } from '../src/integrations/siem.ts';
 import { hmacHex } from '../src/integrations/net.ts';
 import { fakeVendor, creds, TLS_CERT, TLS_KEY } from './wse-helpers.ts';
@@ -34,6 +34,82 @@ test('item 23: every event type maps to a valid OCSF 1.3 record of its frozen cl
     assert.deepEqual(validateOcsf(r), [], `${t} -> class ${r.class_uid}`);
     assert.equal(r.metadata.version, '1.3.0');
     for (const k of Object.keys(r.unmapped ?? {})) assert.ok(k.startsWith('cortextrace.'));
+  }
+});
+
+// ---- the published OCSF 1.3.0 schema (scripts/gen-ocsf-fixture.mjs), independent of the tables in src/integrations/ocsf.ts
+interface OfficialAttr { type: string; object?: string; array?: boolean; required?: boolean; profile?: string; enum?: Record<string, string> }
+interface Official { constraints: { at_least_one?: string[]; just_one?: string[] }; attributes: Record<string, OfficialAttr>; caption?: string; category_uid?: number; category_name?: string }
+const OFFICIAL = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures/ocsf-1.3.0.json'), 'utf8')) as { version: string; classes: Record<string, Official>; objects: Record<string, Official> };
+
+function officialProblems(v: Record<string, any>, def: Official, path: string, profiles: string[]): string[] {
+  const out: string[] = [];
+  for (const [k, a] of Object.entries(def.attributes)) if (a.required && v[k] == null) out.push(`${path}${k}: required`);
+  for (const [kind, keys] of Object.entries(def.constraints)) {
+    const n = keys!.filter((k) => v[k] != null).length;
+    if (kind === 'at_least_one' ? n < 1 : n !== 1) out.push(`${path}: ${kind} of ${keys}`);
+  }
+  for (const [k, x] of Object.entries(v)) {
+    const a = def.attributes[k];
+    if (!a) { out.push(`${path}${k}: not in the published schema`); continue; }
+    if (a.profile && !profiles.includes(a.profile)) out.push(`${path}${k}: needs profile ${a.profile}`);
+    if (!!a.array !== Array.isArray(x)) { out.push(`${path}${k}: array mismatch`); continue; }
+    for (const y of a.array ? x : [x]) {
+      if (a.enum && !a.array && !(String(y) in a.enum) && typeof y === 'number') out.push(`${path}${k}: ${y} not in the enum`);
+      if (a.type === 'object') {
+        if (typeof y !== 'object') out.push(`${path}${k}: expected ${a.object}`);
+        else if (OFFICIAL.objects[a.object!]) out.push(...officialProblems(y, OFFICIAL.objects[a.object!]!, `${path}${k}.`, profiles));
+      } else if (a.type !== 'json_t') {
+        const want = /^(integer|long|float)_t$/.test(a.type) ? 'number' : a.type === 'boolean_t' ? 'boolean' : 'string';
+        if (typeof y !== want) out.push(`${path}${k}: ${typeof y}, expected ${a.type}`);
+      }
+    }
+  }
+  return out;
+}
+
+test('item 23: every mapped record is valid against the published OCSF 1.3.0 schema, with full, empty and partial payloads', () => {
+  const variants: [string, Partial<AgentEvent>][] = [
+    ['sample', {}], ['empty payload', { payload: {} }], ['no process id', { process_id: null }], ['no process, session or user', { process_id: null, session_id: null, user_id: null, payload: {} }],
+    ['user', { user_id: 'u1', device_id: 'd1' }],
+    ...['GET', 'POST', 'PATCH', 'PROPFIND'].map((method): [string, Partial<AgentEvent>] => [method, { payload: { method, url: 'https://a.example/x', status_code: 204 } }]),
+    ['url that does not parse', { payload: { url: 'not a url' } }],
+  ];
+  for (const t of EVENT_TYPES) for (const [name, over] of variants) {
+    const r = toOcsf({ ...sample(t), ...over } as AgentEvent) as Record<string, any>;
+    const def = OFFICIAL.classes[r.class_uid]!;
+    assert.deepEqual(officialProblems(r, def, '', r.metadata.profiles ?? []), [], `${t}, ${name}`);
+    assert.equal(r.activity_name, def.attributes.activity_id!.enum![r.activity_id], `${t}, ${name}: activity name`);
+    assert.deepEqual([r.class_name, r.category_uid, r.category_name], [def.caption, def.category_uid, def.category_name], t);
+    // the exporter drops what the built-in validator refuses, so the two must agree
+    assert.deepEqual(validateOcsf(r), [], `${t}, ${name}: built-in validator`);
+  }
+});
+
+test('item 23: the built-in OCSF tables match the published schema', () => {
+  const compare = (where: string, ours: Record<string, any>, def: Official) => {
+    for (const [k, a] of Object.entries(ours)) {
+      const o = def.attributes[k];
+      assert.ok(o, `${where}.${k} is not in the published schema`);
+      if (typeof a.type === 'object') assert.equal(a.type.object ?? a.type.array, o.object, `${where}.${k}`);
+      if (a.enum) assert.deepEqual(a.enum.map(String).sort(), Object.keys(o.enum!).sort(), `${where}.${k} enum`);
+      if (o.required) assert.ok(a.required, `${where}.${k} is required`);
+    }
+  };
+  const base = ['activity_id', 'category_uid', 'class_uid', 'metadata', 'severity_id', 'time', 'type_uid'];
+  for (const [uid, c] of Object.entries(OCSF_CLASS_DEFS)) {
+    const def = OFFICIAL.classes[uid]!;
+    assert.deepEqual(Object.fromEntries(Object.entries(c.activities)), def.attributes.activity_id!.enum, c.name);
+    compare(c.name, c.attrs, def);
+    for (const [k, o] of Object.entries(def.attributes)) if (o.required) assert.ok(base.includes(k) || c.attrs[k]?.required, `${c.name}.${k} is required`);
+    assert.deepEqual(OCSF_AT_LEAST_ONE[uid] ?? [], def.constraints.at_least_one ?? [], c.name);
+  }
+  for (const [name, attrs] of Object.entries(OCSF_OBJECTS)) {
+    const def = OFFICIAL.objects[name]!;
+    compare(name, attrs, def);
+    for (const [k, o] of Object.entries(def.attributes)) if (o.required) assert.ok(attrs[k]?.required, `${name}.${k} is required`);
+    // same constraint, limited to the attributes the mapper knows
+    assert.deepEqual([...(OCSF_AT_LEAST_ONE[name] ?? [])].sort(), (def.constraints.at_least_one ?? []).filter((k) => k in attrs).sort(), name);
   }
 });
 

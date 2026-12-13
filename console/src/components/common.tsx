@@ -23,7 +23,7 @@ export function Skeleton({ rows = 5 }: { rows?: number }) {
 export function ErrorState({ message, supportId, onRetry }: { message: string; supportId: string; onRetry: () => void }) {
   return (
     <div className="state state-error" role="alert">
-      <h4>{ct('state.error.title')}</h4>
+      <p className="state-title">{ct('state.error.title')}</p>
       <p>{message}</p>
       <p className="muted mono">{ct('state.error.support_id', { id: supportId })}</p>
       <button className="btn primary" onClick={onRetry}>{ct('state.error.retry')}</button>
@@ -33,7 +33,7 @@ export function ErrorState({ message, supportId, onRetry }: { message: string; s
 export function DeniedState({ role }: { role: Role }) {
   return (
     <div className="state state-denied" role="alert">
-      <h4>{ct('state.denied.title')}</h4>
+      <p className="state-title">{ct('state.denied.title')}</p>
       <p>{ct('state.denied.role', { role })}</p>
     </div>
   );
@@ -41,7 +41,7 @@ export function DeniedState({ role }: { role: Role }) {
 export function UnavailableState({ what }: { what: ConsoleKey }) {
   return (
     <div className="state state-unavailable" role="status">
-      <h4>{ct('state.unavailable.title')}</h4>
+      <p className="state-title">{ct('state.unavailable.title')}</p>
       <p>{ct('state.unavailable.body', { what: ct(what) })}</p>
     </div>
   );

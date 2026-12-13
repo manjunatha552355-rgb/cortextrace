@@ -133,6 +133,7 @@ export function checkDocument(doc: Document = document): A11yViolation[] {
     if (!roles.length || !roles.some((r) => ROLES.has(r))) add('aria-roles', 'serious', el, `role="${el.getAttribute('role')}" is not a valid ARIA role.`);
   }
   for (const el of doc.querySelectorAll('[tabindex]')) if (Number(el.getAttribute('tabindex')) > 0) add('tabindex', 'serious', el, 'A positive tabindex breaks the focus order.');
+  for (const el of doc.querySelectorAll('tr.clickable')) if (visible(el) && !el.hasAttribute('tabindex') && !el.querySelector(FOCUSABLE)) add('keyboard-row', 'serious', el, 'This row opens on click but cannot be reached with the keyboard (use openRow).');
   for (const el of doc.querySelectorAll('[aria-hidden="true"]')) {
     const f = [el, ...el.querySelectorAll(FOCUSABLE)].find((x) => x.matches(FOCUSABLE) && !(x as HTMLElement).inert);
     if (f) add('aria-hidden-focus', 'serious', f, 'A focusable element is hidden from assistive technology.');

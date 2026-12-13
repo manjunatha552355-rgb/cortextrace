@@ -15,6 +15,7 @@ import type { ChangeContext } from '../core/config.ts';
 import { CHANNELS, type Channel } from './channels.ts';
 import { VERDICTS, type Approval } from '../gate/approvals.ts';
 import { actionHash, actionRequestSchema } from '../gate/action.ts';
+import { applyLoginItem } from './login-item.ts';
 import { isTrustedRendererUrl } from './trust.ts';
 import { keyIdOf } from '../core/signed-docs.ts';
 import { CANARY_KINDS } from '../detection/canary.ts';
@@ -120,8 +121,8 @@ async function boot() {
   registerIpc();
   attachGateUi();
   createTray();
-  applyLoginItem();
-  rt.engine.config.onChange(() => { applyLoginItem(); updateTray(); });
+  applyLoginItem(app, rt.engine.cfg().ui.start_on_login);
+  rt.engine.config.onChange(() => { applyLoginItem(app, rt!.engine.cfg().ui.start_on_login); updateTray(); });
 
   // Coalesce stream batches so a burst of telemetry cannot flood the renderer.
   let pending: StreamBatch = { events: [], detections: [], alerts: [] };
@@ -515,6 +516,10 @@ function attachGateUi() {
       }
     },
     resolved: (a: Approval) => win?.webContents.send('gate', { type: 'resolved', approval: a }),
+    asked: (a: Approval) => {
+      win?.webContents.send('gate', { type: 'held', approval: a }); // the open card is replaced by one that shows the question
+      if (!win || !win.isFocused()) showNotification({ title: `An approver has a question about ${a.agent_type}`, body: (a.asked_info.at(-1)?.question ?? '').slice(0, 240), urgency: 'normal' }, () => { showWindow(); win?.webContents.send('navigate', { page: 'approvals' }); });
+    },
   };
 }
 
@@ -549,12 +554,6 @@ function updateTray() {
     { type: 'separator' },
     { label: 'Quit Cortextrace', click: () => { quitting = true; app.quit(); } },
   ]));
-}
-
-function applyLoginItem() {
-  if (!rt || process.platform === 'linux') return; // Linux autostart is handled by the .desktop file documented in docs/INSTALL.md
-  const want = rt.engine.cfg().ui.start_on_login;
-  if (app.getLoginItemSettings().openAtLogin !== want) app.setLoginItemSettings({ openAtLogin: want, args: ['--hidden'] });
 }
 
 function isTrustedUrl(url: string) {
@@ -625,6 +624,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'gate.bulk': z.object({ approval_ids: z.array(s).min(1).max(100), verdict: z.enum(VERDICTS), reason }),
   'gate.decisions': z.object({ cursor: n.optional(), limit: n.optional(), session_id: s.optional(), decision: z.enum(['allow', 'ask', 'deny']).optional() }),
   'gate.similar': z.object({ approval_id: s }),
+  'gate.answer': z.object({ approval_id: s, answer: z.string().trim().min(1).max(2000) }),
   'policy.list': none,
   'policy.get': z.object({ policy_id: s, version: z.number().int().positive().optional() }),
   'policy.versions': z.object({ policy_id: s }),
@@ -776,7 +776,7 @@ function registerIpc() {
     analytics: ({ from, to }) => analytics(from, to),
     inventory: ({ kind }) => e().store.listInventory(kind),
     rules: () => ({ rules: RULES.map(({ pattern, exclude, ...r }) => ({ ...r, pattern: pattern.source })), default_policies: DEFAULT_POLICIES }),
-    'config.get': () => ({ config: e().cfg(), error: e().config.lastError, data_dir: app.getPath('userData'), api_port: rt!.api ? e().cfg().api.port : null, otlp_port: rt!.otlp ? e().cfg().monitoring.otlp.port : null, startup_errors: rt!.errors, version: app.getVersion(), platform: process.platform, device_id: e().deviceId }),
+    'config.get': () => ({ config: e().cfg(), managed: e().config.managedKeys(), error: e().config.lastError, data_dir: app.getPath('userData'), api_port: rt!.api ? e().cfg().api.port : null, otlp_port: rt!.otlp ? e().cfg().monitoring.otlp.port : null, startup_errors: rt!.errors, version: app.getVersion(), platform: process.platform, device_id: e().deviceId }),
     'config.update': ({ patch, reason: r }) => e().config.update(patch, asUser(r)),
     integrations: () => e().integrations(),
     'integration.set': ({ adapter_id, integration_id, install, reason: r }) => e().installIntegration(adapter_id, integration_id, install, asUser(r)),
@@ -817,12 +817,13 @@ function registerIpc() {
     'gate.respond': ({ approval_id, verdict, reason: r, confirmed }) => e().gate.respond(approval_id, verdict, { ...asUser(r), confirmed, channel: 'desktop' }),
     'gate.bulk': ({ approval_ids, verdict, reason: r }) => e().gate.respondBulk(approval_ids, verdict, asUser(r)),
     'gate.decisions': (q) => e().gate.decisions(q),
+    'gate.answer': ({ approval_id, answer }) => e().answerApprovalInfo(approval_id, answer),
     'gate.similar': ({ approval_id }) => {
       const a = e().gate.approvals.get(approval_id);
       return a ? e().gate.similar(actionHash(a.request)) : [];
     },
     // ---- gate policies (item 2) ----
-    'policy.list': () => ({ policies: e().policies.list(), integrity: e().policies.integrityProblems, dir: e().cfg().policy.dir ?? join(e().dataDir, 'policies') }),
+    'policy.list': () => ({ managed: e().cfg().policy.require_signature, unsigned: e().policies.unsigned, policies: e().policies.list(), integrity: e().policies.integrityProblems, dir: e().cfg().policy.dir ?? join(e().dataDir, 'policies') }),
     'policy.get': ({ policy_id, version }) => e().policies.version(policy_id, version),
     'policy.versions': ({ policy_id }) => e().policies.versions(policy_id),
     'policy.lint': ({ yaml }) => e().lintPolicies(yaml),
@@ -1010,7 +1011,8 @@ function registerIpc() {
     'siem.list': () => e().connectors.exports.list(), 'siem.save': ({ reason: r, ...x }) => e().connectors.saveExport(x, asUser(r)),
     'siem.remove': ({ id, reason: r }) => { e().connectors.removeExport(id, asUser(r)); return true; }, 'siem.test': ({ id }) => e().connectors.exports.test(id),
     'siem.replay': ({ id, from }) => { e().connectors.exports.replay(id, from); return true; }, 'siem.dlq': ({ id }) => e().connectors.exports.dlq(id), 'siem.retry': ({ id }) => e().connectors.exports.retryDlq(id),
-    'connector.list': ({ kind }) => e().connectors.store.list(kind),
+    // callback_url: what to register at the provider so that its buttons and webhooks reach this device through the fleet server
+    'connector.list': ({ kind }) => e().connectors.store.list(kind).map((r) => (kind === 'channel' && ['slack', 'teams', 'jira', 'servicenow'].includes(r.type) ? { ...r, callback_url: e().fleetLink?.callbackUrl(r.type, r.id) ?? null } : r)),
     'connector.save': ({ kind, reason: r, ...x }) => e().connectors.store.save(kind, x, asUser(r)),
     'connector.remove': ({ kind, id, reason: r }) => { e().connectors.store.remove(kind, id, asUser(r)); return true; },
     'connector.test': ({ kind, id }) => (kind === 'idp' ? e().connectors.identity.test(id) : kind === 'channel' ? e().connectors.notify.test(id) : kind === 'mdm' ? e().connectors.mdm.test(id) : e().connectors.mailClient(id).test()),

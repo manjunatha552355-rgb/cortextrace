@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { useQuery, fmtAgo, agentName, SEVERITIES, seriesColor } from '../lib.ts';
-import { Card, Stat, SeverityLabel, PostureRing, Time, Skeleton, StateView, t, deltaSince, recordSnapshot, signed, waitTime, SEVERITY, type PostureSnapshot } from '../ui.tsx';
+import { openRow, Card, Stat, SeverityLabel, PostureRing, Time, Skeleton, StateView, t, deltaSince, recordSnapshot, signed, waitTime, SEVERITY, type PostureSnapshot } from '../ui.tsx';
 import { StackedColumns } from '../charts.tsx';
 import { useLocalPosture } from './use-posture.ts';
 
@@ -128,15 +128,15 @@ export function HomePage({ nav }: PageProps) {
 
       <div className="grid cols-2">
         <Card title={t('home.latest_alerts')} flush>
-          {!crit.length ? <div className="empty"><h4>{t('home.no_alerts')}</h4></div> : (
+          {!crit.length ? <div className="empty"><p className="state-title">{t('home.no_alerts')}</p></div> : (
             <table className="table"><caption className="sr-only">{t('home.latest_alerts')}</caption><thead><tr><th>{t('home.col.severity')}</th><th>{t('home.col.alert')}</th><th>{t('home.col.when')}</th></tr></thead>
-              <tbody>{crit.map((a) => <tr key={a.alert_id} className="clickable" onClick={() => nav('threats')}><td><SeverityLabel s={a.severity} /></td><td className="ellipsis">{a.title}</td><td className="dim"><Time ts={a.last_ts} /></td></tr>)}</tbody></table>
+              <tbody>{crit.map((a) => <tr key={a.alert_id} {...openRow(() => nav('threats'))}><td><SeverityLabel s={a.severity} /></td><td className="ellipsis">{a.title}</td><td className="dim"><Time ts={a.last_ts} /></td></tr>)}</tbody></table>
           )}
         </Card>
         <Card title={t('home.new_agents')} flush>
-          {!newAgents.length ? <div className="empty"><h4>{t('home.nothing_new')}</h4></div> : (
+          {!newAgents.length ? <div className="empty"><p className="state-title">{t('home.nothing_new')}</p></div> : (
             <table className="table"><caption className="sr-only">{t('home.new_agents')}</caption><thead><tr><th>{t('home.col.agent')}</th><th>{t('home.col.first_seen')}</th><th>{t('home.col.trust')}</th></tr></thead>
-              <tbody>{newAgents.map((a) => <tr key={a.agent_id} className="clickable" onClick={() => nav('agents')}><td>{agentName(a.agent_type)}</td><td className="dim">{fmtAgo(a.first_seen)}</td><td>{a.trust}</td></tr>)}</tbody></table>
+              <tbody>{newAgents.map((a) => <tr key={a.agent_id} {...openRow(() => nav('agents'))}><td>{agentName(a.agent_type)}</td><td className="dim">{fmtAgo(a.first_seen)}</td><td>{a.trust}</td></tr>)}</tbody></table>
           )}
         </Card>
       </div>

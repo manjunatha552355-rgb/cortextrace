@@ -151,6 +151,25 @@ test('C-32: three missed sensor heartbeats raise protection_disabled (heartbeat_
   } finally { await r.done(); }
 });
 
+test('C-32: a stalled or sleeping engine is not a lost sensor: no false protection_disabled, and real silence is still caught', async () => {
+  const r = await rig();
+  try {
+    let raised = 0;
+    r.client.on('protection_disabled', () => raised++);
+    r.client.start();
+    await once(r.client, 'ready');
+    // the whole process stops for longer than three intervals (laptop sleep, CPU starvation); timers then run before the socket is read
+    for (let i = 0; i < 3; i++) {
+      const end = performance.now() + 400;
+      while (performance.now() < end) { /* block the event loop */ }
+      await new Promise((res) => setTimeout(res, 60));
+    }
+    assert.equal(raised, 0, 'the sensor never went silent');
+    r.sim.heartbeats = false;
+    await until(() => raised === 1);
+  } finally { await r.done(); }
+});
+
 test('C-30 authority: the user-level engine alone cannot command the sensor', async () => {
   const r = await rig();
   try {

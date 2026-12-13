@@ -37,7 +37,7 @@ export function GraphPage({ route, from, nav }: PageProps) {
     <div className="grid" style={{ gap: 10 }}>
       <div className="toolbar" style={{ marginBottom: 0 }}>
         {Object.keys(KIND_COLOR).map((k) => (
-          <button key={k} className="btn sm" aria-pressed={kinds.has(k)} style={{ opacity: kinds.has(k) ? 1 : 0.45 }}
+          <button key={k} className="btn sm" aria-pressed={kinds.has(k)} style={{ opacity: kinds.has(k) ? 1 : 0.6 }}
             onClick={() => setKinds((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; })}>
             <span className="swatch" style={{ background: KIND_COLOR[k], borderRadius: k === 'agent' ? 5 : 3 }} />{KIND_LABEL[k]}
           </button>
@@ -50,7 +50,7 @@ export function GraphPage({ route, from, nav }: PageProps) {
         {!graph ? queryGate(gq) : graph.nodes.length === 0 ? <Empty title={t('pg.graph.nothing_to_graph')}>{t('pg.graph.no_relationships_in_this_scope')}<p><button className="btn sm primary" onClick={() => nav('settings', { tab: 'integrations' })}>{t('cta.connect_agent')}</button></p></Empty> : <ForceGraph nodes={graph.nodes} links={graph.links} onSelect={setSelected} selected={selected} />}
         {selected && (
           <div className="card graph-detail">
-            <div className="card-h"><span className="swatch" style={{ background: KIND_COLOR[selected.kind] }} /><h3 className="ellipsis">{KIND_LABEL[selected.kind]}</h3><div className="right"><button className="btn ghost sm" onClick={() => setSelected(null)}>{t('pg.graph.close')}</button></div></div>
+            <div className="card-h"><span className="swatch" style={{ background: KIND_COLOR[selected.kind] }} /><h2 className="ellipsis">{KIND_LABEL[selected.kind]}</h2><div className="right"><button className="btn ghost sm" onClick={() => setSelected(null)}>{t('pg.graph.close')}</button></div></div>
             <div className="card-b">
               <div className="mono" style={{ overflowWrap: 'anywhere', marginBottom: 8 }}>{selected.kind === 'agent' ? agentName(selected.label) : selected.id.replace(/^[a-z_]+:/, '')}</div>
               <dl className="kv" style={{ gridTemplateColumns: '90px 1fr' }}>

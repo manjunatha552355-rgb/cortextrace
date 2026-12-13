@@ -11,7 +11,8 @@ spec:
       serviceAccountName: cortextrace-engine
       containers:
         - name: engine
-          image: cortextrace/engine:latest
+          # no image is published: build deploy/docker/Dockerfile, push it to your registry and name it here, ideally by digest
+          image: registry.example.com/cortextrace/engine:2.0.0
           securityContext: { runAsNonRoot: true, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false }
           env:
             - { name: CORTEXTRACE_SERVER_URL, valueFrom: { configMapKeyRef: { name: cortextrace, key: server_url } } }

@@ -54,7 +54,7 @@ export function ReplayPlayer({ events, contentLevel = 'metadata', loadContent, o
     return () => clearInterval(h);
   }, [playing, speed, evs.length]);
   useEffect(() => { document.querySelector(`[data-step="${i}"]`)?.scrollIntoView({ block: 'nearest' }); }, [i]);
-  if (!evs.length) return <div className="state" role="status"><h4>No events recorded for this session.</h4></div>;
+  if (!evs.length) return <div className="state" role="status"><p className="state-title">No events recorded for this session.</p></div>;
   const cur = evs[Math.min(i, evs.length - 1)]!;
   const next = (pred: (e: ReplayEvent) => boolean) => { const j = evs.findIndex((e, k) => k > i && pred(e)); if (j >= 0) setI(j); };
   const dets = evs.map((e, k) => (isDetection(e) ? k : -1)).filter((k) => k >= 0);

@@ -4,7 +4,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, agentName } from '../lib.ts';
-import { Card, Stat, RiskMeter, Segmented, Drawer, Empty, mutate, t, ipcMessage, useConfirm, queryGate, Skeleton, StateView, supportId, type StringKey } from '../ui.tsx';
+import { openRow, Card, Stat, RiskMeter, Segmented, Drawer, Empty, mutate, t, ipcMessage, useConfirm, queryGate, Skeleton, StateView, supportId, type StringKey } from '../ui.tsx';
 
 // ---------- shared ----------
 /** Loading / error (with retry and permission-denied) / ready. */
@@ -101,7 +101,7 @@ export function McpToolsPage({ nav }: PageProps) {
               <table className="table">
                 <thead><tr><th>{t('pg.supply.name')}</th><th>{t('pg.supply.publisher')}</th><th>{t('pg.supply.version')}</th><th>{t('pg.supply.source')}</th><th>{t('pg.supply.devices')}</th><th>{t('pg.supply.permissions')}</th><th>{t('pg.supply.status')}</th><th style={{ width: 120 }}>{t('pg.supply.risk_2')}</th></tr></thead>
                 <tbody>{servers.map((s) => (
-                  <tr key={s.server_id} className="clickable" onClick={() => setOpen(s.server_id)} aria-selected={open === s.server_id}>
+                  <tr key={s.server_id} {...openRow(() => setOpen(s.server_id))} aria-selected={open === s.server_id}>
                     <td><strong>{s.name}</strong><div className="dim mono">{s.transport}</div></td>
                     <td className="dim">{s.publisher ?? '—'}</td>
                     <td className="mono">{s.version ?? '—'}{s.unpinned && <span className="badge untrusted" style={{ marginLeft: 6 }}><span aria-hidden="true">!</span> {t('mcp.unpinned')}</span>}</td>
@@ -305,7 +305,7 @@ export function ClassificationPage(_: PageProps) {
         </Card>
         <Card title={t('pg.supply.rules')} flush>
           {!rules.length ? <Empty title={t('cls.empty', { label: def })}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-            <table className="table"><thead><tr><th>{t('pg.supply.label')}</th><th>{t('pg.supply.type')}</th><th>{t('pg.supply.pattern')}</th><th>{t('pg.supply.priority')}</th><th>{t('pg.supply.added_by')}</th><th /></tr></thead>
+            <table className="table"><thead><tr><th>{t('pg.supply.label')}</th><th>{t('pg.supply.type')}</th><th>{t('pg.supply.pattern')}</th><th>{t('pg.supply.priority')}</th><th>{t('pg.supply.added_by')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
               <tbody>{rules.map((r) => (
                 <tr key={r.rule_id}><td><LabelChip label={r.label} /></td><td>{r.pattern_type}</td><td className="mono">{r.pattern}</td><td className="num">{r.priority}</td><td className="dim">{r.created_by} · {fmtAgo(r.created_at)}</td>
                   <td style={{ textAlign: 'right' }}><button className="btn sm ghost" aria-label={`Remove rule ${r.pattern}`} onClick={async () => { const reason = await confirm.ask({ title: t('confirm.rule_remove_title'), impact: [t('confirm.rule_remove_impact')], reasonRequired: true, destructive: true, confirmLabel: t('confirm.rule_remove_label') }); if (reason != null) void act(() => mutate('classification.remove', { rule_id: r.rule_id, reason }), t('pg.supply.rule_removed'), q.refetch); }}>{t('pg.supply.remove')}</button></td></tr>
@@ -335,7 +335,7 @@ export function AiProvidersPage(_: PageProps) {
         {tab === 'providers' ? (
           <>
             <Card title={t('ai.title')} sub={t('pg.supply.unlisted_providers_follow_the_allowlist_in')} flush>
-              <table className="table"><thead><tr><th>{t('pg.supply.provider')}</th><th>{t('pg.supply.data_residency')}</th><th>{t('pg.supply.status')}</th><th>{t('pg.supply.traffic')}</th><th>{t('pg.supply.agents')}</th><th /></tr></thead>
+              <table className="table"><thead><tr><th>{t('pg.supply.provider')}</th><th>{t('pg.supply.data_residency')}</th><th>{t('pg.supply.status')}</th><th>{t('pg.supply.traffic')}</th><th>{t('pg.supply.agents')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
                 <tbody>{providers.map((p: any) => (
                   <tr key={p.provider}><td><strong>{p.name}</strong>{p.local && <span className="badge" style={{ marginLeft: 6 }}>{t('pg.supply.local')}</span>}<div className="dim mono">{p.hosts.slice(0, 2).join(', ')}</div></td>
                     <td className="dim">{p.residency}</td>
@@ -361,7 +361,7 @@ export function AiProvidersPage(_: PageProps) {
         ) : (
           <Card title={t('ai.shadow.title')} sub={t('pg.supply.llm_style_requests_to_hosts_that')} flush>
             <Screen q={shadow}>{(rows) => !rows.length ? <Empty title={t('ai.shadow.empty')}><p><button className="btn sm" onClick={() => void shadow.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-              <table className="table"><thead><tr><th>{t('pg.supply.host')}</th><th>{t('pg.supply.first_seen')}</th><th>{t('pg.supply.last_seen')}</th><th>{t('pg.supply.requests')}</th><th>{t('pg.supply.agents')}</th><th>{t('pg.supply.shape')}</th><th /></tr></thead>
+              <table className="table"><thead><tr><th>{t('pg.supply.host')}</th><th>{t('pg.supply.first_seen')}</th><th>{t('pg.supply.last_seen')}</th><th>{t('pg.supply.requests')}</th><th>{t('pg.supply.agents')}</th><th>{t('pg.supply.shape')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
                 <tbody>{rows.map((r) => <tr key={r.host}><td className="mono">{r.host}</td><td className="dim">{fmtDateTime(r.first_seen)}</td><td className="dim">{fmtAgo(r.last_seen)}</td><td className="num">{r.count}</td><td className="dim">{r.agents.map(agentName).join(', ')}</td><td className="dim">{r.shape}</td>
                   <td style={{ textAlign: 'right' }}><button className="btn sm" onClick={() => void act(() => mutate('llm.save', { provider: 'custom', host_pattern: r.host, status: 'approved', models: [] }), `${r.host} approved`, async () => { await invoke('llm.shadow_dismiss', { host: r.host }); await shadow.refetch(); await q.refetch(); })}>{t('pg.supply.approve')}</button>{' '}
                     <button className="btn sm danger" onClick={() => void act(() => mutate('egress.rule_add', { scope: '*', host_pattern: r.host, cidr: null, port: null, action: 'deny' }), `${r.host} denied for every agent`)}>{t('pg.supply.block')}</button></td></tr>)}</tbody></table>
@@ -421,7 +421,7 @@ export function ThreatIntelPage(_: PageProps) {
         </div>
         <Card title={t('pg.supply.indicators')} right={<select className="input" aria-label={t('pg.supply.indicator_type')} value={type} onChange={(e) => setType(e.target.value)}><option value="">{t('pg.supply.all_types')}</option>{['mcp_server', 'package', 'domain', 'ip', 'file_hash', 'agent_version'].map((x) => <option key={x}>{x}</option>)}</select>} flush>
           <Screen q={ind}>{(rows) => !rows.length ? <Empty title={t('pg.supply.no_indicators')}><p><button className="btn sm" onClick={() => void ind.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-            <table className="table"><thead><tr><th>{t('pg.supply.type')}</th><th>{t('pg.supply.value')}</th><th>{t('pg.supply.source')}</th><th>{t('pg.supply.confidence')}</th><th>{t('pg.supply.seen')}</th><th /></tr></thead>
+            <table className="table"><thead><tr><th>{t('pg.supply.type')}</th><th>{t('pg.supply.value')}</th><th>{t('pg.supply.source')}</th><th>{t('pg.supply.confidence')}</th><th>{t('pg.supply.seen')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
               <tbody>{rows.map((i) => <tr key={i.indicator_id}><td>{i.type}</td><td className="mono ellipsis" style={{ maxWidth: 280 }} title={i.value}>{i.value}</td><td className="dim">{i.source}</td><td className="num">{i.confidence}</td><td className="dim">{fmtAgo(i.first_seen)}</td>
                 <td style={{ textAlign: 'right' }}>{i.suppressed ? <span className="badge">suppressed: {i.suppress_reason}</span> : sup?.id === i.indicator_id ? <span style={{ display: 'inline-flex', gap: 4 }}><input className="input" autoFocus aria-label={t('pg.supply.suppression_reason')} placeholder={t('pg.supply.reason_required')} value={sup!.reason} onChange={(e) => setSup({ id: i.indicator_id, reason: e.target.value })} /><button className="btn sm" disabled={!sup!.reason.trim()} onClick={() => void act(() => invoke('intel.suppress', { indicator_id: i.indicator_id, reason: sup!.reason.trim() }), t('pg.supply.indicator_suppressed'), async () => { setSup(null); await reload(); })}>{t('pg.supply.confirm')}</button><button className="btn sm ghost" onClick={() => setSup(null)}>{t('pg.supply.cancel')}</button></span> : <button className="btn sm ghost" onClick={() => setSup({ id: i.indicator_id, reason: '' })}>{t('pg.supply.suppress')}</button>}</td></tr>)}</tbody></table>
           )}</Screen>

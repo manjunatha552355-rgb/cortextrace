@@ -1,6 +1,5 @@
 // Consent records shipped by managed devices (items 77, 78; WSC-30): stored append-only, linked into the tenant audit
-// chain, read by owner, admin and auditor. Escalations, backups and legal holds have no producer on this server yet
-// (the engine ships consents only), so those routes still answer 503 `unavailable`.
+// chain, read by owner, admin and auditor. Escalations, backups and legal holds are in governance.ts.
 // The device signature (Ed25519 over canonical(record without device_signature)) is verified against the governance key
 // the device pinned (registerGovernanceKey, WSC-31); a record with no pinned key, or a signature that does not verify, is
 // refused with an audit entry. The mTLS key lives in the OS keystore and is never exported, so it is not the signing key.
@@ -11,7 +10,7 @@ import { decodeCursor, encodeCursor } from '../storage/pg-event-store.ts';
 import { canonical } from '../../src/storage/audit.ts';
 import { touchDevice } from './devices.ts';
 
-const signatureOk = (msg: string, sigB64: string, pem: string) => { try { return verify(null, Buffer.from(msg), createPublicKey(pem), Buffer.from(sigB64, 'base64')); } catch { return false; } };
+export const signatureOk = (msg: string, sigB64: string, pem: string) => { try { return verify(null, Buffer.from(msg), createPublicKey(pem), Buffer.from(sigB64, 'base64')); } catch { return false; } };
 const view = (r: Record<string, any>) => ({ ...r.record, device_id: r.device_id, audit_seq: Number(r.audit_seq), received_at: Number(r.received_at) });
 
 export const consentHandlers: Record<string, Handler> = {

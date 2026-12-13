@@ -18,7 +18,8 @@ mkdirSync(out, { recursive: true });
 const electron = createRequire(import.meta.url)('electron');
 const imp = (p) => import(pathToFileURL(join(root, p)).href);
 const { fixture } = await imp('tests/wsc-fixture.ts');
-const { makeEvent } = await imp('src/core/schema.ts');
+const { makeEvent, GENESIS_HASH } = await imp('src/core/schema.ts');
+const { entryHash } = await imp('src/storage/audit.ts');
 const { bindCustomRole } = await imp('server/custom-roles.ts');
 
 const fx = await fixture({ console: { dir: dist }, listen: { host: '127.0.0.1', port: 0 }, hostnames: ['localhost', '127.0.0.1'] });
@@ -64,6 +65,19 @@ try {
   if (ing.status !== 200) throw new Error(`ingest: ${ing.status} ${JSON.stringify(ing.body)}`);
   const firstEventId = events[0].event_id;
 const policyEventId = cmdEvent.event_id;
+
+  // ---- the copy of the first device's own audit chain (items 28, 81) ----
+  await fx.db.tx(A, async (q) => {
+    let prev = GENESIS_HASH;
+    for (const seq of [1, 2]) {
+      const body = { seq, ts: ts - 9000 + seq, actor: { type: 'user', id: 'os:ann', role: 'admin', via: 'desktop' }, action: 'e2e.device_entry', category: 'system', target: 'settings', subject: null, reason: 'e2e seed', before: null, after: null, request_id: `e2e-${seq}`, tenant_id: null, links: {}, prev_hash: prev };
+      const hash = entryHash(body);
+      await q('INSERT INTO device_audit (device_id, seq, ts, entry, hash, received_at) VALUES ($1,$2,$3,$4,$5,$6)', [dev1.device_id, seq, body.ts, { ...body, hash }, hash, ts]);
+      prev = hash;
+    }
+  });
+  const incident = (await fx.api('GET', '/v2/incidents', { token: owner.token })).body.items.find((i) => i.alert_count === 3);
+  if (!incident) throw new Error('the seeded alerts did not become one incident');
 
   // ---- endpoint sensor data (items 62 to 75): a device report, sensor events through ingest, advisories, a rule ----
   await fx.db.tx(A, (q) => q(`UPDATE devices SET groups = '["eng"]' WHERE device_id = $1`, [dev1.device_id]));
@@ -114,7 +128,8 @@ const policyEventId = cmdEvent.event_id;
     ...['overview', 'activity', 'risk', 'policies', 'history', 'audit'].map((t) => ({ path: `/devices/${dev1.device_id}?tab=${t}`, expect: 'alpha-laptop', label: `device-${t}` })),
     { path: '/enrolment', expect: 'Enrolment tokens', label: 'enrolment' }, { path: '/policies', expect: 'E2E policy', label: 'policies' }, { path: '/policies?tab=bundles', expect: 'Build a signed bundle', label: 'bundles' },
     { path: '/approvals', expect: 'Agent wants to run', label: 'approvals' }, { path: '/events', expect: 'Events', label: 'events' }, { path: '/alerts', expect: 'Alerts and incidents', label: 'alerts' },
-    { path: '/alerts?tab=incidents', expect: 'Not available on this server yet', label: 'incidents' },
+    { path: '/alerts?tab=incidents', expect: 'Blocked: curl evil.test', label: 'incidents' },
+    ...['chain', 'replay', 'timeline'].map((v) => ({ path: `/alerts/incidents/${incident.incident_id}?view=${v}`, expect: 'pipes a download into a shell', label: `incident-${v}` })),
     ...['users', 'groups', 'roles', 'bindings'].map((t) => ({ path: `/access?tab=${t}`, expect: 'Users and roles', label: `access-${t}` })),
     { path: '/tenants', expect: 'Tenants', label: 'tenants' }, { path: '/audit', expect: 'Audit log', label: 'audit' }, { path: '/onboarding', expect: 'Setup checklist', label: 'onboarding' },
     { path: '/consent', expect: 'No consent records', label: 'consent' }, { path: '/escalations', expect: 'Nothing escalated', label: 'escalations' }, { path: '/backups', expect: 'audit_anchors', label: 'backups' },
@@ -127,9 +142,14 @@ const policyEventId = cmdEvent.event_id;
   ];
   const owner503 = [{ status: 404, path: '/v2/devices/nope' }];
   const short = [{ path: '/', expect: 'Posture score', label: 'home' }, { path: '/devices', expect: 'alpha-laptop', label: 'devices' }, { path: '/approvals', expect: 'Agent wants to run', label: 'approvals' }, { path: '/events', expect: 'Events', label: 'events' }];
+  // the owner flows switch tenant and sign out, which ends their session on the server; the other runs use their own one
+  const { createSession } = await imp('server/routes/identity.ts');
+  const browse = await fx.db.tx(A, (q) => createSession(q, { user_id: 'u_owner', groups: [], now: fx.clock.now, lifetime_s: 28_800, step_up: true }));
+  const flows = await fx.db.tx(A, (q) => createSession(q, { user_id: 'u_owner', groups: [], now: fx.clock.now, lifetime_s: 28_800, step_up: true }));
   const plan = {
-    base, out, tenantA: A, tenantB: B, events: events.length, firstEventId, policyEventId, device: { id: dev1.device_id, hostname: 'alpha-laptop' },
-    owner: { token: owner.token, routes: owned, allow: [...owner503, { status: 409, path: '/v2/' }] },
+    base, out, tenantA: A, tenantB: B, events: events.length, firstEventId, incidentId: incident.incident_id, policyEventId, device: { id: dev1.device_id, hostname: 'alpha-laptop' },
+    browseToken: browse.token,
+    owner: { token: flows.token, routes: owned, allow: [...owner503, { status: 409, path: '/v2/' }] },
     themeRoutes: short, widthRoutes: short,
     analyst: { token: analyst.token, allow: [{ status: 403, path: '/v2/(audit|approvals)' }], routes: [{ path: '/', expect: 'Posture score', label: 'home' }, { path: '/audit', expect: 'needs the auditor role', label: 'audit-denied' }, { path: '/approvals', expect: 'needs the approver role', label: 'approvals-denied' }] },
     developer: { token: developer.token, allow: [], routes: [{ path: '/', expect: 'My devices', label: 'home' }, { path: '/devices', expect: 'alpha-laptop', label: 'devices' }, { path: '/sessions', expect: 'My sessions', label: 'sessions' }, { path: '/approvals', expect: 'Approvals', label: 'approvals' }] },
@@ -169,6 +189,9 @@ const policyEventId = cmdEvent.event_id;
     for (const [a, r] of [['quarantine.restore_requested', 'e2e: reviewed, false positive'], ['browser_extension.status_changed', 'e2e: reads every page'], ['privileged_mode.enabled', 'e2e: roll out EDR to engineering'], ['app_rule.created', 'e2e: audit the tool'], ['hunt.run'], ['command.process_kill.issued', 'e2e: runaway download']]) {
       if (!has(a, r)) failures.push(`audit has no ${a}${r ? ` with reason "${r}"` : ''}`);
     }
+    if (!has('auth.signed_out')) failures.push('audit has no auth.signed_out: Sign out did not end the session on the server');
+    const ended = await fx.api('GET', '/v2/me', { token: flows.token });
+    if (ended.status !== 401) failures.push(`the session the console left is still accepted: ${ended.status}`);
     const ver = await fx.api('POST', '/v2/audit/verify', { token: owner.token, body: { device_id: null } });
     if (!ver.body.ok) failures.push(`audit chain not intact after the e2e: ${JSON.stringify(ver.body)}`);
     const ap = await fx.api('GET', '/v2/approvals?status=pending', { token: owner.token });

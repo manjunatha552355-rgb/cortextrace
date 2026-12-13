@@ -31,7 +31,9 @@ When an action is held, CortexTrace shows a dialog and a system notification. Th
 | **Deny** | The action is blocked; the agent is told why. | Give a reason. |
 | **Deny and kill session** | Blocks the action and stops the whole session. | Give a reason. |
 
-If nobody answers in time, the request is **denied** by default. Only the desktop app can answer: agents can ask, but they can never approve their own actions.
+If nobody answers in time, the request is **denied** by default. Agents can ask, but they can never approve their own actions.
+
+**On a company-managed device** your approvers can also decide in the web console, or in Slack or Teams for low-risk actions. You can usually approve only low-risk actions yourself. An approver may ask you a question first: it appears on the request, the countdown waits up to 10 minutes, and you answer it there.
 
 **The Approvals page** lists every request waiting for a decision with full context: the policy that asked, the risk, similar past decisions and recent session activity. It is built for speed: **J** and **K** move between requests, **A** approves, **D** denies, **X** selects, and **?** shows all shortcuts. Several identical Low requests can be decided together.
 
@@ -50,7 +52,7 @@ Built-in rules cover common risks. **Gate policies** let you add your own rules 
 5. Save it in **dry run** first. It never blocks; it records what it would have decided.
 6. When you are confident, **promote** it to **enforce**.
 
-The builder writes the policy as YAML as you go, so it can also be kept in version control. Making a policy less strict (leaving enforce, a weaker decision, removing it) needs the admin role and a reason, and every change is audited.
+The builder writes the policy as YAML as you go, so it can also be kept in version control. On a company-managed device the gate settings and policies show **Managed by your organisation**: you can read and test them, and your security team changes them in the web console. Elsewhere, making a policy less strict (leaving enforce, a weaker decision, removing it) needs the admin role and a reason, and every change is audited.
 
 **Detection policies** work the same way for alerts rather than blocking: observe, alert, or require approval. **Rules and coverage** lists the 39 built-in rules, the attack techniques they cover, and lets an admin turn individual rules off (audited).
 

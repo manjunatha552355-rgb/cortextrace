@@ -34,12 +34,12 @@ Every action is normalised to an `ActionRequest` (`src/gate/action.ts`): kind (`
 4. v1 `require_approval` policies keep asking through the agent's own prompt, as in v0.1.
 5. A held `ask`:
    - More than `gate.fatigue_max_asks` identical asks in `gate.fatigue_window_s` → deny plus a HIGH alert (approval fatigue).
-   - No approver here (headless engine) → `gate.default_on_timeout` immediately.
+   - No approver here (a headless engine that is not connected to a fleet server) → `gate.default_on_timeout` immediately.
    - Otherwise an approval is created and the desktop app shows the modal and an OS notification. The hook waits until an answer, the timeout (`gate.timeout_s`, monotonic clock, default deny), or the agent disconnecting (`abandoned`).
 
 Every decision is a `gate_decisions` row (decision, `would_decision`, decided by, rules, policies, latency) and, except quiet allows in observe mode, a `gate_decision` event. Human decisions are audited before they take effect.
 
-**Only the desktop UI can answer** (IPC `gate.respond`). The agent-facing API can submit actions but never answer them, and the headless CLI has no approve command.
+**Who can answer:** the desktop UI (IPC `gate.respond`), a verified chat callback, and the fleet console through a verdict signed with the tenant's key. All three end in `Gate.respond`, and the first one wins. The agent-facing API can submit actions but never answer them, and the headless CLI has no approve command. An approver can also ask a question: it appears on the held action and pauses its timeout once.
 
 ## Answering
 
@@ -86,7 +86,7 @@ spec:
 - **Policies are loaded only from the database.** Files in `policy.dir` are authored and linted there, then applied with the UI or `cortextrace policy apply`.
 - `dry_run` never blocks and records `would_decision`. Promote turns it into `enforce`.
 - Weakening a policy (leaving enforce mode, a less restrictive decision, removal) needs the admin role and a reason. Every change is audited.
-- Signing (`policy.require_signature`) comes with fleet distribution in M4.
+- Signing: with `policy.require_signature` (set and locked on managed devices) only policies from a signed fleet bundle are used. Policies made on the device stay stored but are marked "Not used", and creating, changing or removing policies on the device is refused. A policy that a newer bundle no longer contains is removed.
 
 CLI: `cortextrace policy lint <file>`, `cortextrace policy test <file> --event '<json>'`, `cortextrace policy apply <file> --comment …` (headless engine).
 
@@ -99,4 +99,4 @@ CLI: `cortextrace policy lint <file>`, `cortextrace policy test <file> --event '
 4. Its agent type is blocked for `kill.respawn_block_min` (15).
 5. Its process tree is terminated: SIGTERM, then SIGKILL after `kill.grace_s`; `taskkill /T /F` on Windows.
 
-Hook-only sessions are matched to process roots by agent type and working directory. When no process is found, the kill is gate-level only. Fleet kill comes in M4, quarantine of changes in M7.
+Hook-only sessions are matched to process roots by agent type and working directory. When no process is found, the kill is gate-level only. For many devices at once see Fleet kill in `docs/FLEET_SERVER.md`; to undo file changes see Rollback in `docs/WSG_ADVANCED_DETECTION.md`.

@@ -129,7 +129,7 @@ export function IncidentPage({ route, nav }: PageProps) {
         <div className="span-2" style={{ minWidth: 0 }}>
           <Tabs idPrefix="incident" label={t('incident.views')} active={tab} onChange={setTab} tabs={[{ id: 'chain', label: t('chain.title') }, { id: 'replay', label: t('replay.title') }, { id: 'timeline', label: t('incident.timeline') }]} />
           <div role="tabpanel" id="incident-panel" aria-labelledby={`incident-tab-${tab}`} tabIndex={0}>
-            {!sessionId ? <div className="state"><h4>{t('incident.no_session')}</h4></div> : eventsQ.error ? <StateView state={{ kind: 'error', message: eventsQ.error, support_id: supportId(eventsQ.error), onRetry: () => { void eventsQ.refetch(); } }}>{null}</StateView> : !eventsQ.data ? <Skeleton /> : tab === 'chain'
+            {!sessionId ? <div className="state"><p className="state-title">{t('incident.no_session')}</p></div> : eventsQ.error ? <StateView state={{ kind: 'error', message: eventsQ.error, support_id: supportId(eventsQ.error), onRetry: () => { void eventsQ.refetch(); } }}>{null}</StateView> : !eventsQ.data ? <Skeleton /> : tab === 'chain'
               ? <AttackChainView events={events as any} onOpenEvent={(eid) => nav('timeline', { event_id: eid })} title={`${t('chain.title')}: ${top.title}`} />
               : tab === 'replay' ? <ReplayPlayer events={events as any} onOpenEvent={(eid) => nav('timeline', { event_id: eid })} />
               : (

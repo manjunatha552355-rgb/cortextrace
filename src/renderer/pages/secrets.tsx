@@ -59,7 +59,7 @@ function RefsTab({ st, act }: { st: any; act: Act }) {
     <>
       <Card title={t('secrets.refs.title')} sub={t('secrets.refs.sub')} flush>
         {!st.refs.length ? <Empty title={t('secrets.refs.empty')}>{t('secrets.refs.empty_hint')}<p><button className="btn sm" onClick={() => void act(async () => undefined, t('cta.refreshed'))}>{t('cta.refresh')}</button></p></Empty> : (
-          <table className="table"><thead><tr><th>{t('secrets.col.name')}</th><th>{t('secrets.col.vault')}</th><th>{t('secrets.col.scope')}</th><th>{t('secrets.col.lifetime')}</th><th>{t('secrets.col.last_used')}</th><th>{t('secrets.col.uses')}</th><th /></tr></thead>
+          <table className="table"><thead><tr><th>{t('secrets.col.name')}</th><th>{t('secrets.col.vault')}</th><th>{t('secrets.col.scope')}</th><th>{t('secrets.col.lifetime')}</th><th>{t('secrets.col.last_used')}</th><th>{t('secrets.col.uses')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>{st.refs.map((r: any) => (
               <tr key={r.ref_id}>
                 <td><span className="mono">{r.ref_id}</span>{r.status === 'broken' && <> <span className="badge sev sev-HIGH">{t('secrets.broken')}</span></>}<div className="dim">{r.purpose}</div></td>
@@ -104,7 +104,7 @@ function TokensTab({ st, act, reason, setReason }: { st: any; act: Act; reason: 
     <>
       <Card title={t('secrets.tokens.title')} sub={t('secrets.tokens.sub')} right={<input className="input" style={{ width: 220 }} aria-label={t('confirm.reason')} placeholder={t('confirm.reason')} value={reason} onChange={(e) => setReason(e.target.value)} />} flush>
         {!st.tokens.length ? <Empty title={t('secrets.tokens.empty')}>{t('secrets.tokens.empty_hint')}<p><button className="btn sm" onClick={() => void act(async () => undefined, t('cta.refreshed'))}>{t('cta.refresh')}</button></p></Empty> : (
-          <table className="table"><thead><tr><th>{t('secrets.col.name')}</th><th>{t('secrets.col.agent')}</th><th>{t('secrets.col.fingerprint')}</th><th>{t('secrets.col.expires')}</th><th>{t('secrets.col.revocable')}</th><th /></tr></thead>
+          <table className="table"><thead><tr><th>{t('secrets.col.name')}</th><th>{t('secrets.col.agent')}</th><th>{t('secrets.col.fingerprint')}</th><th>{t('secrets.col.expires')}</th><th>{t('secrets.col.revocable')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>{st.tokens.map((k: any) => (
               <tr key={k.token_id}><td className="mono">{k.ref_id}</td><td><AgentChip type={k.agent_type} /></td><td className="mono">{k.fingerprint}</td><td><Countdown until={k.expires_at} /></td>
                 <td>{k.revocable ? t('secrets.revocable') : <span title={t('secrets.lease_only_hint')}>{t('secrets.lease_only')}</span>}</td>
@@ -145,7 +145,7 @@ function VaultsTab({ st, act }: { st: any; act: Act }) {
     <>
       {confirm.dialog}<Card title={t('secrets.vaults.title')} flush>
         {!st.vaults.length ? <Empty title={t('secrets.vaults.empty')}>{t('secrets.vaults.empty_hint')}<p><button className="btn sm" onClick={() => void act(async () => undefined, t('cta.refreshed'))}>{t('cta.refresh')}</button></p></Empty> : (
-          <table className="table"><thead><tr><th>{t('secrets.col.name')}</th><th>{t('secrets.col.status')}</th><th>{t('secrets.col.last_ok')}</th><th /></tr></thead>
+          <table className="table"><thead><tr><th>{t('secrets.col.name')}</th><th>{t('secrets.col.status')}</th><th>{t('secrets.col.last_ok')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>{st.vaults.map((v: any) => {
               const r = tests[v.vault_id];
               return (
@@ -187,7 +187,7 @@ function FindingsTab({ st, act }: { st: any; act: Act }) {
   return (
     <Card title={t('secrets.findings.title')} sub={t('secrets.findings.sub')} right={<button className="btn sm" onClick={() => void act(() => invoke('broker.scan'), t('secrets.scanned'))}>{t('secrets.scan_now')}</button>} flush>
       {!st.findings.length ? <Empty title={t('secrets.findings.empty')}>{t('secrets.findings.empty_hint')}<p><button className="btn sm" onClick={() => void act(async () => undefined, t('cta.refreshed'))}>{t('cta.refresh')}</button></p></Empty> : (
-        <table className="table"><thead><tr><th>{t('secrets.col.where')}</th><th>{t('secrets.col.name')}</th><th>{t('secrets.col.type')}</th><th>{t('secrets.col.fingerprint')}</th><th /></tr></thead>
+        <table className="table"><thead><tr><th>{t('secrets.col.where')}</th><th>{t('secrets.col.name')}</th><th>{t('secrets.col.type')}</th><th>{t('secrets.col.fingerprint')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
           <tbody>{st.findings.map((f: any) => (
             <tr key={f.finding_id}><td className="mono">{f.location}</td><td className="mono">{f.name}</td><td>{f.key_type}</td><td className="mono">{f.fingerprint}</td>
               <td style={{ textAlign: 'right' }}>{f.status === 'migrated' ? <span className="dim">{t('secrets.migrated', { ref: f.ref_id ?? '' })}</span> : <>

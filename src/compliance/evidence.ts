@@ -139,7 +139,7 @@ export const CHECKS: Record<EvidenceId, Check> = {
 
   'policies.signed': ({ engine }) => {
     const c = engine.cfg();
-    const v = one(engine.store.db, 'SELECT COUNT(*) n, SUM(signature IS NOT NULL) s FROM gate_policy_versions');
+    const v = one(engine.store.db, 'SELECT COUNT(*) n, SUM(v.signature IS NOT NULL) s FROM gate_policies h JOIN gate_policy_versions v ON v.policy_id = h.policy_id AND v.version = h.current_version WHERE h.deleted = 0');
     const verified = engine.policies.integrityProblems.length === 0;
     const metrics = { versions: num(v.n), signed_versions: num(v.s), integrity_checked: true, integrity_ok: verified, require_signature: c.policy.require_signature };
     if (!verified) return res('gap', 'A stored policy version failed its SHA-256 integrity check.', metrics);

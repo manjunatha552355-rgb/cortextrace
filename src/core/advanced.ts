@@ -7,7 +7,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { HttpError, type Engine } from './engine.ts';
 import type { AgentEvent, Detection, Severity, RiskDimension, Classification, EventInput } from './schema.ts';
 import { SYSTEM_CHANGE } from './config.ts';
@@ -266,6 +266,13 @@ export class Advanced {
     this.canaries.retire();
     this.eng.appendAudit({ actor: ctx.actor, action: 'canary.retired', category: 'protection', target: this.eng.deviceId, reason: ctx.reason ?? null });
     return true;
+  }
+
+  /** Callback that reached this device through the control socket or the fleet server; the shared secret is provisioned in canary-callback.secret. */
+  relayedCanaryCallback(ts: string, body: string, signature: string) {
+    const f = join(this.eng.dataDir, 'canary-callback.secret');
+    if (!existsSync(f)) throw new HttpError(409, 'no callback secret is provisioned (canary-callback.secret)', 'no_secret');
+    return this.canaryCallback(Buffer.from(readFileSync(f, 'utf8').trim()), ts, body, signature);
   }
 
   /** Callback from a canary service, signed with the shared HMAC secret. Returns whether it matched a canary. */

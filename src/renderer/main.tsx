@@ -4,6 +4,7 @@ import { checkDocument, showFullTextOnHover } from './ui/a11y.ts';
 import './ui/tokens.css';
 import './ui/components.css';
 import './ui/screens.css';
+import './ui/evidence.css';
 import './styles.css';
 
 createRoot(document.getElementById('root')!).render(<App />);

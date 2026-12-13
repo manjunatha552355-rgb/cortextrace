@@ -19,6 +19,10 @@ export class PolicyStore {
   private store: Store;
   private active: GatePolicy[] = [];
   integrityProblems: string[] = [];
+  /** managed devices (item 2): only versions that came in a signed fleet bundle are loaded */
+  requireSigned = false;
+  /** policies left out for that reason */
+  unsigned: string[] = [];
   onIntegrityProblem: ((msg: string) => void) | null = null;
 
   constructor(store: Store) {
@@ -32,9 +36,11 @@ export class PolicyStore {
     const out: GatePolicy[] = [];
     const problems: string[] = [];
     const heads = this.store.db.prepare('SELECT * FROM gate_policies WHERE deleted = 0').all() as Row[];
+    this.unsigned = [];
     for (const h of heads) {
       // Newest version that passes its integrity check: an invalid or tampered version never replaces the last good one.
       const versions = this.store.db.prepare('SELECT * FROM gate_policy_versions WHERE policy_id = ? AND version <= ? ORDER BY version DESC').all(h.policy_id, h.current_version) as Row[];
+      if (this.requireSigned && !versions[0]?.signature) { this.unsigned.push(h.policy_id); continue; }
       for (const v of versions) {
         if (yamlSha256(v.yaml) !== v.sha256) { problems.push(`${h.policy_id} v${v.version}: stored YAML does not match its SHA-256 (modified outside Cortextrace); not loaded`); continue; }
         const parsed = parsePolicies(v.yaml);
@@ -110,7 +116,7 @@ export class PolicyStore {
   }
 
   /** Stores each document as a new version. Caller has linted, checked weakenings and will audit. */
-  save(policies: GatePolicy[], yamlFor: (p: GatePolicy) => string, comment: string, author: string): { policy_id: string; version: number }[] {
+  save(policies: GatePolicy[], yamlFor: (p: GatePolicy) => string, comment: string, author: string, signature: string | null = null): { policy_id: string; version: number }[] {
     const now = Date.now();
     const out: { policy_id: string; version: number }[] = [];
     this.store.tx(() => {
@@ -120,8 +126,8 @@ export class PolicyStore {
         const max = Number((this.store.db.prepare('SELECT MAX(version) v FROM gate_policy_versions WHERE policy_id = ?').get(id) as Row).v ?? 0);
         const version = max + 1;
         const text = yamlFor(p);
-        this.store.db.prepare('INSERT INTO gate_policy_versions (policy_id,version,yaml,sha256,mode,change_comment,author,created_at) VALUES (?,?,?,?,?,?,?,?)')
-          .run(id, version, text, yamlSha256(text), p.spec.mode, comment, author, now);
+        this.store.db.prepare('INSERT INTO gate_policy_versions (policy_id,version,yaml,sha256,mode,change_comment,author,created_at,signature) VALUES (?,?,?,?,?,?,?,?,?)')
+          .run(id, version, text, yamlSha256(text), p.spec.mode, comment, author, now, signature);
         if (head) this.store.db.prepare('UPDATE gate_policies SET name = ?, current_version = ?, deleted = 0, updated_at = ?, updated_by = ? WHERE policy_id = ?').run(p.metadata.name, version, now, author, id);
         else this.store.db.prepare('INSERT INTO gate_policies (policy_id,name,current_version,deleted,created_at,updated_at,updated_by) VALUES (?,?,?,0,?,?,?)').run(id, p.metadata.name, version, now, now, author);
         out.push({ policy_id: id, version });

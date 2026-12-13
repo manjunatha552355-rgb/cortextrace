@@ -1,9 +1,12 @@
 // Audit read/verify/export (item 28 server copy) and the approvals inbox (item 3 on the server).
-import { createHash, randomBytes, sign } from 'node:crypto';
+import { createHash, createHmac, randomBytes, sign, timingSafeEqual } from 'node:crypto';
 import { GENESIS_HASH, type AuditEntry } from '../../src/core/schema.ts';
 import { entryHash } from '../../src/storage/audit.ts';
 import { signEnvelopeWith } from '../../src/fleet/envelope.ts';
-import { ApiError, notFound, reply, type Ctx, type Handler, type Principal } from '../app.ts';
+import { refuse } from './governance.ts';
+import { signatureOk } from './consent.ts';
+import { CALLBACK_TYPES } from '../../src/contracts/fleet.ts';
+import { ApiError, deviceVisibility, notFound, reply, type Ctx, type Handler, type Principal } from '../app.ts';
 import type { Tenancy } from '../tenancy.ts';
 import type { Q } from '../db.ts';
 import { touchDevice } from './devices.ts';
@@ -12,11 +15,14 @@ import type { Severity } from '../../src/core/schema.ts';
 import { approverMetrics, approverTiers, approversAt, escalationSchedule, levelAt, matchesApprover } from '../../src/gate/tiers.ts';
 
 // ---------- audit ----------
-export async function verifyChain(q: Q) {
-  const rows = await q<{ entry: AuditEntry }>('SELECT entry FROM audit_log ORDER BY seq');
+/** The tenant's own chain, or with `deviceId` the copy of the chain that device shipped. */
+export async function verifyChain(q: Q, deviceId?: string) {
+  const rows = deviceId ? await q<{ entry: AuditEntry }>('SELECT entry FROM device_audit WHERE device_id = $1 ORDER BY seq', [deviceId]) : await q<{ entry: AuditEntry }>('SELECT entry FROM audit_log ORDER BY seq');
   const problems: { code: string; seq: number | null; message: string }[] = [];
-  let prev = GENESIS_HASH;
-  let expect = 1;
+  // a device enrolled after its own retention cut ships from the cut on: its copy starts there
+  const first = deviceId ? rows[0]?.entry : undefined;
+  let prev: string = first?.prev_hash ?? GENESIS_HASH;
+  let expect = first?.seq ?? 1;
   for (const { entry: e } of rows) {
     if (e.seq !== expect) { problems.push({ code: 'chain_gap', seq: e.seq, message: `expected seq ${expect}` }); expect = e.seq; }
     if (e.prev_hash !== prev) problems.push({ code: 'prev_hash_mismatch', seq: e.seq, message: 'entry does not continue the previous hash' });
@@ -27,17 +33,86 @@ export async function verifyChain(q: Q) {
   return { ok: problems.length === 0, checked: rows.length, head_seq: rows.at(-1)?.entry.seq ?? 0, head_hash: prev, first_bad_seq: problems[0]?.seq ?? null, problems: problems.slice(0, 100) };
 }
 
+/** 404 unless this device has shipped a chain and the caller may see the device. */
+async function shippedChain(ctx: Ctx, deviceId: string) {
+  const p: unknown[] = [deviceId];
+  const vis = deviceVisibility(ctx.principal, p, 'd');
+  if (!(await ctx.q(`SELECT 1 FROM device_audit a JOIN devices d USING (tenant_id, device_id) WHERE a.device_id = $1 AND ${vis} LIMIT 1`, p)).length) throw notFound('no audit chain has been shipped for this device');
+}
+async function deviceAudit(ctx: Ctx, f: Record<string, any>) {
+  await shippedChain(ctx, f.device);
+  const p: unknown[] = [f.device];
+  const w = ['device_id = $1'];
+  const add = (sql: string, v: unknown) => { p.push(v); w.push(sql.replace('?', `$${p.length}`)); };
+  if (f.actor) add(`entry->'actor'->>'id' = ?`, f.actor);
+  for (const k of ['action', 'category', 'subject'] as const) if (f[k]) add(`entry->>'${k}' = ?`, f[k]);
+  if (f.cursor) { if (!/^\d{1,15}$/.test(f.cursor)) throw new ApiError(400, 'bad_request', 'invalid cursor'); add('seq < ?', Number(f.cursor)); }
+  const limit = f.limit ?? 100;
+  p.push(limit + 1);
+  const rows = await ctx.q<{ entry: AuditEntry }>(`SELECT entry FROM device_audit WHERE ${w.join(' AND ')} ORDER BY seq DESC LIMIT $${p.length}`, p);
+  return { items: rows.slice(0, limit).map((r) => r.entry), next_cursor: rows.length > limit ? String(rows[limit - 1]!.entry.seq) : null };
+}
+
 export function auditHandlers(d: { tenancy: Tenancy }): Record<string, Handler> {
   return {
+    /**
+     * Item 28: the device's own chain arrives in segments. Each must be intact, signed by the governance key the device
+     * pinned, and continue the copy held here, so history edited or cut on the device is noticed. Entries the server already
+     * has are compared, not stored again (a device that lost its cursor ships from the start).
+     */
+    async shipAuditSegment(ctx) {
+      const p = ctx.principal as Extract<Principal, { kind: 'device' }>;
+      const b = ctx.body as { prev_hash: string; entries: AuditEntry[]; head_signature: string };
+      await touchDevice(ctx.q, p.device_id, ctx.app.now());
+      const pem = (await ctx.q<{ governance_key_pem: string | null }>('SELECT governance_key_pem FROM devices WHERE device_id = $1', [p.device_id]))[0]?.governance_key_pem;
+      if (!pem) return refuse(ctx, 409, 'conflict', 'this device has not pinned a governance key yet; register it first');
+      const flag = `device_audit_broken:${p.device_id}`;
+      const first = b.entries[0]!, last = b.entries.at(-1)!;
+      const reject = async (why: string, message: string, status = 409) => {
+        // the device retries on every poll: one audit entry and one alert per kind of failure
+        if ((await ctx.store.kvGet(flag)) !== why) {
+          await ctx.store.kvSet(flag, why);
+          await ctx.audit({ actor: { type: 'device', id: p.device_id, role: null, via: 'fleet' }, action: 'device.audit_rejected', category: 'protection', target: p.device_id, subject: p.device_id, after: { reason: why, first_seq: first.seq, last_seq: last.seq, severity: 'CRITICAL' } });
+          ctx.app.alert({ severity: 'CRITICAL', title: 'Device audit log does not continue the server copy', detail: `${p.device_id}: ${message}`, tenant_id: p.tenant_id });
+        }
+        return refuse(ctx, status, status === 403 ? 'forbidden' : 'conflict', message);
+      };
+      if (!signatureOk(`${last.seq}:${last.hash}`, b.head_signature, pem)) return reject('signature_invalid', 'the segment signature does not verify against the key this device pinned', 403);
+      let prev = b.prev_hash, seq = first.seq;
+      for (const e of b.entries) {
+        const { hash, ...body } = e;
+        if (e.seq !== seq || e.prev_hash !== prev || entryHash(body) !== hash) return reject('segment_invalid', `entry ${e.seq} does not link to the one before it`);
+        prev = hash; seq++;
+      }
+      const head = (await ctx.q<{ seq: number; hash: string }>('SELECT seq, hash FROM device_audit WHERE device_id = $1 ORDER BY seq DESC LIMIT 1', [p.device_id]))[0];
+      const headSeq = head ? Number(head.seq) : 0;
+      if (!head) {
+        if (first.seq === 1 && b.prev_hash !== GENESIS_HASH) return reject('segment_invalid', 'the first entry does not start a chain');
+        await ctx.audit({ actor: { type: 'device', id: p.device_id, role: null, via: 'fleet' }, action: 'device.audit_started', category: 'protection', target: p.device_id, subject: p.device_id, after: { from_seq: first.seq } });
+      } else if (first.seq > headSeq) {
+        if (first.seq !== headSeq + 1) return reject('gap', `the server has entries up to ${headSeq}; this segment starts at ${first.seq}`);
+        if (b.prev_hash !== head.hash) return reject('history_changed', `entry ${headSeq} on the device is not the one it shipped earlier`);
+      } else {
+        const sent = new Map(b.entries.map((e) => [e.seq, e.hash]));
+        for (const r of await ctx.q<{ seq: number; hash: string }>('SELECT seq, hash FROM device_audit WHERE device_id = $1 AND seq BETWEEN $2 AND $3 ORDER BY seq', [p.device_id, first.seq, last.seq]))
+          if (sent.get(Number(r.seq)) !== r.hash) return reject('history_changed', `entry ${Number(r.seq)} on the device is not the one it shipped earlier`);
+      }
+      const fresh = b.entries.filter((e) => e.seq > headSeq);
+      if (fresh.length) await ctx.q(`INSERT INTO device_audit (device_id, seq, ts, entry, hash, received_at) SELECT $1, (e->>'seq')::bigint, (e->>'ts')::bigint, e, e->>'hash', $3 FROM jsonb_array_elements($2::jsonb) e`, [p.device_id, JSON.stringify(fresh), ctx.app.now()]);
+      if (await ctx.store.kvGet(flag)) await ctx.store.kvSet(flag, '');
+      return { acknowledged_seq: Math.max(headSeq, last.seq), head_hash: last.seq > headSeq ? last.hash : head!.hash };
+    },
     async listAudit(ctx) {
       const q = ctx.query;
-      const r = await ctx.store.listAudit({ actor: q.actor, action: q.action, category: q.category, subject: q.device ?? q.subject, cursor: q.cursor ? Number(q.cursor) : undefined, limit: q.limit ?? 100 });
+      if (q.device) return deviceAudit(ctx, q);
+      const r = await ctx.store.listAudit({ actor: q.actor, action: q.action, category: q.category, subject: q.subject, cursor: q.cursor ? Number(q.cursor) : undefined, limit: q.limit ?? 100 });
       return { items: r.entries, next_cursor: r.next_cursor == null ? null : String(r.next_cursor) };
     },
     async verifyAudit(ctx) {
-      if (ctx.body.device_id) throw notFound('no audit chain has been shipped for this device');
-      const r = await verifyChain(ctx.q);
-      await ctx.audit({ action: 'audit.verified', category: 'system', target: 'server', after: { ok: r.ok, checked: r.checked } });
+      const device = ctx.body.device_id as string | null;
+      if (device) await shippedChain(ctx, device);
+      const r = await verifyChain(ctx.q, device ?? undefined);
+      await ctx.audit({ action: 'audit.verified', category: 'system', target: device ?? 'server', after: { ok: r.ok, checked: r.checked } });
       return r;
     },
     async exportAudit(ctx) {
@@ -58,6 +133,12 @@ export function auditHandlers(d: { tenancy: Tenancy }): Record<string, Handler> 
 // ---------- approvals ----------
 const SEV_RANK = ['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 export const APPROVAL_PAUSE_MS = 10 * 60_000;
+// ---------- provider callbacks, relayed to the device that holds the provider's secret ----------
+const CALLBACK_TTL_MS = 5 * 60_000; // the replay window of every provider signature
+const CALLBACK_MAX_BYTES = 256 * 1024, CALLBACK_QUEUE = 100;
+/** what the device needs to check the signature; nothing else of the request is kept */
+const CALLBACK_HEADERS = ['content-type', 'authorization', 'x-slack-signature', 'x-slack-request-timestamp', 'x-hub-signature', 'x-cortextrace-signature', 'x-cortextrace-timestamp'];
+const callbackKey = (ctx: Ctx, tenant: string, device: string) => createHmac('sha256', ctx.app.services.callbackSecret).update(`${tenant}|${device}`).digest('hex');
 
 /** Routing for one approval (item 3): tiers from the first approvers and the tenant's config, the level reached on un-paused time, who may decide now. */
 export function routing(r: Record<string, any>, cfg: Config['approvals'], now: number) {
@@ -145,6 +226,61 @@ export function approvalHandlers(d: { tenancy: Tenancy }): Record<string, Handle
       if (row.device_id !== p.device_id) throw new ApiError(409, 'conflict', 'approval id belongs to another device');
       ctx.afterCommit(() => ctx.app.services.publish?.(p.tenant_id, 'approvals', { approval_id: b.approval_id, device_id: p.device_id, severity: b.severity, status: 'pending' }));
       return reply(202, approvalView(row, now, (await ctx.store.getSettings()).approvals));
+    },
+    async syncApproval(ctx) {
+      const p = ctx.principal as Extract<Principal, { kind: 'device' }>;
+      const row = (await ctx.q('SELECT * FROM approvals WHERE approval_id = $1 AND device_id = $2 FOR UPDATE', [ctx.params.id, p.device_id]))[0];
+      if (!row) throw notFound('approval not found');
+      const b = ctx.body, now = ctx.app.now();
+      let changed = false;
+      if (row.status === 'pending') {
+        const asked = row.asked_info as { question: string; asked_by: string; at: number; answer: string | null }[];
+        const waiting = asked.length > 0 && asked.every((q) => q.answer === null);
+        const next = asked.map((q) => ({ ...q, answer: q.answer ?? b.answers.find((x: { at: number }) => x.at === q.at)?.answer ?? null }));
+        if (next.some((q, i) => q.answer !== asked[i]!.answer)) {
+          // the first answer ends the pause early, as it does on the device
+          const left = waiting ? Math.max(0, APPROVAL_PAUSE_MS - (now - asked[0]!.at)) : 0;
+          await ctx.q('UPDATE approvals SET asked_info = $2, expires_at = expires_at - $3, paused_ms = paused_ms - $3 WHERE approval_id = $1', [row.approval_id, JSON.stringify(next), left]);
+          changed = true;
+        }
+        if (b.status !== 'pending') {
+          await ctx.q('UPDATE approvals SET status = $2, approver = $3, channel = $4, reason = $5, decided_at = $6 WHERE approval_id = $1', [row.approval_id, b.status, b.approver, b.channel, b.reason, now]);
+          await ctx.audit({ action: `approval.${b.status}`, category: 'protection', target: row.approval_id, subject: p.device_id, reason: b.reason, after: { on_device: true, approver: b.approver, channel: b.channel, severity: row.severity } });
+          changed = true;
+        }
+      } else if (b.status !== 'pending' && b.status !== row.status) {
+        // someone on the device (or its timeout) was first: the console's decision never took effect there
+        await ctx.audit({ action: 'approval.verdict_not_applied', category: 'protection', target: row.approval_id, subject: p.device_id, after: { server: row.status, device: b.status, approver: b.approver, channel: b.channel } });
+      }
+      const r = changed ? (await ctx.q('SELECT * FROM approvals WHERE approval_id = $1', [row.approval_id]))[0]! : row;
+      if (changed) ctx.afterCommit(() => ctx.app.services.publish?.(p.tenant_id, 'approvals', { approval_id: r.approval_id, device_id: p.device_id, severity: r.severity, status: r.status }));
+      return approvalView(r, now, (await ctx.store.getSettings()).approvals);
+    },
+    async getDeviceCallbacks(ctx) {
+      const p = ctx.principal as Extract<Principal, { kind: 'device' }>;
+      const rows = await ctx.q(`SELECT seq, envelope FROM device_messages WHERE device_id = $1 AND kind = 'callback' AND seq > $2 AND expires_at > $3 ORDER BY seq LIMIT ${CALLBACK_QUEUE}`, [p.device_id, ctx.query.after, ctx.app.now()]);
+      const open = await ctx.q(`SELECT approval_id, asked_info FROM approvals WHERE device_id = $1 AND status = 'pending' AND expires_at > $2 AND asked_info <> '[]'::jsonb LIMIT 200`, [p.device_id, ctx.app.now()]);
+      const questions = open.flatMap((r) => (r.asked_info as { question: string; asked_by: string; at: number; answer: string | null }[]).filter((x) => x.answer === null).map((x) => ({ approval_id: r.approval_id, question: x.question, asked_by: x.asked_by, at: x.at })));
+      const qs = new URLSearchParams({ tenant: p.tenant_id, device: p.device_id, key: callbackKey(ctx, p.tenant_id, p.device_id) });
+      return { url: `${new URL(ctx.app.config.public_url).origin}/v2/integrations/{type}/callback?${qs}`, items: rows.map((r) => ({ ...r.envelope, seq: Number(r.seq) })), questions };
+    },
+    async integrationCallback(ctx) {
+      ctx.app.rateLimit(`callback:${ctx.req.remote}`, 600);
+      const { tenant, device, key, channel } = ctx.query;
+      // the key is checked before anything is read or written: without it this route cannot be used to reach a device
+      if (!(CALLBACK_TYPES as readonly string[]).includes(ctx.params.type!) || !timingSafeEqual(createHash('sha256').update(key).digest(), createHash('sha256').update(callbackKey(ctx, tenant, device)).digest())) throw notFound('no such callback');
+      ctx.app.rateLimit(`callback:${device}`, 120);
+      if (ctx.req.body.length > CALLBACK_MAX_BYTES) throw new ApiError(413, 'payload_too_large', 'callback body too large');
+      const now = ctx.app.now();
+      const headers = Object.fromEntries(CALLBACK_HEADERS.flatMap((h) => { const v = ctx.req.headers[h]; return typeof v === 'string' ? [[h, v.slice(0, 8192)]] : []; }));
+      const msg = { type: ctx.params.type, channel_id: channel ?? null, headers, body_b64: Buffer.from(ctx.req.body).toString('base64'), received_at: now };
+      await ctx.tx(tenant, async (q) => {
+        const ok = (await q<{ n: number }>(`SELECT (SELECT count(*) FROM device_messages m WHERE m.device_id = d.device_id AND m.kind = 'callback' AND m.expires_at > $2)::int AS n FROM devices d WHERE d.device_id = $1 AND d.status = 'active'`, [device, now]))[0];
+        if (!ok) throw notFound('no such callback');
+        if (ok.n >= CALLBACK_QUEUE) throw new ApiError(429, 'rate_limited', 'too many callbacks waiting for this device');
+        await q(`INSERT INTO device_messages (device_id, kind, ref_id, envelope, created_at, expires_at) VALUES ($1,'callback',$2,$3,$4,$5)`, [device, randomBytes(8).toString('hex'), JSON.stringify(msg), now, now + CALLBACK_TTL_MS]);
+      });
+      return {};
     },
     async listApprovals(ctx) {
       const q = ctx.query;

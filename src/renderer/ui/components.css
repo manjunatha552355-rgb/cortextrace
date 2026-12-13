@@ -30,7 +30,7 @@ pre.mono { white-space: break-spaces; overflow-wrap: anywhere; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
 .card-h { display: flex; align-items: center; gap: 8px; padding: 12px 14px 0; }
-.card-h h3 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: -0.005em; }
+.card-h :is(h2, h3) { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: -0.005em; }
 .card-h .sub { color: var(--text-3); font-size: 12px; }
 .card-h .right { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; align-items: center; min-width: min-content; }
 .card-b { padding: 12px 14px 14px; }
@@ -103,7 +103,7 @@ textarea.input { height: auto; padding: 8px; font-family: var(--mono); font-size
 .vhead { display: grid; gap: 12px; padding: 7px 12px; color: var(--text-3); font-size: 11.5px; font-weight: 560; border-bottom: 1px solid var(--border); }
 
 .empty { padding: 36px 20px; text-align: center; color: var(--text-3); }
-.empty h4 { color: var(--text-2); margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.empty .state-title { color: var(--text-2); margin: 0 0 4px; font-size: 13px; font-weight: 600; }
 
 /* ---------- drawer ---------- */
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.18); z-index: 20; animation: fade 160ms ease; }
@@ -125,7 +125,7 @@ textarea.input { height: auto; padding: 8px; font-family: var(--mono); font-size
 pre.json { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow: auto; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; margin: 0; max-height: 420px; white-space: pre-wrap; word-break: break-word; }
 .section-title { font-size: 12px; font-weight: 600; color: var(--text-2); margin: 16px 0 8px; }
 
-.risk-meter { display: flex; align-items: center; gap: 8px; }
+.risk-meter { position: relative; display: flex; align-items: center; gap: 8px; }
 .risk-meter .track { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; min-width: 50px; }
 .risk-meter .bar { display: block; height: 100%; border-radius: 3px; }
 .switch { position: relative; width: 32px; height: 18px; border-radius: 9px; background: var(--axis); border: 0; flex: none; transition: background-color 150ms ease; cursor: default; }
@@ -145,3 +145,6 @@ pre.json { background: var(--surface-2); border: 1px solid var(--border); border
 /* severity icon + label, screen-reader-only text */
 .sev-label { display: inline-flex; align-items: center; gap: 5px; font-weight: var(--weight-medium); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+/* groups controls only so that they can be switched off together */
+fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }

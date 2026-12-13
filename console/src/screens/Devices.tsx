@@ -17,8 +17,9 @@ import type { AgentEvent, AuditEntry, Command, Device, Page, QueryResponse, Seve
 import { ConfirmDialog } from '../components/ConfirmDialog.tsx';
 import { CopyButton, FailureNotice, Field, Modal, PageHeader, Pill, StateView, TabPanel, Tabs, Time, failureState, Skeleton } from '../components/common.tsx';
 import { DataList, type Col } from '../components/DataList.tsx';
-import { auditCols } from './Audit.tsx';
+import { auditCols, useChainCheck } from './Audit.tsx';
 import { isDeviceHistory, touchesDevice } from '../vm/audit.ts';
+import { ApiFailure } from '../vm/errors.ts';
 import { eventCols } from './Events.tsx';
 import { HealthTab, NetworkTab, ProcessesTab, SENSOR_TABS, SensorPanel, SoftwareTab } from './DeviceEndpoint.tsx';
 
@@ -105,6 +106,26 @@ function SeverityBuckets({ id }: { id: string }) {
   return <div className="sev-tiles">{SEV_ORDER.map((s) => <div key={s} className="sev-tile"><span className="num big">{q.data?.[s] ?? 0}</span><SeverityLabel s={s} /></div>)}</div>;
 }
 
+/** The log the device itself keeps, as shipped to the server (items 28, 81). A device that never shipped one shows the empty state. */
+function DeviceChain({ id }: { id: string }) {
+  const check = useChainCheck(id);
+  const load = async (cursor: string | null): Promise<Page<AuditEntry>> => {
+    try { return await pageOf<AuditEntry>('/v2/audit', { device: id, limit: 100 })(cursor); }
+    catch (e) { if (e instanceof ApiFailure && e.status === 404) return { items: [], next_cursor: null }; throw e; }
+  };
+  return (
+    <section>
+      <h2 className="section-title">{ct('device.chain.title')}</h2>
+      <p className="muted">{ct('device.chain.note')}</p>
+      <div className="actions-bar">{check.button}</div>
+      {check.status}
+      <FailureNotice error={check.error} />
+      <DataList<AuditEntry> name="device-chain" label={ct('device.chain.title')} columns={auditCols()} getKey={(e) => `${e.seq}:${e.hash}`} role="auditor" deps={[id]} load={load}
+        empty={{ title: ct('device.chain.empty'), cta: { label: ct('nav.audit'), onClick: () => navigate('/audit') } }} />
+    </section>
+  );
+}
+
 export function DeviceDetail({ id }: { id: string }) {
   const { me } = useApp();
   const loc = useLocation();
@@ -167,7 +188,7 @@ export function DeviceDetail({ id }: { id: string }) {
         )}
         {(tab === 'history' || tab === 'audit') && (
           <>
-            {tab === 'history' && <p className="muted">{ct('device.history.note')}</p>}
+            {tab === 'history' ? <p className="muted">{ct('device.history.note')}</p> : <><DeviceChain id={d.device_id} /><h2 className="section-title">{ct('device.audit.server')}</h2></>}
             <DataList<AuditEntry> name={`audit-${tab}-${d.device_id}`} label={ct(`tabs.${tab}` as ConsoleKey)} columns={auditCols()} getKey={(e) => `${e.seq}:${e.hash}`} role="auditor" deps={[d.device_id, tab]}
               load={pageOf<AuditEntry>('/v2/audit', { limit: 100 })}
               transform={(rows) => rows.filter((r) => (tab === 'history' ? isDeviceHistory(r, d.device_id) : touchesDevice(r, d.device_id)))}

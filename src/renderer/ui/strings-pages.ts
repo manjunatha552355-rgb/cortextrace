@@ -236,6 +236,7 @@ export const PAGE_STRINGS = {
   'pg.gate.decided_by': 'Decided by',
   'pg.gate.latency': 'Latency',
   'pg.gate.loaded_from_the_database_only': 'loaded from the database only · author files in',
+  'pg.gate.managed_policies': 'Managed by your organisation: policies come from the fleet server and are changed there. You can still read and test them here.', 'pg.gate.not_used_unsigned': 'Not used: not signed by your organisation',
   'pg.gate.gate_policies': 'Gate policies',
   'pg.gate.write_one_below_test_it': 'Write one below, test it against a past action, save it in dry run, then promote it to enforce.',
   'pg.gate.no_gate_policies_yet': 'No gate policies yet',

@@ -136,6 +136,11 @@ export class AuditLog {
     return { entries, next_cursor: rows.length > limit ? entries.at(-1)!.seq : null };
   }
 
+  /** Entries after `seq`, oldest first (shipping to the fleet server, item 28). */
+  since(seq: number, limit: number): AuditEntry[] {
+    return (this.store.db.prepare('SELECT * FROM audit_log WHERE seq > ? ORDER BY seq LIMIT ?').all(seq, limit) as Row[]).map(toEntry);
+  }
+
   get(seq: number): AuditEntry | null {
     const r = this.store.db.prepare('SELECT * FROM audit_log WHERE seq = ?').get(seq) as Row | undefined;
     return r ? toEntry(r) : null;

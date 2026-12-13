@@ -3,7 +3,7 @@ import type { PageProps } from '../App.tsx';
 import type { AuditEntry, VerifyResult } from '../../core/schema.ts';
 import { invoke, useQuery, fmtDateTime, fmtAgo } from '../lib.ts';
 import { useUrlChoice, useUrlParam } from '../ui/use-url-param.ts';
-import { Card, Drawer, Empty, ipcMessage, t } from '../ui.tsx';
+import { openRow, Card, Drawer, Empty, ipcMessage, t } from '../ui.tsx';
 
 const CATEGORIES = ['consent', 'policy', 'protection', 'privilege', 'identity', 'data_lifecycle', 'system'] as const;
 const CATEGORY_LABEL: Record<string, string> = {
@@ -108,7 +108,7 @@ export function AuditPage({ route, nav }: PageProps) {
                   <thead><tr><th>#</th><th>{t('pg.audit.time')}</th><th>{t('pg.audit.actor')}</th><th>{t('pg.audit.action')}</th><th>{t('pg.audit.category')}</th><th>{t('pg.audit.target')}</th><th>{t('pg.audit.reason')}</th></tr></thead>
                   <tbody>
                     {entries.map((e) => (
-                      <tr key={e.seq} className="clickable" tabIndex={0} aria-selected={selected?.seq === e.seq} onClick={() => setSelected(e)} onKeyDown={(k) => { if (k.key === 'Enter') setSelected(e); }}>
+                      <tr key={e.seq} aria-selected={selected?.seq === e.seq} {...openRow(() => setSelected(e))}>
                         <td className="mono dim">{e.seq}</td>
                         <td data-volatile="time" title={new Date(e.ts).toISOString()}>{fmtDateTime(e.ts)}</td>
                         <td>{e.actor.id}<span className="dim"> · {e.actor.type}{e.actor.via !== 'engine' ? `/${e.actor.via}` : ''}</span></td>

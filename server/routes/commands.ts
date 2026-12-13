@@ -149,7 +149,7 @@ export function commandHandlers(): Record<string, Handler> {
       const now = ctx.app.now();
       await touchDevice(ctx.q, p.device_id, now);
       // commands stay until this device reports a terminal result; verdicts until they expire (the device dedupes by id)
-      const rows = await ctx.q(`SELECT m.envelope FROM device_messages m WHERE m.device_id = $1 AND m.created_at <= $2 AND m.expires_at > $2
+      const rows = await ctx.q(`SELECT m.envelope FROM device_messages m WHERE m.device_id = $1 AND m.kind <> 'callback' AND m.created_at <= $2 AND m.expires_at > $2
         AND NOT (m.kind = 'command' AND EXISTS (SELECT 1 FROM command_results r WHERE r.command_id = m.ref_id AND r.device_id = m.device_id AND r.status IN ('applied','failed','rejected','expired')))
         ORDER BY m.seq LIMIT 100`, [p.device_id, now]);
       return { commands: rows.map((r) => r.envelope) };

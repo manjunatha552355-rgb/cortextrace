@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, fmtDuration, fmtTimeMs, fmtNum, TYPE_LABEL, DIM_LABEL, agentName, seriesColor, type EventRow } from '../lib.ts';
 import { useUrlChoice, useUrlParam } from '../ui/use-url-param.ts';
-import { Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t, queryGate } from '../ui.tsx';
+import { openRow, Card, Stat, SevBadge, RiskMeter, AgentChip, Drawer, Empty, SearchInput, Segmented, Switch, EventInspector, mutate, AttackChainView, ReplayPlayer, Skeleton, t, queryGate } from '../ui.tsx';
 import { KillControls } from './gate.tsx';
 import { SessionExtras } from './advanced.tsx';
 import type { Detection } from '../../core/schema.ts';
@@ -38,7 +38,7 @@ export function AgentsPage({ nav }: PageProps) {
             <thead><tr><th>{t('pg.agents.agent')}</th><th>{t('pg.agents.status')}</th><th>{t('pg.agents.runtime')}</th><th>{t('pg.agents.version')}</th><th>{t('pg.agents.identity')}</th><th>{t('pg.agents.processes')}</th><th>{t('pg.agents.sessions')}</th><th>{t('pg.agents.last_activity')}</th><th style={{ width: 140 }}>{t('pg.agents.risk_24h')}</th><th>{t('pg.agents.trust')}</th></tr></thead>
             <tbody>
               {rows.map((a) => (
-                <tr key={a.agent_id} className="clickable" onClick={() => setSelected(a)} aria-selected={selected?.agent_id === a.agent_id}>
+                <tr key={a.agent_id} {...openRow(() => setSelected(a))} aria-selected={selected?.agent_id === a.agent_id}>
                   <td><AgentChip type={a.agent_type} />{a.meta?.sdk && <span className="badge" style={{ marginLeft: 6 }} title={t('pg.agents.sdk_title', { version: a.version ? `, ${a.version}` : '' })}>{t('pg.agents.sdk_badge')}</span>}</td>
                   <td>{a.running ? <span className="chip"><span className="dot" />{t('pg.agents.running')}</span> : a.installed ? <span className="dim">{t('pg.agents.installed')}</span> : <span className="muted">{t('pg.agents.not_running')}</span>}</td>
                   <td className="dim">{a.runtime}</td>
@@ -132,7 +132,7 @@ function AgentDrawer({ agent, ident, roots, onClose, nav }: { agent: any; ident:
       <table className="table">
         <tbody>
           {(sessions ?? []).slice(0, 15).map((s) => (
-            <tr key={s.session_id} className="clickable" onClick={() => nav('sessions', { id: s.session_id })}>
+            <tr key={s.session_id} {...openRow(() => nav('sessions', { id: s.session_id }))}>
               <td className="mono ellipsis" style={{ maxWidth: 200 }}>{s.session_id}</td><td className="dim">{fmtAgo(s.last_activity)}</td><td className="num">{s.event_count}</td><td style={{ width: 110 }}><RiskMeter score={s.risk_score} /></td>
             </tr>
           ))}
@@ -177,7 +177,7 @@ export function SessionsPage({ nav, from, route }: PageProps) {
             <thead><tr><th>{t('pg.agents.agent')}</th><th>{t('pg.agents.session')}</th><th>{t('pg.agents.workspace')}</th><th>{t('pg.agents.started')}</th><th>{t('pg.agents.duration')}</th><th>{t('pg.agents.events')}</th><th>{t('pg.agents.status')}</th><th style={{ width: 150 }}>{t('pg.agents.risk')}</th></tr></thead>
             <tbody>
               {rows.map((s) => (
-                <tr key={s.session_id} className="clickable" onClick={() => nav('sessions', { id: s.session_id })}>
+                <tr key={s.session_id} {...openRow(() => nav('sessions', { id: s.session_id }))}>
                   <td><AgentChip type={s.agent_type} /></td>
                   <td className="mono ellipsis" style={{ maxWidth: 220 }} title={s.session_id}>{s.session_id}</td>
                   <td className="mono ellipsis dim" style={{ maxWidth: 260 }} title={s.workspace ?? ''}>{s.workspace ?? '—'}</td>

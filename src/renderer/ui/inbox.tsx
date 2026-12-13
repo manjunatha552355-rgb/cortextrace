@@ -128,7 +128,7 @@ export function ApprovalInbox({ items, onDecide, onBulkDecide, loadContext, rend
         </div>
       )}
       {!list.length ? (
-        <div className="card"><div className="state celebrate" role="status"><div className="celebrate-mark" aria-hidden="true">✓</div><h4>{t('inbox.empty')}</h4><p className="dim">{t('inbox.empty_hint')}</p></div></div>
+        <div className="card"><div className="state celebrate" role="status"><div className="celebrate-mark" aria-hidden="true">✓</div><p className="state-title">{t('inbox.empty')}</p><p className="dim">{t('inbox.empty_hint')}</p></div></div>
       ) : (
         <div className="inbox-panes">
           <ul className="inbox-list" aria-label="Approvals">

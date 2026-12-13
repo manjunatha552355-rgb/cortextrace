@@ -1,6 +1,6 @@
 # Web console (v2, WS-C)
 
-The fleet server's browser console: a React 19 single-page app in `console/`, built by Vite into `dist/console` and served by the fleet server as static files under `/console/`. It uses the shared `@cortextrace/ui` components, tokens (light, dark, high contrast) and strings mechanism, and calls only the existing `/v2` routes. No new server route and no new runtime dependency were added.
+The fleet server's browser console: a React 19 single-page app in `console/`, built by Vite into `dist/console` and served by the fleet server as static files under `/console/`. It uses the shared `@cortextrace/ui` components, tokens (light, dark, high contrast) and strings mechanism, and calls only the `/v2` routes of the fleet contract. It adds no runtime dependency.
 
 ## Build, serve, test
 
@@ -32,13 +32,13 @@ When `dist/console/index.html` does not exist the server answers `503` at `/cons
 
 No new authentication mechanism. The sign-in screen links to the existing `/v2/auth/oidc/login` and `/v2/auth/saml/login` with `return_to=/console/...` (a path under `/console/`, no open redirect). Both flows end in the shared tail (`finishSignIn`), which redirects to `<public_url>/console/...#token=cts_...`. The console takes the token out of the URL fragment (never sent to a server), removes it from the address bar and history, keeps it in `sessionStorage` (this tab only, gone when the tab closes) and sends it as `Authorization: Bearer` on every call.
 
-CSRF: the console has no cookie. A session is a bearer token the browser never attaches by itself, so a cross-site page cannot ride it; every state-changing call also carries a fresh `Idempotency-Key`. Nothing was added (the task said to add a cookie plus token only if nothing existed). An expired or revoked session (`401`) returns to the sign-in screen with a notice. Routes that need a recent sign-in (`step_up_required`: device actions, tenants, API keys, role bindings, roles) show "sign in again, then repeat the action" with links that come back to the same page. Sign out clears the token in the browser; the server has no session-revoke route, so the session ends by its own lifetime and idle limits (WSC-24).
+CSRF: the console has no cookie. A session is a bearer token the browser never attaches by itself, so a cross-site page cannot ride it; every state-changing call also carries a fresh `Idempotency-Key`. Nothing was added (the task said to add a cookie plus token only if nothing existed). An expired or revoked session (`401`) returns to the sign-in screen with a notice. Routes that need a recent sign-in (`step_up_required`: device actions, tenants, API keys, role bindings, roles) show "sign in again, then repeat the action" with links that come back to the same page. Sign out clears the token in the browser and ends the session on the server (`POST /v2/auth/logout`, WSC-37); switching tenant ends the session it leaves in the same way. If the server cannot be reached at that moment, the session ends by its own lifetime and idle limits.
 
 ## Layout and shared states
 
 Left sidebar (grouped Operate, Govern, Administer, filtered by what `GET /v2/me` says the person may call), top bar with tenant switcher (`POST /v2/auth/switch-tenant`, then everything reloads in the new tenant), search (devices, policies, events, screens), notification bell (pending approvals, high and critical events in 24 hours, silent devices, refreshed every 30 seconds) and user menu (theme: system, light, dark, high contrast; view switcher; sign out). Tablet width keeps the sidebar; below 900 px it becomes a menu; below 700 px or on touch screens every control is at least 44 px and dialogs slide up from the bottom.
 
-Every screen has: a loading skeleton; an empty state with a call to action; an error state with Retry and the support log ID (the failing request's `X-Request-Id`); an offline banner with the last sync time; a permission-denied state naming the required role (taken from the server's `403` message, or from the console's role table); and a "Not available on this server yet" state when the route answers `503` (consent, escalations, backups and legal holds, live stream, incidents). Nothing is faked for those.
+Every screen has: a loading skeleton; an empty state with a call to action; an error state with Retry and the support log ID (the failing request's `X-Request-Id`); an offline banner with the last sync time; a permission-denied state naming the required role (taken from the server's `403` message, or from the console's role table); and a "Not available on this server yet" state for an older server that answers `503` for a route. Nothing is faked for those.
 
 Lists (`DataList`): search, filter controls, sortable columns, CSV and JSON export, cursor pagination ("Load more", pages merged without duplicates). Search and sorting act on the rows loaded so far (the list says so); export loads every remaining page first and then applies the same search, filters and sort. CSV cells that start with `= + - @` tab or CR are prefixed with `'` so spreadsheets do not run them.
 
@@ -50,17 +50,19 @@ Destructive and weakening actions open `ConfirmDialog`: impact in plain words, a
 | --- | --- | --- |
 | Home: posture ring and band, top actions, tiles (online, silent, approvals, isolated, alerts by severity with icon and label), latest high and critical events; each tile loads and fails on its own | `/` | listDevices, listApprovals, query, listEvents |
 | Devices list (server-side status, OS, health filters) | `/devices` | listDevices |
-| Device detail, tabs Overview, Activity, Risk, Policies, History, Audit log; actions lock, wipe, isolate, release, uninstall token, revoke | `/devices/:id?tab=` | getDevice, listEvents, query, listAudit, createDeviceAction, issueUninstallToken, revokeDevice |
+| Device detail, tabs Overview, Activity, Risk, Policies, History, Audit log; actions lock, wipe, isolate, release, uninstall token, revoke. The Audit log tab shows what was done to the device, and the device's own log with a check of its chain | `/devices/:id?tab=` | getDevice, listEvents, query, listAudit, createDeviceAction, issueUninstallToken, revokeDevice |
 | Enrolment tokens (token and install commands shown once) | `/enrolment` | listEnrolmentTokens, createEnrolmentToken |
 | Policies: list, versions, dry-run test, promote, restore a version, new policy; Bundles tab: build and sign, staged rollout, status, roll back | `/policies` | listPolicies, listPolicyVersions, testPolicy, promotePolicy, rollbackPolicy, createPolicies, buildBundle, rolloutBundle, getBundleStatus, rollbackBundle |
 | Approvals inbox (item 56): urgency-ordered cards, detail pane, J K A D I keys, reason rules, mobile single column with large buttons and a slide-up detail | `/approvals` | listApprovals, approve, deny, askInfo |
 | Events (filters, cursor pages, text search through the query route, detail drawer) | `/events` | listEvents, getEvent, query |
-| Alerts (events at MEDIUM and above in the what, why, next pattern) and Incidents (not available yet) | `/alerts` | listEvents |
+| Alerts (events at MEDIUM and above in the what, why, next pattern) | `/alerts` | listEvents |
+| Incidents (item 57): list by status, severity and owner with the time left to acknowledge | `/alerts?tab=incidents` | listIncidents |
+| Incident: summary, facts, timeline with the alerts pinned, attack chain, replay, notes, status with a closing note, owner, ticket link, stop session, isolate and release, merge, split, Markdown report | `/alerts/incidents/:id?view=chain\|replay\|timeline` | getIncident, updateIncident, addIncidentNote, incidentAction, mergeIncidents, splitIncident, incidentReport |
 | Users, groups, roles (built-in, custom and deny CRUD), role bindings | `/access?tab=` | listRoleBindings, createRoleBinding, deleteRoleBinding, listRoles, createRole, updateRole, deleteRole |
 | Tenants (list, create, switch) | `/tenants` | listTenants, createTenant, switchTenant |
 | Audit log with chain verification and the signed 24-hour export | `/audit` | listAudit, verifyAudit, exportAudit |
 | Setup checklist (item 60) computed from server state | `/onboarding` | listAudit, listRoleBindings, listEnrolmentTokens, listDevices, listPolicies |
-| Consent, Escalations, Backups and legal holds | `/consent`, `/escalations`, `/backups` | answer 503 on this server: "not available yet" |
+| Consent, Escalations, Backups and legal holds | `/consent`, `/escalations`, `/backups` | listConsents, listEscalations, acknowledge and resolve, listBackups, verifyBackups, legal holds |
 | My sessions (developer): own sessions and why something was blocked | `/sessions` | listEvents (scoped by the server) |
 | Search results | `/search?q=` | listDevices, listPolicies, query |
 
@@ -83,4 +85,4 @@ Computed in the browser (`console/src/vm/posture.ts`) from devices, pending appr
 
 ## Limits and manual checks
 
-See decisions WSC-23 to WSC-27 in `docs/V2_DECISIONS.md` and the console rows of `docs/V2_MANUAL_CHECKS.md`. Short list: sign-in against a real IdP; tablet and phone hardware; NVDA, JAWS and VoiceOver passes over the main flows; no live WebSocket feed (the stream handler answers 503 here); no session-revoke, user-directory, bundle-list or incident routes on this server; delete routes carry no reason field.
+See decisions WSC-23 to WSC-27 in `docs/V2_DECISIONS.md` and the console rows of `docs/V2_MANUAL_CHECKS.md`. Short list: sign-in against a real IdP; tablet and phone hardware; NVDA, JAWS and VoiceOver passes over the main flows; no user-directory or bundle-list route on this server; delete routes carry no reason field; the checklist cannot see whether a SIEM export or a compliance framework is set up, because that happens on the devices.

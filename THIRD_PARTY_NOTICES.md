@@ -1,20 +1,20 @@
 # Third-party notices
 
-Cortextrace 2.0.0-beta.1 is licensed under Apache-2.0. It bundles the following third-party software.
+Cortextrace 2.0.0-beta.2 is licensed under Apache-2.0. It bundles the following third-party software.
 
 | Package | Version | License |
 |---|---|---|
 | zod | 4.6.7 | MIT |
 | yaml | 2.9.1 | ISC |
-| d3-force | 3.0.0 | ISC |
-| d3-dispatch | 3.0.1 | ISC |
-| d3-quadtree | 3.0.1 | ISC |
-| d3-timer | 3.0.1 | ISC |
-| react | 19.3.0 | MIT |
-| react-dom | 19.3.0 | MIT |
+| d3-force | 3.0.1 | ISC |
+| d3-dispatch | 3.0.2 | ISC |
+| d3-quadtree | 3.0.2 | ISC |
+| d3-timer | 3.0.2 | ISC |
+| react | 19.3.1 | MIT |
+| react-dom | 19.3.1 | MIT |
 | scheduler | 0.28.0 | MIT |
 | @peculiar/x509 | 3.1.0 | MIT |
-| @peculiar/utils | 2.0.3 | MIT |
+| @peculiar/utils | 4.1.1 | MIT |
 | @peculiar/asn1-schema | 3.1.0 | MIT |
 | @peculiar/asn1-x509 | 3.1.0 | MIT |
 | @peculiar/asn1-x509-attr | 3.1.0 | MIT |
@@ -28,7 +28,7 @@ Cortextrace 2.0.0-beta.1 is licensed under Apache-2.0. It bundles the following 
 | @peculiar/asn1-rsa | 3.1.0 | MIT |
 | tsyringe | 4.10.0 | MIT |
 | tslib | 2.9.1 | 0BSD |
-| electron | 44.12.0 | MIT |
+| electron | 44.12.2 | MIT |
 
 Electron redistributes Chromium and Node.js; their notices are included in every build as `LICENSES.chromium.html`.
 
@@ -80,12 +80,12 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-## d3-force 3.0.0
+## d3-force 3.0.1
 
 Source: https://github.com/d3/d3-force.git
 
 ```
-Copyright 2010-2021 Mike Bostock
+Copyright 2010-2026 Mike Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
@@ -100,12 +100,12 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-## d3-dispatch 3.0.1
+## d3-dispatch 3.0.2
 
 Source: https://github.com/d3/d3-dispatch.git
 
 ```
-Copyright 2010-2021 Mike Bostock
+Copyright 2010-2026 Mike Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
@@ -120,12 +120,12 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-## d3-quadtree 3.0.1
+## d3-quadtree 3.0.2
 
 Source: https://github.com/d3/d3-quadtree.git
 
 ```
-Copyright 2010-2021 Mike Bostock
+Copyright 2010-2026 Mike Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
@@ -140,12 +140,12 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-## d3-timer 3.0.1
+## d3-timer 3.0.2
 
 Source: https://github.com/d3/d3-timer.git
 
 ```
-Copyright 2010-2021 Mike Bostock
+Copyright 2010-2026 Mike Bostock
 
 Permission to use, copy, modify, and/or distribute this software for any purpose
 with or without fee is hereby granted, provided that the above copyright notice
@@ -160,7 +160,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-## react 19.3.0
+## react 19.3.1
 
 Source: https://github.com/react/react.git
 
@@ -188,7 +188,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## react-dom 19.3.0
+## react-dom 19.3.1
 
 Source: https://github.com/react/react.git
 
@@ -272,7 +272,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## @peculiar/utils 2.0.3
+## @peculiar/utils 4.1.1
 
 Source: https://github.com/PeculiarVentures/pvtsutils
 
@@ -655,7 +655,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ```
 
-## electron 44.12.0
+## electron 44.12.2
 
 Source: https://github.com/electron/electron
 

@@ -2,7 +2,7 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
-## [2.0.0-beta.2] - 2026-12-09
+## [2.0.0-beta.2] - 2026-12-13
 
 Second public beta. 2.0.0-beta.1 was tagged and built but never published; its release step rejected the newer signature formats.
 
@@ -11,8 +11,32 @@ Second public beta. 2.0.0-beta.1 was tagged and built but never published; its r
 - Resuming a paused session did not stick: a repeat window that slid and refilled paused the session again within seconds. The count restarts after a pause and on resume.
 - A paused session now still allows read-only actions; writes, commands and other risky actions stay denied.
 - Attack-chain node labels overflowed their boxes (cut by character count, not width). Labels are now fitted by measured width, and the built-in checker reports node text outside its shape as a serious issue.
-- Test suite: two failures seen once during a video render were investigated; four full runs under CPU, disk and render load and a 20-run end-to-end gate did not reproduce them. Not claimed fixed.
+- Sensor watchdog: after the computer slept, or while the app was starved of CPU, the app could report "Advanced protection stopped reporting" although the sensor was fine. Time the app itself did not run is no longer counted as sensor silence. This was also an intermittent test failure under load.
+- Windows: turning off "Start at login" did not remove the login item. A development run no longer registers itself to start at login.
+- Console: Sign out now ends the session on the server. Before, only the browser forgot it, and a copied token worked until its idle or lifetime limit. Switching tenant ends the session it leaves.
+- SIEM export: records are now checked against the published OCSF 1.3.0 schema. HTTP events lacked two required fields, PATCH used an id that does not exist in 1.3, API events carried a `device` field the class does not have (the device id is now in `src_endpoint.uid`), and some process and sign-in events lacked an identifier. A strict SIEM could have rejected these.
+- Managed devices: the settings a fleet bundle locks are now locked on the device. Before, a local admin could set the gate back to observe, or change and delete company policies. Policies not signed by the fleet are no longer used there, and a policy taken out of a bundle (or rolled back) is removed from the device.
+- Approvals in the console now decide the action on the device. Before, held actions were never sent to the server, so a managed device could only be answered at the device.
+- Slack, Teams, Jira, ServiceNow and canary callbacks reach the device through the fleet server. Register the callback URL shown on the channel.
+- CI jobs: the server side of the token exchange was missing, so `cortextrace ci` could not upload events. Enrol repositories under `ci.repos`.
+- CI templates and container files: they installed an npm package and pulled images named `cortextrace`, which this project does not publish; someone else could have claimed those names. They now build and run from this repository's source, and the GitHub action no longer pastes its input into a shell script. The engine image lacked dependencies it needs to start; they are installed now.
+- A device request that met a connection the server was just closing failed; it is now retried on a new one. Stopping many processes on Windows uses one call instead of one per process, and that call runs at high priority so a busy machine does not delay it.
+- Large compressed telemetry: on a computer with all cores busy, a 32 MB compressed OTLP body could take tens of seconds to be answered or refused. Decompression now uses larger chunks and answers in about a second.
+- Keyboard: table rows that open details (sessions, agents, alerts, identity, MCP servers and others) could only be opened with the mouse. Enter and Space now work, and the end-to-end run fails on a mouse-only row.
+- Accessibility, from a full axe-core run: heading order, contrast of switched-off graph filters, checkbox target size, names of icon buttons and menus, unnamed table columns, and the risk level is now read out and not only shown as a colour.
 - Release verification accepts cosign's bundle format and the SLSA generator's Sigstore v0.3 bundle, still checking every field.
+
+### Added
+- Fleet incidents: the server groups alerts of all devices into incidents. The console has a list with the time left to acknowledge, and an incident page with timeline, attack chain, replay, notes, owner, stop session, isolate, merge, split and a report.
+- Devices send their tamper-evident audit log to the server; the console shows it on the device page and checks the chain.
+- Approvers can ask a question from the console; it appears on the held action in the desktop app and the answer goes back.
+
+### Changed
+- Helm: `image.repository` is now required. Compose builds the server image itself.
+- Dependencies updated: Electron 44.12.2, React 19.3.1, Vite 8.4.2 and build tools. `npm audit` reports no high or critical issue; the moderate ones left are in the installer build tools (electron-builder), which have no fixed stable version yet and are not shipped in the app.
+
+### Tests
+- Fleet kill to 100 devices with per-device status, scheduled reports across time zones and daylight saving changes, and OCSF records against the published schema.
 
 ## [2.0.0-beta.1] - 2026-12-09
 

@@ -3,7 +3,7 @@ import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, SEVERITIES, agentName, fmtAgo, fmtDateTime } from '../lib.ts';
 import { VerifyBadge } from './audit.tsx';
 import { GateSettings } from './gate.tsx';
-import { PrivacyConsent, BackupsTab } from './governance.tsx';
+import { PrivacyConsent, BackupsTab } from './governance.tsx';
 import { Card, Switch, Segmented, AgentChip, Logo, Empty, mutate, ipcMessage, ThemePicker, LOCALES, t, queryGate, useConfirm } from '../ui.tsx';
 
 /** Per-user display preferences kept on this device (item 59). */
@@ -133,7 +133,7 @@ export function SettingsPage({ route, nav }: PageProps) {
         </Card>
       )}
       {tab === 'security' && <SecurityTab data={data} update={update} nav={nav} />}
-      {tab === 'gate' && <GateSettings c={c} update={update} />}
+      {tab === 'gate' && <GateSettings c={c} update={update} managed={(data.managed as string[]).some((k) => k === 'gate' || k.startsWith('gate.'))} />}
       {tab === 'custom' && <CustomAgentsTab agents={c.custom_agents} update={update} />}
       {tab === 'about' && (
         <Card title={t('pg.settings.about')}>
@@ -242,7 +242,7 @@ function IntegrationsTab({ data, update }: { data: any; update: (p: unknown) => 
         {msg && <div className="banner" style={{ margin: '0 0 10px' }}>{msg}</div>}
         {!data.api_port && <div className="banner warn" style={{ margin: '0 0 10px' }}>{t('pg.settings.the_local_api_is_not')}</div>}
         <table className="table">
-          <thead><tr><th>{t('pg.settings.agent')}</th><th>{t('pg.settings.integration')}</th><th>{t('pg.settings.config_file')}</th><th>{t('pg.settings.status')}</th><th /></tr></thead>
+          <thead><tr><th>{t('pg.settings.agent')}</th><th>{t('pg.settings.integration')}</th><th>{t('pg.settings.config_file')}</th><th>{t('pg.settings.status')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
           <tbody>
             {(integrations ?? []).map((i) => (
               <tr key={i.adapter_id + i.id}>

@@ -16,8 +16,8 @@ export const groupStatus = (alerts: { status: AlertStatus }[]): IncidentStatus =
 /** Acknowledge-by targets per severity, in minutes (config incident.sla_minutes in the fleet product; these are the defaults). */
 export const SLA_MINUTES: Record<string, number> = { CRITICAL: 15, HIGH: 60, MEDIUM: 240, LOW: 1440, INFO: 0 };
 export interface Sla { state: 'none' | 'running' | 'met' | 'breached'; remaining_ms: number }
-export function slaStatus(severity: string, first_ts: number, acked_at: number | null, now = Date.now()): Sla {
-  const m = SLA_MINUTES[severity] ?? 0;
+export function slaStatus(severity: string, first_ts: number, acked_at: number | null, now = Date.now(), minutes: Record<string, number> = SLA_MINUTES): Sla {
+  const m = minutes[severity] ?? 0;
   if (!m) return { state: 'none', remaining_ms: 0 };
   const due = first_ts + m * 60_000;
   if (acked_at != null) return { state: acked_at <= due ? 'met' : 'breached', remaining_ms: due - acked_at };

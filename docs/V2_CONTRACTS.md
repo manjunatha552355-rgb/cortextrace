@@ -148,15 +148,16 @@ Conventions (C-13 to C-19):
   - A wipe can be cancelled within 10 minutes.
   - Devices receive signed `command` envelopes on `CommandService.Watch` and report results.
 - **Approvals:**
-  - Devices forward held actions (`/v2/devices/self/approvals`).
+  - Devices forward held actions (`/v2/devices/self/approvals`), report what became of them (`/{id}/state`) and fetch questions and provider callbacks (`/v2/devices/self/callbacks`).
   - Approvers use `GET /v2/approvals`, then `/{id}/approve`, `/deny` (reason required) or `/ask-info`. These routes accept users only, never API keys.
   - Verdicts return to the device as signed `approval_verdict` envelopes.
 - **Governance:**
   - Devices ship consent records (`/v2/devices/self/consents`, append-only, device-signed) and audit-chain segments (`/v2/devices/self/audit`, which must continue the server's copy).
   - People use `GET /v2/consents`, the escalation queue (acknowledge and resolve), the audit list, verify and export, backups and legal holds.
-- **Identity and tenancy:** OIDC login and callback, `switch-tenant`, `GET /v2/me`, tenants (owner only), API keys and role bindings.
+- **Identity and tenancy:** OIDC login and callback, `switch-tenant`, `logout`, `GET /v2/me`, tenants (owner only), API keys and role bindings.
 - **Query:** `GET /v2/events`, `GET /v2/events/{id}`, and `POST /v2/query`, which takes structured filters with a cost guard.
-- **WebSocket `/v2/stream`:**
+- **Incidents:** `GET /v2/incidents` and `/{id}`; `POST /v2/incidents/{id}` (status, owner, ticket), `/notes`, `/actions`, `/merge`, `/split`; `GET /{id}/report` (WSC-41).
+- **WebSocket `/v2/stream`** (served as Server-Sent Events with the topics `events`, `alerts`, `approvals` and `incidents`, WSC-28; the frame format below stays reserved):
   - The client sends `subscribe`, `unsubscribe` or `ping`. The server sends `message` (with a gap-free `seq`), `ack`, `pong`, `error` or `overloaded`.
   - The topics are `events`, `approvals`, `alerts`, `incidents`, `devices`, `commands`, `bundles`, `escalations` and `posture`.
 

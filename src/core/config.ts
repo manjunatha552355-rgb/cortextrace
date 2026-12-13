@@ -727,6 +727,8 @@ export class ConfigStore {
 
   /** item 49: settings pushed by device management (MSI properties, managed preferences, /etc/cortextrace/managed.json). They win over the local file and cannot be changed locally. */
   readonly managed: Record<string, unknown>;
+  /** item 18: dotted paths (a path covers everything below it) locked by the signed bundle of the fleet server; only the fleet or the engine itself changes them */
+  fleetLocked: string[] = [];
 
   constructor(dataDir: string, managedPath: string | null = managedConfigPath()) {
     this.path = join(dataDir, 'config.json');
@@ -735,7 +737,7 @@ export class ConfigStore {
   }
 
   /** Dotted paths of the settings that are locked by device management. */
-  managedKeys(): string[] { return leafPaths(this.managed); }
+  managedKeys(): string[] { return [...new Set([...leafPaths(this.managed), ...this.fleetLocked])]; }
 
   private load(): Config {
     if (!existsSync(this.path)) return configSchema.parse(deepMerge(defaultConfig(), this.managed));
@@ -749,8 +751,10 @@ export class ConfigStore {
   }
 
   update(patch: unknown, ctx: ChangeContext = SYSTEM_CHANGE): Config {
-    const locked = leafPaths(patch).filter((p) => this.managedKeys().includes(p) && JSON.stringify(getPath(patch, p)) !== JSON.stringify(getPath(this.managed, p)));
-    if (locked.length) throw new Error(`managed_setting_locked: ${locked.join(', ')} ${locked.length > 1 ? 'are' : 'is'} set by device management and cannot be changed here`);
+    const mdm = leafPaths(this.managed), differs = (p: string, from: unknown) => JSON.stringify(getPath(patch, p)) !== JSON.stringify(getPath(from, p));
+    const locked = leafPaths(patch).filter((p) => (mdm.includes(p) && differs(p, this.managed))
+      || (ctx.actor.type !== 'system' && this.fleetLocked.some((l) => p === l || p.startsWith(`${l}.`)) && differs(p, this.current)));
+    if (locked.length) throw new Error(`managed_setting_locked: ${locked.join(', ')} ${locked.length > 1 ? 'are' : 'is'} set by your organisation and cannot be changed here`);
     const merged = deepMerge(deepMerge(this.current, patch), this.managed);
     const next = configSchema.parse(merged);
     const before = this.current;

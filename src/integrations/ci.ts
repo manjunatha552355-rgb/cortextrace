@@ -6,12 +6,14 @@
 //  - the Docker event parser used by the host watcher.
 // No long-lived ingest keys exist anywhere in this flow.
 import { createHmac } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Engine } from '../core/engine.ts';
 import { b64url, json, safeEqual, verifyJwtRS256, type Fetch } from './net.ts';
 
-export type CiProvider = 'github' | 'gitlab' | 'generic';
+export type CiProvider = 'github' | 'gitlab' | 'kubernetes' | 'generic';
 export interface CiIdentity { provider: CiProvider; repo: string | null; run_id: string | null; job_url: string | null; workload_id: string }
 
 export function ciIdentity(env: Record<string, string | undefined>): CiIdentity {
@@ -36,28 +38,39 @@ export async function requestOidcToken(fetchFn: Fetch, env: Record<string, strin
 
 // ---------- server side: OIDC to short-lived ingest credential ----------
 export const OIDC_ISSUERS = { github: 'https://token.actions.githubusercontent.com' } as const;
-export interface Workload { provider: CiProvider; repo: string; run_id: string | null; sub: string }
+/** `repo` is the repository, or `namespace/service-account` for Kubernetes */
+export interface Workload { provider: CiProvider; repo: string; run_id: string | null; sub: string; tenant_id?: string }
 export interface ExchangeConfig {
-  secret: Buffer | string; audience: string; gitlab_issuers?: string[];
+  secret: Buffer | string; audience: string; gitlab_issuers?: string[]; kubernetes_issuers?: string[];
   /** repo or namespace scopes (globs such as acme/*); empty = refuse everything (fail closed) */
   allowed_repos: string[]; jwks: (issuer: string) => Promise<{ keys: any[] }>; now?: () => number; ttl_s?: number;
+  /** fleet server: the tenant an enrolled repository belongs to; null refuses the exchange */
+  tenant_of?: (repo: string) => Promise<string | null>;
 }
-const globRe = (p: string) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^]*')}$`);
+export const globRe = (p: string) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^]*')}$`);
 
 /** POST /v2/ci/token-exchange: verifies the CI provider's OIDC token and issues a 15-minute ingest credential scoped to the repo. */
 export async function tokenExchange(body: { provider: CiProvider; token: string }, c: ExchangeConfig): Promise<{ ingest_token: string; expires_in: number; workload: Workload } | { error: string; status: number }> {
-  const issuers = body.provider === 'github' ? [OIDC_ISSUERS.github] : body.provider === 'gitlab' ? c.gitlab_issuers ?? [] : [];
+  const issuers = body.provider === 'github' ? [OIDC_ISSUERS.github] : body.provider === 'gitlab' ? c.gitlab_issuers ?? [] : body.provider === 'kubernetes' ? c.kubernetes_issuers ?? [] : [];
   if (!issuers.length) return { error: 'provider not enabled', status: 400 };
   let claims: Record<string, any> | null = null;
+  let unreachable: unknown = null;
   for (const iss of issuers) {
-    try { claims = verifyJwtRS256(body.token, await c.jwks(iss), { issuers: [iss], audience: c.audience, now: c.now?.() }); } catch { claims = null; }
+    try { claims = verifyJwtRS256(body.token, await c.jwks(iss), { issuers: [iss], audience: c.audience, now: c.now?.() }); } catch (e) { unreachable = e; }
     if (claims) break;
   }
+  if (!claims && unreachable) throw unreachable; // the provider's keys could not be read: not the token's fault
   if (!claims) return { error: 'token verification failed', status: 401 };
-  const repo = String(body.provider === 'github' ? claims.repository ?? '' : claims.project_path ?? '');
+  const k8s = claims['kubernetes.io'];
+  const repo = String(body.provider === 'github' ? claims.repository ?? '' : body.provider === 'gitlab' ? claims.project_path ?? '' : k8s?.namespace && k8s.serviceaccount?.name ? `${k8s.namespace}/${k8s.serviceaccount.name}` : '');
   if (!repo) return { error: 'token carries no repository', status: 401 };
   if (!c.allowed_repos.some((p) => globRe(p).test(repo))) return { error: 'repository is not enrolled', status: 403 };
-  const w: Workload = { provider: body.provider, repo, run_id: String(claims.run_id ?? claims.pipeline_id ?? '') || null, sub: String(claims.sub ?? '') };
+  const w: Workload = { provider: body.provider, repo, run_id: String(claims.run_id ?? claims.pipeline_id ?? k8s?.pod?.name ?? '') || null, sub: String(claims.sub ?? '') };
+  if (c.tenant_of) {
+    const tenant = await c.tenant_of(repo);
+    if (!tenant) return { error: 'repository is not mapped to a tenant', status: 403 };
+    w.tenant_id = tenant;
+  }
   const ttl = c.ttl_s ?? 900;
   return { ingest_token: issueIngestToken(c.secret, w, ttl, c.now?.() ?? Date.now()), expires_in: ttl, workload: w };
 }
@@ -85,7 +98,8 @@ export function listWorkloads(db: DatabaseSync, kind?: string) {
 }
 
 // ---------- the CI wrapper ----------
-export interface CiRun { exit_code: number; child_exit_code: number; denied: number; session_id: string; flushed: boolean; uploaded: number; workload: CiIdentity }
+const UPLOAD_BATCH = 500;
+export interface CiRun { exit_code: number; child_exit_code: number; denied: number; session_id: string; flushed: boolean; uploaded: number; /** why events were not (all) uploaded; the job result does not depend on it */ upload_error: string | null; workload: CiIdentity }
 export async function runCi(o: {
   engine: Engine; command: string[]; env?: Record<string, string | undefined>; agent?: string; fetch?: Fetch; serverUrl?: string | null;
   stdio?: 'inherit' | 'ignore'; failOnDeny?: boolean; flushTimeoutS?: number;
@@ -111,19 +125,26 @@ export async function runCi(o: {
   await Promise.race([e.flush(), new Promise<void>((r) => setTimeout(() => { flushed = false; r(); }, cap).unref())]);
   const denied = Number((e.store.db.prepare(`SELECT COUNT(*) n FROM gate_decisions WHERE ts >= ? AND decision = 'deny'`).get(started) as { n: number }).n);
   let uploaded = 0;
+  let uploadError: string | null = null;
   if (o.serverUrl && o.fetch) {
-    const token = await requestOidcToken(o.fetch, env, o.serverUrl).catch(() => null);
-    if (token) {
-      try {
-        const ex = await json(o.fetch, new URL('/v2/ci/token-exchange', o.serverUrl).toString(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: wl.provider, token }), timeoutMs: 5000 });
-        const evs = e.store.queryEvents({ from: started, limit: 5000, order: 'asc' });
-        await json(o.fetch, new URL('/v2/ingest/events', o.serverUrl).toString(), { method: 'POST', headers: { 'content-type': 'application/x-ndjson', authorization: `Bearer ${ex.ingest_token}`, 'x-cortextrace-workload': wl.workload_id }, body: evs.map((x) => JSON.stringify(x)).join('\n'), timeoutMs: 8000 });
-        uploaded = evs.length;
-      } catch { /* the job must not fail because the server was unreachable */ }
-    }
+    // the job must not fail because the server was unreachable, but it must say so
+    try {
+      const audience = new URL(o.serverUrl).origin;
+      const token = await requestOidcToken(o.fetch, env, audience);
+      if (!token) throw new Error('this runner has no OIDC token (GitHub: permissions id-token: write; GitLab: id_tokens)');
+      const ex = await json(o.fetch, new URL('/v2/ci/token-exchange', o.serverUrl).toString(), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: wl.provider, id_token: token, audience }), timeoutMs: 5000 });
+      const evs = e.store.queryEvents({ from: started, limit: 5000, order: 'asc' });
+      for (let i = 0; i < evs.length; i += UPLOAD_BATCH) {
+        const batch_id = randomBytes(16).toString('hex');
+        const r = await json(o.fetch, new URL('/v2/ingest/events', o.serverUrl).toString(), { method: 'POST', headers: { 'content-type': 'application/json', 'content-encoding': 'gzip', 'idempotency-key': batch_id, authorization: `Bearer ${ex.access_token}` },
+          body: new Uint8Array(gzipSync(JSON.stringify({ batch_id, device_seq: i / UPLOAD_BATCH + 1, events: evs.slice(i, i + UPLOAD_BATCH) }))), timeoutMs: 8000 });
+        uploaded += r.accepted + r.duplicates;
+        if (r.rejected.length) uploadError = `${r.rejected.length} events refused (${r.rejected[0].code})`;
+      }
+    } catch (err) { uploadError = (err as Error).message; }
   }
   const failOnDeny = o.failOnDeny ?? cfg.ci.fail_on_deny;
-  return { exit_code: childCode !== 0 ? childCode : failOnDeny && denied > 0 ? 3 : 0, child_exit_code: childCode, denied, session_id: sess.session_id, flushed, uploaded, workload: wl };
+  return { exit_code: childCode !== 0 ? childCode : failOnDeny && denied > 0 ? 3 : 0, child_exit_code: childCode, denied, session_id: sess.session_id, flushed, uploaded, upload_error: uploadError, workload: wl };
 }
 
 // ---------- containers and Kubernetes ----------

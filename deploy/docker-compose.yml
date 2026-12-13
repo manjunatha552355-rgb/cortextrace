@@ -13,6 +13,7 @@ services:
   server:
     image: ${CORTEXTRACE_IMAGE:-cortextrace/server:2.0.0}
     build: { context: .., dockerfile: deploy/Dockerfile.server }
+    pull_policy: ${CORTEXTRACE_PULL_POLICY:-build}   # no image is published; with your own registry set CORTEXTRACE_IMAGE and "missing"
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }

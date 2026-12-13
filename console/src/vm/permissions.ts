@@ -13,6 +13,7 @@ export const OP_ROLE: Record<string, Role> = {
   createCommand: 'responder', createDeviceAction: 'responder', approveCommand: 'responder', cancelCommand: 'responder',
   issueUninstallToken: 'admin', revokeDevice: 'admin', createEnrolmentToken: 'admin', listEnrolmentTokens: 'admin',
   listApprovals: 'approver', getApproval: 'approver', approve: 'approver', deny: 'approver', askInfo: 'approver', delegateApproval: 'approver', approvalMetrics: 'analyst',
+  listIncidents: 'analyst', getIncident: 'analyst', updateIncident: 'analyst', addIncidentNote: 'analyst', incidentReport: 'analyst', incidentAction: 'responder', mergeIncidents: 'responder', splitIncident: 'responder',
   listAudit: 'auditor', verifyAudit: 'auditor', exportAudit: 'auditor', listConsents: 'auditor', listBackups: 'auditor', listLegalHolds: 'auditor', listEscalations: 'responder',
   listRoleBindings: 'admin', createRoleBinding: 'admin', deleteRoleBinding: 'admin', listRoles: 'admin', createRole: 'admin', updateRole: 'admin', deleteRole: 'admin',
   hunt: 'analyst', listQuarantine: 'analyst', restoreQuarantine: 'responder', listRansomwareIncidents: 'analyst', restoreDeviceFiles: 'responder', killDeviceProcess: 'responder', getDeviceSensor: 'analyst', listDeviceChecks: 'analyst', getChecksSummary: 'analyst', getDeviceProcesses: 'analyst',

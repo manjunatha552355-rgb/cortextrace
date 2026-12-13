@@ -1,10 +1,17 @@
-# Include with:  include: { local: deploy/ci/gitlab-ci-template.yml }
-# then extend a job:  my-job: { extends: .cortextrace, script: [ "cortextrace ci -- make test" ] }
+# Copy this file into your repository, then include it and extend a job. Set CORTEXTRACE_SERVER_URL as a CI/CD variable.
+#   include: { local: cortextrace.gitlab-ci.yml }
+#   my-job: { extends: .cortextrace, script: [ "cortextrace ci -- make test" ] }
+# The job image needs Node 24 or later, npm and git.
 .cortextrace:
+  image: node:24
   id_tokens:
     CORTEXTRACE_OIDC_TOKEN:
       aud: $CORTEXTRACE_SERVER_URL
   variables:
     CORTEXTRACE_POLICY_FILE: policy/cortextrace.yaml
+    CORTEXTRACE_REF: v2.0.0-beta.2   # a tag you have reviewed
   before_script:
-    - npm install --global cortextrace
+    # runs from source: Cortextrace is not published on npm, so never install it by name
+    - git clone --quiet --depth 1 --branch "$CORTEXTRACE_REF" https://github.com/manjunatha552355-rgb/cortextrace.git /tmp/cortextrace-src
+    - npm ci --prefix /tmp/cortextrace-src --ignore-scripts --no-audit --no-fund --loglevel=error
+    - cortextrace() { node /tmp/cortextrace-src/src/cli.ts "$@"; }

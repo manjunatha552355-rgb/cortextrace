@@ -4,7 +4,8 @@
 // OCSF 1.3.0 schema (schema.ocsf.io/1.3.0) for exactly the classes and objects this mapper emits: it checks required
 // attributes, attribute types, enum values, type_uid = class_uid * 100 + activity_id, the category of each class, and
 // refuses any attribute that is not part of the class or object (so the mapper cannot invent fields). Attributes the
-// mapper never sets are left out of the tables on purpose; adding one means checking it against the schema first.
+// mapper never sets are left out of the tables on purpose. tests/wse-ocsf-siem.test.ts checks these tables and every mapped
+// record against the published schema (tests/fixtures/ocsf-1.3.0.json, compiled by scripts/gen-ocsf-fixture.mjs).
 // Cortextrace-only fields go in `unmapped` with the `cortextrace.` prefix.
 import { OCSF_CLASSES, OCSF_CLASS_FOR_EVENT, OCSF_SEVERITY, OCSF_VERSION, ocsfRecordSchema, type OcsfMapper, type OcsfRecord } from '../contracts/connectors.ts';
 import type { AgentEvent } from '../core/schema.ts';
@@ -27,23 +28,32 @@ export const OCSF_OBJECTS: Record<string, Attrs> = {
   session: { uid: S },
   process: { pid: I, name: S, cmd_line: S, uid: S, parent_process: obj('process'), user: obj('user') },
   actor: { user: obj('user'), process: obj('process'), app_name: S, session: obj('session') },
-  // device.type_id: 0 Unknown, 1 Server, 2 Desktop, 3 Laptop, 4 Tablet, 5 Mobile, 6 Virtual, 7 IOT, 8 Browser, 9 Firewall, 10 Switch, 11 Hub, 99 Other
-  device: { type_id: { type: 'integer', required: true, enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99] }, hostname: S, uid: S, name: S, ip: S },
+  // device.type_id: 0 Unknown, 1 Server, 2 Desktop, 3 Laptop, 4 Tablet, 5 Mobile, 6 Virtual, 7 IOT, 8 Browser, 9 Firewall, 10 Switch, 11 Hub, 12 Router, 13 IDS, 14 IPS, 15 Load Balancer, 99 Other
+  device: { type_id: { type: 'integer', required: true, enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 99] }, hostname: S, uid: S, name: S, ip: S },
   // file.type_id: 0 Unknown, 1 Regular File, 2 Folder, 3 Character Device, 4 Block Device, 5 Local Socket, 6 Named Pipe, 7 Symbolic Link, 99 Other
   file: { name: req(S), type_id: { type: 'integer', required: true, enum: [0, 1, 2, 3, 4, 5, 6, 7, 99] }, path: S, size: L },
   network_endpoint: { hostname: S, ip: S, port: I, uid: S, name: S },
   // connection_info.direction_id: 0 Unknown, 1 Inbound, 2 Outbound, 3 Lateral, 99 Other
-  network_connection_info: { direction_id: { type: 'integer', enum: [0, 1, 2, 3, 99] }, protocol_name: S },
+  network_connection_info: { direction_id: { type: 'integer', required: true, enum: [0, 1, 2, 3, 99] }, protocol_name: S },
   service: { name: S, uid: S, version: S },
   api: { operation: req(S), service: obj('service'), version: S },
   url: { url_string: S, hostname: S, path: S, port: I, scheme: S },
   http_request: { url: obj('url'), http_method: S },
+  http_response: { code: req(I), message: S },
   // analytic.type_id: 0 Unknown, 1 Rule, 2 Behavioral, 3 Statistical, 4 Learning, 5 Fingerprinting, 6 Tagging, 7 Keyword Match, 8 Regular Expressions, 9 Exact Data Match, 10 Partial Data Match, 11 Indexed Data Match, 99 Other
   analytic: { type_id: { type: 'integer', required: true, enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 99] }, uid: S, name: S },
   technique: { uid: S, name: S },
   attack: { technique: obj('technique'), version: S },
   finding_info: { uid: req(S), title: req(S), desc: S, types: { type: 'string[]' }, analytic: obj('analytic'), attacks: { type: { array: 'attack' } }, created_time: L },
   managed_entity: { name: S, uid: S, type: S, version: S, data: { type: 'json' } },
+};
+
+/** "At least one of" constraints of the same objects, and of the classes by uid. */
+export const OCSF_AT_LEAST_ONE: Record<string, readonly string[]> = {
+  product: ['name'], user: ['name', 'uid'], process: ['pid', 'uid'], actor: ['process', 'user', 'session', 'app_name'],
+  device: ['ip', 'uid', 'name', 'hostname'], network_endpoint: ['ip', 'uid', 'name', 'hostname'], service: ['name', 'uid'], url: ['url_string', 'path'],
+  analytic: ['name', 'uid'], technique: ['name', 'uid'], attack: ['technique'], managed_entity: ['name', 'uid'],
+  3002: ['service', 'dst_endpoint'],
 };
 
 /** Base event attributes (OCSF 1.3 base_event), the subset used. */
@@ -82,21 +92,21 @@ export const OCSF_CLASS_DEFS: Record<number, ClassDef> = {
     // device and actor come from the host profile (metadata.profiles: ['host'])
     attrs: { dst_endpoint: obj('network_endpoint', true), src_endpoint: obj('network_endpoint'), connection_info: obj('network_connection_info'), device: obj('device'), actor: obj('actor') } },
   4002: { name: 'HTTP Activity', category_uid: 4, category_name: 'Network Activity',
-    activities: { 0: 'Unknown', 1: 'Connect', 2: 'Delete', 3: 'Get', 4: 'Head', 5: 'Options', 6: 'Post', 7: 'Put', 8: 'Trace', 9: 'Patch', 99: 'Other' },
-    attrs: { http_request: obj('http_request', true), dst_endpoint: obj('network_endpoint'), src_endpoint: obj('network_endpoint'), device: obj('device'), actor: obj('actor') } },
+    activities: { 0: 'Unknown', 1: 'Connect', 2: 'Delete', 3: 'Get', 4: 'Head', 5: 'Options', 6: 'Post', 7: 'Put', 8: 'Trace', 99: 'Other' },
+    attrs: { http_request: obj('http_request', true), http_response: obj('http_response', true), dst_endpoint: obj('network_endpoint', true), src_endpoint: obj('network_endpoint'), device: obj('device'), actor: obj('actor') } },
   4003: { name: 'DNS Activity', category_uid: 4, category_name: 'Network Activity',
     activities: { 0: 'Unknown', 1: 'Query', 2: 'Response', 6: 'Traffic', 99: 'Other' },
     attrs: { src_endpoint: obj('network_endpoint'), dst_endpoint: obj('network_endpoint') } },
   6003: { name: 'API Activity', category_uid: 6, category_name: 'Application Activity',
-    activities: CRUD, attrs: { actor: obj('actor', true), api: obj('api', true), src_endpoint: obj('network_endpoint', true), http_request: obj('http_request'), device: obj('device') } },
+    activities: CRUD, attrs: { actor: obj('actor', true), api: obj('api', true), src_endpoint: obj('network_endpoint', true), http_request: obj('http_request') } },
 };
 
 // ---------- validator ----------
 function checkType(v: unknown, t: AttrType, path: string, out: string[]) {
   if (typeof t === 'object') {
-    if ('object' in t) { checkObject(v, OCSF_OBJECTS[t.object]!, path, out); return; }
+    if ('object' in t) { checkObject(v, t.object, path, out); return; }
     if (!Array.isArray(v)) { out.push(`${path}: expected array of ${t.array}`); return; }
-    v.forEach((x, i) => checkObject(x, OCSF_OBJECTS[t.array]!, `${path}[${i}]`, out));
+    v.forEach((x, i) => checkObject(x, t.array, `${path}[${i}]`, out));
     return;
   }
   const ok = t === 'string' ? typeof v === 'string'
@@ -117,9 +127,15 @@ function checkAttrs(v: Record<string, unknown>, attrs: Attrs, path: string, out:
   for (const k of Object.keys(v)) if (!(k in attrs)) out.push(`${path}${k}: not an OCSF 1.3 attribute here`);
 }
 
-function checkObject(v: unknown, attrs: Attrs, path: string, out: string[]) {
+function checkAtLeastOne(v: Record<string, unknown>, of: string | number, path: string, out: string[]) {
+  const any = OCSF_AT_LEAST_ONE[of];
+  if (any && !any.some((k) => v[k] !== undefined && v[k] !== null)) out.push(`${path || 'record'}: needs at least one of ${any.join(', ')}`);
+}
+
+function checkObject(v: unknown, object: string, path: string, out: string[]) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) { out.push(`${path}: expected object`); return; }
-  checkAttrs(v as Record<string, unknown>, attrs, `${path}.`, out);
+  checkAttrs(v as Record<string, unknown>, OCSF_OBJECTS[object]!, `${path}.`, out);
+  checkAtLeastOne(v as Record<string, unknown>, object, path, out);
 }
 
 /** Validates one record against the OCSF 1.3 definitions above and the frozen base contract. Returns problems (empty = valid). */
@@ -132,6 +148,7 @@ export function validateOcsf(r: unknown): string[] {
   const cls = OCSF_CLASS_DEFS[rec.class_uid];
   if (!cls) return [...out, `class_uid ${rec.class_uid} is not a class Cortextrace emits`];
   checkAttrs(rec, { ...BASE, ...cls.attrs }, '', out);
+  checkAtLeastOne(rec, rec.class_uid, '', out);
   if (rec.category_uid !== cls.category_uid) out.push(`category_uid ${rec.category_uid} does not match ${cls.name} (${cls.category_uid})`);
   if (!(rec.activity_id in cls.activities)) out.push(`activity_id ${rec.activity_id} is not defined for ${cls.name}`);
   if (rec.type_uid !== rec.class_uid * 100 + rec.activity_id) out.push(`type_uid must be class_uid * 100 + activity_id`);
@@ -149,7 +166,8 @@ const ACTIVITY: Partial<Record<AgentEvent['event_type'], number>> = {
   network_connection_metadata: 1, egress_blocked: 5, authentication_event: 1,
   mcp_server_discovered: 1, mcp_manifest_changed: 3, consent_given: 1, consent_withdrawn: 9, protection_disabled: 9, device_action: 99,
 };
-const HTTP_METHODS: Record<string, number> = { CONNECT: 1, DELETE: 2, GET: 3, HEAD: 4, OPTIONS: 5, POST: 6, PUT: 7, TRACE: 8, PATCH: 9 };
+// PATCH has no id in 1.3: it goes out as Other (99) with http_request.http_method set
+const HTTP_METHODS: Record<string, number> = { CONNECT: 1, DELETE: 2, GET: 3, HEAD: 4, OPTIONS: 5, POST: 6, PUT: 7, TRACE: 8 };
 
 const str = (v: unknown, max = 4096) => (typeof v === 'string' && v ? v.slice(0, max) : undefined);
 const num = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) ? v : undefined);
@@ -182,7 +200,9 @@ export function toOcsf(e: AgentEvent): OcsfRecord {
     }
     case 1007: {
       rec.actor = actor; rec.device = device;
-      rec.process = clean({ pid: num(e.process_id ?? p.pid), name: str(p.name ?? p.executable, 255) ?? e.agent_type, cmd_line: str(p.command ?? p.cmd) });
+      const pid = num(e.process_id ?? p.pid);
+      // OCSF needs a pid or a uid; a hook-reported command has no pid, so its event id identifies the process
+      rec.process = clean({ pid, uid: pid === undefined ? e.event_id : undefined, name: str(p.name ?? p.executable, 255) ?? e.agent_type, cmd_line: str(p.command ?? p.cmd) });
       if (num(p.exit_code) !== undefined) rec.exit_code = p.exit_code;
       break;
     }
@@ -201,7 +221,7 @@ export function toOcsf(e: AgentEvent): OcsfRecord {
     case 3002: {
       rec.user = clean({ uid: e.user_id ?? undefined, name: str(p.user, 200) ?? e.user_id ?? 'unknown' });
       rec.actor = actor;
-      if (str(p.provider)) rec.service = { name: str(p.provider, 200) };
+      rec.service = { name: str(p.provider, 200) ?? 'unknown' };
       break;
     }
     case 3004: {
@@ -221,13 +241,17 @@ export function toOcsf(e: AgentEvent): OcsfRecord {
       const url = str(p.url) ?? (p.host ? `https://${p.host}` : undefined);
       const method = String(p.method ?? '').toUpperCase();
       activity_id = HTTP_METHODS[method] ?? 99;
+      rec.dst_endpoint = { hostname: str(p.host, 255) ?? (url && hostOf(url)) ?? 'unknown' };
+      // required by 1.3; 0 when the event only saw the request
+      const code = num(p.status_code);
+      rec.http_response = code === undefined ? { code: 0, message: 'response not recorded' } : { code };
       rec.http_request = clean({ url: url ? clean({ url_string: url, hostname: hostOf(url) }) : undefined, http_method: method || undefined });
       rec.device = device; rec.actor = actor; profiles = ['host'];
       break;
     }
     case 6003: {
-      rec.actor = actor; rec.device = device;
-      rec.src_endpoint = { uid: e.host_id };
+      rec.actor = actor;
+      rec.src_endpoint = { uid: e.device_id ?? e.host_id }; // API Activity has no device attribute in 1.3
       rec.api = clean({ operation: str(p.tool_name ?? p.mcp_tool ?? p.action_kind, 200) ?? e.event_type, service: { name: str(p.mcp_server, 200) ?? e.agent_type } });
       break;
     }

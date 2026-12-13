@@ -1,7 +1,7 @@
 # Secure defaults. Nothing here is a password or a key: the chart REFUSES to install until you name existing Secrets
 # (helm lint / template fail with a clear message otherwise).
 image:
-  repository: cortextrace/server
+  repository: ""     # required: no image is published; build deploy/Dockerfile.server and push it to your registry
   tag: ""            # defaults to the chart appVersion; pin a digest in production
   pullPolicy: IfNotPresent
 

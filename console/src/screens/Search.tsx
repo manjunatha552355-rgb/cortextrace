@@ -16,7 +16,7 @@ import { AlertLinesView } from './Events.tsx';
 
 function Section<T>({ title, q, children }: { title: string; q: { loading: boolean; error: unknown; data: T[] | null; reload: () => void }; children: (rows: T[]) => React.ReactNode }) {
   return (
-    <section className="card"><div className="card-h"><h3>{title}</h3></div>
+    <section className="card"><div className="card-h"><h2>{title}</h2></div>
       <div className="card-b">{q.loading ? <Skeleton rows={2} /> : q.error ? <StateView state={failureState(q.error, q.reload, 'analyst')}>{null}</StateView> : !q.data?.length ? <p className="muted">{ct('search.none')}</p> : children(q.data)}</div>
     </section>
   );
@@ -40,7 +40,7 @@ export function Search() {
     <>
       <PageHeader title={ct('search.title', { q: text })} />
       <div className="grid">
-        {pages.length > 0 && <section className="card"><div className="card-h"><h3>{ct('search.pages')}</h3></div><div className="card-b"><ul>{pages.map((p) => <li key={p.id}><a href={`/console${p.path}`} onClick={(e) => { e.preventDefault(); navigate(p.path); }}>{ct(p.label)}</a></li>)}</ul></div></section>}
+        {pages.length > 0 && <section className="card"><div className="card-h"><h2>{ct('search.pages')}</h2></div><div className="card-b"><ul>{pages.map((p) => <li key={p.id}><a href={`/console${p.path}`} onClick={(e) => { e.preventDefault(); navigate(p.path); }}>{ct(p.label)}</a></li>)}</ul></div></section>}
         <Section title={ct('search.devices')} q={devices}>{(rows) => <ul>{rows.map((d) => <li key={d.device_id}><a href={`/console/devices/${encodeURIComponent(d.device_id)}`} onClick={(e) => { e.preventDefault(); navigate(`/devices/${encodeURIComponent(d.device_id)}`); }}>{d.hostname}</a> <span className="muted mono">{d.device_id}</span></li>)}</ul>}</Section>
         <Section title={ct('search.policies')} q={policies}>{(rows) => <ul>{rows.map((p) => <li key={p.policy_id}><a href={`/console/policies?q=${encodeURIComponent(p.policy_id)}`} onClick={(e) => { e.preventDefault(); navigate('/policies'); }}>{p.name}</a> <span className="muted">{p.mode}</span></li>)}</ul>}</Section>
         <Section title={ct('search.events')} q={events}>{(rows) => <ul>{rows.map((e) => <li key={e.event_id}><SeverityLabel s={e.severity} /> <a href={`/console/events?id=${encodeURIComponent(e.event_id)}`} onClick={(ev) => { ev.preventDefault(); navigate(`/events?id=${encodeURIComponent(e.event_id)}`); }}>{summarize(e)}</a> <Time ts={e.timestamp} /></li>)}</ul>}</Section>
@@ -68,7 +68,7 @@ export function Sessions() {
         load={async () => ({ items: sessionsOf(await allPages((c) => get<Page<AgentEvent>>('/v2/events', { user: me.user_id, from: Date.now() - 7 * 86_400_000, limit: 500, cursor: c }), 4)), next_cursor: null })}
         onOpen={(s) => navigate(`/events?session=${encodeURIComponent(s.session_id)}`)}
         empty={{ title: ct('sessions.empty.title'), cta: { label: ct('sessions.empty.cta'), onClick: () => navigate('/devices') } }} />
-      <section className="card"><div className="card-h"><h3>{ct('sessions.blocked')}</h3></div>
+      <section className="card"><div className="card-h"><h2>{ct('sessions.blocked')}</h2></div>
         <div className="card-b">{blocked.length === 0 ? <p className="muted">{ct('sessions.blocked_none')}</p> : blocked.map((e) => <AlertLinesView key={e.event_id} e={e} />)}
           <p className="muted">{ct('sessions.access')}</p></div>
       </section>

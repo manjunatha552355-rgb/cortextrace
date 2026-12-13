@@ -6,7 +6,7 @@ export const CHANNELS = [
   'maintenance.integrity', 'maintenance.retention', 'maintenance.rediscover', 'export.events', 'export.diagnostics', 'open.dataDir', 'open.path', 'app.quit',
   'security.status', 'audit.list', 'audit.get', 'audit.verify', 'audit.export',
   // M2a: gate, approvals, gate policies, kill switch, egress
-  'gate.pending', 'gate.respond', 'gate.bulk', 'gate.decisions', 'gate.similar',
+  'gate.pending', 'gate.respond', 'gate.answer', 'gate.bulk', 'gate.decisions', 'gate.similar',
   'policy.list', 'policy.get', 'policy.versions', 'policy.lint', 'policy.save', 'policy.test', 'policy.promote', 'policy.rollback', 'policy.remove', 'policy.dryrun',
   'session.kill',
   // WS-I: compliance evidence packs (item 29) and rule marketplace (item 36)

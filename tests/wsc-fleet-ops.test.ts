@@ -245,6 +245,29 @@ test('fleet kill: above 10 devices needs typed confirmation and a second approve
   } finally { await fx.close(); }
 });
 
+test('fleet kill to 100 devices: each gets its own command and the status is reported per device', async () => {
+  const { fx } = await setup();
+  try {
+    const r1 = await fx.user(fx.tenants.a, ['responder'], 'u_r1');
+    const r2 = await fx.user(fx.tenants.a, ['responder'], 'u_r2');
+    const devs = await fleet(fx, 100);
+    const c = await fx.api('POST', '/v2/commands', { token: r1.token, body: { type: 'kill', selector: { device_tags: ['fleet'] }, reason: 'drill', typed_confirmation: '100' } });
+    assert.equal(c.status, 202, JSON.stringify(c.body));
+    assert.equal((await fx.api('POST', `/v2/commands/${c.body.command_id}/approve`, { token: r2.token, body: { reason: 'confirmed' } })).status, 200);
+    const status = async () => (await fx.api('GET', `/v2/commands/${c.body.command_id}`, { token: r1.token })).body;
+    // 90 killed, 5 failed, 5 offline
+    for (const [i, d] of devs.entries()) {
+      if (i >= 95) continue;
+      assert.equal((await fx.api('GET', '/v2/devices/self/commands', { device: d })).body.commands.length, 1, `device ${i}`);
+      assert.equal((await fx.api('POST', `/v2/devices/self/commands/${c.body.command_id}/result`, { device: d, body: { status: i < 90 ? 'applied' : 'failed', detail: '', at: fx.clock.now } })).status, 204);
+    }
+    assert.deepEqual((await status()).devices, { total: 100, applied: 90, failed: 5, pending: 5 });
+    assert.notEqual((await status()).status, 'done', 'offline devices keep it open');
+    for (const d of devs.slice(95)) await fx.api('POST', `/v2/devices/self/commands/${c.body.command_id}/result`, { device: d, body: { status: 'applied', detail: '', at: fx.clock.now } });
+    assert.deepEqual((await status()).devices, { total: 100, applied: 95, failed: 5, pending: 0 });
+  } finally { await fx.close(); }
+});
+
 test('commands: wipe needs a second approver and has a 10-minute cancel window; isolate needs the device name; expired commands are not delivered', async () => {
   const { fx } = await setup();
   try {

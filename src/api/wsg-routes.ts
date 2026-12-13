@@ -73,9 +73,7 @@ export const WSG_ROUTES: Route[] = [
   { method: 'POST', pattern: /^\/api\/v2\/control\/canaries\/callback$/, router: 'control', maxBody: 64 * 1024, handler: ({ engine, body }) => {
     // from a canary service relay; HMAC-SHA256 over `${ts}.${body}` with the secret in canary-callback.secret
     const b = parse(z.strictObject({ ts: z.string().max(20), body: z.string().max(32 * 1024), signature: z.string().max(200) }), body);
-    const f = join(engine.dataDir, 'canary-callback.secret');
-    if (!existsSync(f)) throw new HttpError(409, 'no callback secret is provisioned (canary-callback.secret)', 'no_secret');
-    return engine.adv.canaryCallback(Buffer.from(readFileSync(f, 'utf8').trim()), b.ts, b.body, b.signature);
+    return engine.adv.relayedCanaryCallback(b.ts, b.body, b.signature);
   } },
   { method: 'POST', pattern: /^\/api\/v2\/control\/budgets$/, router: 'control', maxBody: 16 * 1024, handler: ({ engine, body }) => { const { reason: r, ...b } = parse(budgetBody, body); return engine.adv.saveBudget(b, actor(r ?? null)); } },
   { method: 'POST', pattern: /^\/api\/v2\/control\/budgets\/([^/]{1,64})\/remove$/, router: 'control', maxBody: 16 * 1024, handler: ({ engine, params, body }) => ({ removed: engine.adv.removeBudget(params[0]!, actor(parse(z.strictObject({ reason }), body).reason)) }) },

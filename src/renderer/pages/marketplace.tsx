@@ -131,7 +131,7 @@ export function MarketplacePage(_: PageProps) {
           </Empty>
         ) : (
           <table className="table">
-            <thead><tr><th>{t('pg.marketplace.item')}</th><th>{t('pg.marketplace.type')}</th><th>{t('pg.marketplace.pack')}</th><th>{t('pg.marketplace.mode')}</th><th>{t('pg.marketplace.updated')}</th><th /></tr></thead>
+            <thead><tr><th>{t('pg.marketplace.item')}</th><th>{t('pg.marketplace.type')}</th><th>{t('pg.marketplace.pack')}</th><th>{t('pg.marketplace.mode')}</th><th>{t('pg.marketplace.updated')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>{data.installed.map((i: any) => (
               <tr key={i.item_id}>
                 <td><strong>{i.name}</strong> <span className="mono dim">{i.item_id}</span></td><td>{typeLabel(i.type)}</td><td>{i.pack_id} v{i.version}</td>

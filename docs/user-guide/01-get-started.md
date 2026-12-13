@@ -20,9 +20,9 @@ Download the installer for your system from the project's **Releases** page.
 > **About the security warning.** This beta is not code-signed, so Windows and macOS warn you the first time. Each download comes with a checksum, a signature and a build attestation; the release notes show how to check them.
 
 **Windows**
-1. Run `Cortextrace-2.0.0-beta.1-win-x64.exe` (or `-win-arm64.exe` on Arm devices). It installs for your user only.
+1. Run `Cortextrace-2.0.0-beta.2-win-x64.exe` (or `-win-arm64.exe` on Arm devices). It installs for your user only.
 2. If SmartScreen shows *Windows protected your PC*, select **More info**, then **Run anyway**.
-3. For managed deployment, use the `.msi`: `msiexec /i Cortextrace-2.0.0-beta.1-win-x64.msi /qn`.
+3. For managed deployment, use the `.msi`: `msiexec /i Cortextrace-2.0.0-beta.2-win-x64.msi /qn`.
 
 **macOS**
 1. Open the `.dmg` and drag CortexTrace to **Applications**, or run the `.pkg`.

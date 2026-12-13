@@ -197,7 +197,7 @@ export class Engine extends EventEmitter {
   /** WS-E: SIEM export, identity, notifications, posture, mail, labels, inventory, accounts */
   readonly connectors: Integrations;
   /** set by the desktop app: a human can answer held actions here; notified when an action is held or resolved */
-  gateUi: { attached: boolean; held: (a: Approval) => void; resolved: (a: Approval) => void } = { attached: false, held: () => {}, resolved: () => {} };
+  gateUi: { attached: boolean; held: (a: Approval) => void; resolved: (a: Approval) => void; asked?: (a: Approval) => void } = { attached: false, held: () => {}, resolved: () => {} };
   private blocked: { id: string; ts: number; session_id: string; agent_type: string; host: string; port: number; reason: string; requested: string | null }[] = [];
   private dohFlagged = new Set<string>();
   readonly tokens: { api: string; ingest: string; issued_at: number };
@@ -288,6 +288,8 @@ export class Engine extends EventEmitter {
     this.adv = new Advanced(this);
     this.policies = new PolicyStore(this.store);
     this.policies.onIntegrityProblem = (m) => this.raiseSystemAlert('policy.integrity', 'Gate policy failed its integrity check', m);
+    this.policies.requireSigned = this.cfg().policy.require_signature;
+    this.config.onChange((c) => { if (c.policy.require_signature !== this.policies.requireSigned) { this.policies.requireSigned = c.policy.require_signature; this.policies.reload(); } });
     this.policies.reload();
     this.gate = this.makeGate(); // closures reach alerts/audit lazily
     this.marketplace = new MarketplaceService(this);
@@ -356,8 +358,10 @@ export class Engine extends EventEmitter {
       alert: (ruleId, title, reason, severity, sessionId, agentType) => this.raiseSystemAlert(ruleId, title, reason, severity, sessionId, agentType),
       emit: (e) => this.enqueue({ ...e, adapter_id: e.agent_type }),
       integrityFailure: () => this.selfIntegrity?.failure() ?? null,
-      hasApprover: () => this.gateUi.attached,
-      onHeld: (a) => { this.emit('gate.held', a); this.gateUi.held(a); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a)); },
+      // a device connected to its fleet server has approvers in the console, also without a desktop app
+      hasApprover: () => this.gateUi.attached || !!this.fleetLink?.agent.online,
+      onQuestion: (a) => this.gateUi.asked?.(a),
+      onHeld: (a, matched) => { this.emit('gate.held', a, matched); this.gateUi.held(a); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a)); },
       onResolved: (a) => { this.emit('gate.resolved', a); this.gateUi.resolved(a); },
       onEscalated: (a, who) => { this.emit('gate.escalated', a, who); this.connectors.track('approval.cards', () => this.connectors.notify.onApprovalHeld(a, who)); },
       killSession: (id, ctx) => this.killSession(id, ctx),
@@ -1579,7 +1583,13 @@ export class Engine extends EventEmitter {
   }
 
   /** Saves one or more documents as new versions. Weakening changes need the admin role and a reason; all are audited first. */
-  savePolicies(yamlText: string, comment: string, ctx: ChangeContext) {
+  /** With policy.require_signature (managed devices) policies come from the fleet server only (item 2). */
+  private assertPoliciesEditable(ctx: ChangeContext) {
+    if (this.cfg().policy.require_signature && ctx.actor.type !== 'system') throw new HttpError(403, 'policies on this device are managed by your organisation: change them in the fleet console', 'managed_policies');
+  }
+
+  savePolicies(yamlText: string, comment: string, ctx: ChangeContext, signature: string | null = null) {
+    this.assertPoliciesEditable(ctx);
     if (!comment.trim()) throw new HttpError(422, 'a change comment is required');
     const r = this.policies.lint(yamlText);
     if (r.errors.length) throw new HttpError(422, r.errors.slice(0, 5).join('; '));
@@ -1593,7 +1603,7 @@ export class Engine extends EventEmitter {
         reason: ctx.reason ?? comment,
       });
     }
-    const saved = this.policies.save(r.policies, (p) => yamlStringify(p), comment, this.policyCtx(ctx));
+    const saved = this.policies.save(r.policies, (p) => yamlStringify(p), comment, this.policyCtx(ctx), signature);
     return { saved, warnings: r.warnings };
   }
 
@@ -1611,6 +1621,7 @@ export class Engine extends EventEmitter {
   }
 
   removePolicy(id: string, ctx: ChangeContext) {
+    this.assertPoliciesEditable(ctx);
     const cur = this.policies.current(id);
     if (!cur) throw new HttpError(404, 'policy not found');
     const w = cur.spec.mode === 'enforce' ? [`remove enforced policy ${id}`] : [];

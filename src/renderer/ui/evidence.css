@@ -1,0 +1,35 @@
+/* @cortextrace/ui attack chain and session replay (items 30, 54, 57): shared by the desktop app and the fleet console. Tokens only. */
+@media (forced-colors: active) { .chain-node path { forced-color-adjust: none; } }
+:root[data-theme='high-contrast'] .chain-node path { stroke-width: 2; }
+
+/* ---------- attack chain (item 54) ---------- */
+.chain-canvas { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.chain-node { cursor: default; outline: none; }
+.chain-node:focus-visible path, .chain-node.focus path { stroke: var(--focus) !important; stroke-width: 3; }
+.chain-glyph { font: 700 13px var(--mono); fill: var(--text); }
+.chain-type { font: 600 9.5px var(--font); fill: var(--text-2); text-transform: uppercase; letter-spacing: 0.04em; }
+.chain-label { font: 12px var(--mono); fill: var(--text); }
+.chain-elabel { font: 10px var(--font); fill: var(--text-2); paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; }
+.chain-glyph-l { font: 700 12px var(--mono); width: 14px; display: inline-block; text-align: center; }
+.chain-tools { align-items: center; }
+.chain input[type="range"] { min-height: 24px; }
+.chain-foot { margin-top: 8px; display: grid; gap: 8px; }
+.chain-detail { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; background: var(--surface); }
+.chain.mini .chain-canvas { border: 0; }
+
+/* ---------- replay (items 30 and 57) ---------- */
+.replay-controls { align-items: center; }
+.scrubber { position: relative; flex: 1; min-width: 160px; }
+.scrubber input { width: 100%; min-height: 24px; accent-color: var(--accent); }
+.scrub-marks span { position: absolute; top: -2px; width: 3px; height: 8px; background: var(--sev-critical); border-radius: 1px; transform: translateX(-1px); }
+.replay-grid { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr) minmax(260px, 380px); gap: 12px; align-items: start; }
+.replay-steps { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.replay-step { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: none; padding: 6px 10px; min-height: 28px; cursor: default; font-size: 12.5px; }
+.replay-step.on { background: var(--accent-soft); font-weight: 560; }
+.replay-step.on .muted { color: var(--text-2); }
+.replay-step.det { border-left: 3px solid var(--sev-critical); }
+.replay-gap { padding: 5px 10px; font-size: 12px; color: var(--text-2); background: var(--surface-2); text-align: center; border-bottom: 1px solid var(--border); font-style: italic; }
+.replay-detail { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; min-width: 0; }
+.replay-detail-h { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+pre.diff { max-height: 260px; }
+@media (max-width: 1100px) { .replay-grid { grid-template-columns: 1fr; } }

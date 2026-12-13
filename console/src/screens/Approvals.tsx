@@ -175,7 +175,8 @@ export function Approvals() {
           <ul className="cards" aria-label={ct('approvals.title')}>
             {rows.map((a) => (
               <li key={a.approval_id} id={`card-${a.approval_id}`} className={`acard${cur?.approval_id === a.approval_id ? ' sel' : ''}${a.status !== 'pending' ? ' decided' : ''}`} aria-current={cur?.approval_id === a.approval_id ? 'true' : undefined}>
-                <button className="acard-main" onClick={() => { setSel(a.approval_id); setSheet(window.matchMedia('(max-width: 900px)').matches); }} aria-label={`${a.action.kind} ${a.action.target}`}>
+                <button className="acard-main" onClick={() => { setSel(a.approval_id); setSheet(window.matchMedia('(max-width: 900px)').matches); }}>
+                  <span className="sr-only">{a.action.kind} {a.action.target}</span>
                   <span className="acard-top"><SeverityLabel s={a.severity} /> <span className="num muted">{ct('approvals.risk', { score: Math.round(a.risk_score) })}</span>{a.escalation_level > 0 && <Pill tone="warn">{ct('approvals.escalated')}</Pill>}</span>
                   <span className="acard-what">{a.explanation.what}</span>
                   <span className="muted">{a.agent_type} - <Time ts={a.created_at} /> - {ct('approvals.expires', { time: relTime(a.expires_at, Date.now()) })}</span>

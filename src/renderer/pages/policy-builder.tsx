@@ -96,7 +96,7 @@ export function PolicyBuilder({ text, onText, matched }: { text: string; onText:
         {problems.map((p) => <div key={p.field + p.message} className={`problem ${p.level}`}><span aria-hidden="true">{p.level === 'error' ? '✕' : '!'}</span><span><span className="sr-only">{p.level}: </span>{p.message}</span></div>)}
       </div>
       <section aria-label={t('builder.sample')}>
-        <h4 style={{ margin: '4px 0' }}>{t('builder.sample')}</h4>
+        <h3 style={{ margin: '4px 0', fontSize: '1em' }}>{t('builder.sample')}</h3>
         {!matched ? <div className="muted">{t('builder.sample_wait')}</div> : (
           <><div className="dim">{t('builder.matched', { matched: matched.matched, scanned: matched.scanned, days: matched.days })}</div>
             {matched.samples.length ? <ul className="tight mono">{matched.samples.map((s) => <li key={s.event_id}>{new Date(s.timestamp).toLocaleString()} · {s.agent_type} · {s.summary}</li>)}</ul> : <div className="muted">{t('builder.no_match')}</div>}</>

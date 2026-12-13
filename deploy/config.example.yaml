@@ -9,3 +9,7 @@ bootstrap: { tenant_name: Acme, owner_email: you@acme.example }
 # oidc: { issuer: https://idp.example.com, client_id: cortextrace, client_secret_env: CT_OIDC_SECRET, group_roles: { sec-admins: admin } }
 # break_glass: { enabled: true, rp_id: fleet.example.com, origin: https://fleet.example.com:8443 }
 # To use your own certificate instead of the internal CA: tls: { cert_file: /etc/cortextrace/tls.crt, key_file: /etc/cortextrace/tls.key }
+# CI jobs send their events with the CI provider's own identity; repositories not listed are refused (docs/INTEGRATIONS.md):
+# ci: { repos: [{ provider: github, match: "acme/*" }], gitlab_issuers: ["https://gitlab.example.com"] }
+# Alerts closer together than window_min become one incident; minutes to acknowledge one, by severity:
+# incidents: { window_min: 30, sla_minutes: { CRITICAL: 15, HIGH: 60, MEDIUM: 240 } }

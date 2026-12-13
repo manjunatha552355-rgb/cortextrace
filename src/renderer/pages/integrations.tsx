@@ -4,7 +4,7 @@
 import { useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime } from '../lib.ts';
-import { Card, Empty, Segmented, Stat, SevBadge, Switch, mutate, ipcMessage, t, useConfirm, queryGate, Skeleton, StateView, supportId, type StringKey } from '../ui.tsx';
+import { openRow, Card, Empty, Segmented, Stat, SevBadge, Switch, mutate, ipcMessage, t, useConfirm, queryGate, Skeleton, StateView, supportId, type StringKey } from '../ui.tsx';
 
 // ---------- shared state handling ----------
 const denied = (m: string) => /admin_required|responder_required|permission|not allowed/i.test(m);
@@ -41,9 +41,9 @@ export function RulesPage({ route, nav }: PageProps) {
       {tab === 'rules' && (<>
         <Card title={t('wse.rules.title' as StringKey)} flush>
           <QueryState q={q} empty={(d) => d.length === 0}>{(rules) => (
-            <table className="table"><thead><tr><th>{t('pg.integrations.name')}</th><th>{t('pg.integrations.severity')}</th><th>{t('wse.rules.tags' as StringKey)}</th><th>{t('wse.rules.hits' as StringKey)}</th><th>{t('pg.integrations.source')}</th><th>{t('pg.integrations.status')}</th><th /></tr></thead>
+            <table className="table"><thead><tr><th>{t('pg.integrations.name')}</th><th>{t('pg.integrations.severity')}</th><th>{t('wse.rules.tags' as StringKey)}</th><th>{t('wse.rules.hits' as StringKey)}</th><th>{t('pg.integrations.source')}</th><th>{t('pg.integrations.status')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
               <tbody>{rules.map((r) => (
-                <tr key={r.rule_id} className="clickable" onClick={async () => setSel(await invoke('rules.detail', { id: r.rule_id }))}>
+                <tr key={r.rule_id} {...openRow(async () => setSel(await invoke('rules.detail', { id: r.rule_id })))}>
                   <td>{r.title}</td><td><SevBadge s={r.severity} /></td><td className="mono">{[...r.attack_ids, ...r.atlas_ids].join(' ') || '—'}</td><td className="num">{r.hits_7d}</td><td>{r.source}</td>
                   <td>{statusPill(r.status === 'enabled' ? 'ok' : r.status)}{r.problems.length > 0 && <span className="muted"> {r.problems[0]}</span>}</td>
                   <td>{r.source !== 'builtin' && <button className="btn sm" onClick={(e) => { e.stopPropagation(); void run(() => mutate('rules.enable', { id: r.rule_id, enabled: r.status !== 'enabled' })); }}>{r.status === 'enabled' ? t('pg.integrations.disable') : t('pg.integrations.enable')}</button>}</td>
@@ -92,7 +92,7 @@ export function PosturePage({ route, nav }: PageProps) {
           </div>
           <Card title={t('wse.posture.lost' as StringKey)} flush>
             {cur.factors.length === 0 ? <Empty title={t('pg.integrations.no_penalties')}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-              <table className="table"><thead><tr><th>{t('pg.integrations.factor')}</th><th>{t('pg.integrations.points')}</th><th>{t('pg.integrations.entities')}</th><th /></tr></thead>
+              <table className="table"><thead><tr><th>{t('pg.integrations.factor')}</th><th>{t('pg.integrations.points')}</th><th>{t('pg.integrations.entities')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
                 <tbody>{cur.factors.map((f: any) => (
                   <tr key={f.id}><td>{f.label}{f.suppressed > 0 && <span className="muted"> ({f.suppressed} suppressed, half weight)</span>}</td>
                     <td className="num"><span style={{ display: 'inline-block', width: Math.max(4, f.points * 3), height: 8, background: 'var(--accent-strong)', borderRadius: 3, marginRight: 6 }} aria-hidden="true" />{f.points}</td>
@@ -139,9 +139,9 @@ export function ConnectorPanel({ kind, canSync }: { kind: 'idp' | 'channel' | 'm
       {confirm.dialog}{banner}
       <Card title={t('wse.conn.title' as StringKey)} sub={t('wse.conn.managed' as StringKey)} flush>
         <QueryState q={q}>{(rows) => rows.length === 0 ? <Empty title={kind === 'idp' ? t('wse.identity.empty' as StringKey) : kind === 'channel' ? t('wse.notify.empty' as StringKey) : t('pg.integrations.none_yet')}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-          <table className="table"><thead><tr><th>{t('pg.integrations.name')}</th><th>{t('pg.integrations.type')}</th><th>{t('pg.integrations.status')}</th><th>{t('pg.integrations.last_sync')}</th><th /></tr></thead>
+          <table className="table"><thead><tr><th>{t('pg.integrations.name')}</th><th>{t('pg.integrations.type')}</th><th>{t('pg.integrations.status')}</th><th>{t('pg.integrations.last_sync')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>{rows.map((r) => (
-              <tr key={r.id}><td>{r.name}</td><td>{r.type}</td><td>{statusPill(r.status)}{r.last_error && <div className="muted">{r.last_error}</div>}</td><td>{r.last_sync ? fmtAgo(r.last_sync) : '—'}</td>
+              <tr key={r.id}><td>{r.name}{r.callback_url && <details><summary className="dim">{t('wse.notify.callback_url' as StringKey)}</summary><code style={{ overflowWrap: 'anywhere', userSelect: 'all' }}>{r.callback_url}</code></details>}</td><td>{r.type}</td><td>{statusPill(r.status)}{r.last_error && <div className="muted">{r.last_error}</div>}</td><td>{r.last_sync ? fmtAgo(r.last_sync) : '—'}</td>
                 <td style={{ display: 'flex', gap: 6 }}>
                   <button className="btn sm" onClick={() => void run(() => invoke('connector.test', { kind, id: r.id }), (x: any) => `${x.ok ? 'OK' : t('pg.integrations.failed')}: ${x.detail}`)}>{t('wse.conn.test' as StringKey)}</button>
                   {canSync && <button className="btn sm" onClick={() => void run(() => invoke('connector.sync', { kind, id: r.id }), (x: any) => (x.error ? `Failed: ${x.error}` : `Synced (${x.users ?? x.devices} records)`))}>{t('wse.conn.sync' as StringKey)}</button>}
@@ -176,7 +176,7 @@ export function IdentityPage({ route, nav }: PageProps) {
           <Card title={u.users[0].display_name} sub={u.users[0].email} right={<button className="btn sm" onClick={() => nav('identity')}>{t('pg.integrations.back')}</button>}>
             <dl className="kv"><dt>{t('wse.identity.risk' as StringKey)}</dt><dd><Pill ok={u.risk === 'none' || u.risk === 'low' ? true : u.risk === 'medium' ? 'warn' : false} text={u.risk} /></dd><dt>{t('pg.integrations.groups')}</dt><dd>{u.groups.join(', ') || '—'}</dd><dt>{t('pg.integrations.manager')}</dt><dd>{u.manager ?? '—'}</dd><dt>{t('pg.integrations.account')}</dt><dd>{u.users[0].account_kind}</dd></dl></Card>
           <Card title={t('wse.identity.signals' as StringKey)} flush>{u.signals.length === 0 ? <Empty title={t('pg.integrations.no_recent_signals')}><p><button className="btn sm" onClick={() => void one.refetch()}>{t('cta.refresh')}</button></p></Empty> : <table className="table"><tbody>{u.signals.map((s: any) => <tr key={s.signal_id}><td>{fmtDateTime(s.at)}</td><td>{s.kind}</td><td>{s.outcome}</td><td>{s.risk_level}</td><td>{s.app ?? '—'}</td></tr>)}</tbody></table>}</Card>
-          <Card title={t('pg.integrations.sessions_and_incidents')} flush><table className="table"><tbody>{u.sessions.map((s: any) => <tr key={s.session_id} className="clickable" onClick={() => nav('sessions', { id: s.session_id })}><td>{s.agent_type}</td><td>{s.account_type ?? 'unknown'} {s.agent_account ? `(${String(s.agent_account).split(':')[0]})` : ''}</td><td>{fmtAgo(s.last_activity)}</td></tr>)}{u.incidents.map((i: any) => <tr key={i.alert_id}><td colSpan={3}><SevBadge s={['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'][i.severity] as any} /> {i.title}</td></tr>)}</tbody></table></Card>
+          <Card title={t('pg.integrations.sessions_and_incidents')} flush><table className="table"><tbody>{u.sessions.map((s: any) => <tr key={s.session_id} {...openRow(() => nav('sessions', { id: s.session_id }))}><td>{s.agent_type}</td><td>{s.account_type ?? 'unknown'} {s.agent_account ? `(${String(s.agent_account).split(':')[0]})` : ''}</td><td>{fmtAgo(s.last_activity)}</td></tr>)}{u.incidents.map((i: any) => <tr key={i.alert_id}><td colSpan={3}><SevBadge s={['INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'][i.severity] as any} /> {i.title}</td></tr>)}</tbody></table></Card>
           <Card title={t('wse.identity.revoke' as StringKey)} sub={t('wse.identity.revoke_hint' as StringKey)}>
             <button className="btn danger" onClick={async () => { const reason = await confirm.ask({ title: t('confirm.identity_revoke_title'), impact: [t('confirm.identity_revoke_impact')], typedConfirmation: 'REVOKE', reasonRequired: true, destructive: true, confirmLabel: t('confirm.identity_revoke_label') }); if (reason != null) void run(() => invoke('identity.revoke', { connector_id: u.users[0].provider_id, user_id: u.users[0].idp_id, reason, confirm: true }), () => t('pg.integrations.sessions_revoked')); }}>{t('wse.identity.revoke' as StringKey)}</button></Card>
         </div>)}</QueryState>}
@@ -184,7 +184,7 @@ export function IdentityPage({ route, nav }: PageProps) {
         <Card title={t('wse.identity.title' as StringKey)} right={<input className="input" aria-label={t('pg.integrations.search_people')} placeholder={t('pg.integrations.search')} value={search} onChange={(e) => setSearch(e.target.value)} />} flush>
           <QueryState q={users}>{(rows) => rows.length === 0 ? <Empty title={t('wse.identity.empty' as StringKey)}><p><button className="btn sm" onClick={() => void users.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
             <table className="table"><thead><tr><th>{t('pg.integrations.person')}</th><th>{t('wse.identity.risk' as StringKey)}</th><th>{t('pg.integrations.groups')}</th><th>{t('pg.integrations.kind')}</th></tr></thead>
-              <tbody>{rows.map((u) => <tr key={`${u.provider_id}${u.idp_id}`} className="clickable" onClick={() => nav('identity', { id: u.idp_id })}><td>{u.display_name}<div className="muted">{u.email}</div></td><td><Pill ok={!u.risk_level || u.risk_level === 'none' || u.risk_level === 'low' ? true : u.risk_level === 'medium' ? 'warn' : false} text={u.risk_level ?? 'none'} /></td><td>{u.groups.slice(0, 3).join(', ')}</td><td>{u.account_kind}</td></tr>)}</tbody></table>)}</QueryState>
+              <tbody>{rows.map((u) => <tr key={`${u.provider_id}${u.idp_id}`} {...openRow(() => nav('identity', { id: u.idp_id }))}><td>{u.display_name}<div className="muted">{u.email}</div></td><td><Pill ok={!u.risk_level || u.risk_level === 'none' || u.risk_level === 'low' ? true : u.risk_level === 'medium' ? 'warn' : false} text={u.risk_level ?? 'none'} /></td><td>{u.groups.slice(0, 3).join(', ')}</td><td>{u.account_kind}</td></tr>)}</tbody></table>)}</QueryState>
         </Card>)}
     </div>
   );
@@ -205,7 +205,7 @@ export function NotificationsPage({ route, nav }: PageProps) {
       {tab === 'channels' && <><div className="banner">{t('wse.notify.approvers_hint' as StringKey)}</div><ConnectorPanel kind="channel" /></>}
       {tab === 'routes' && (<>
         <Card title={t('wse.notify.routes' as StringKey)} flush><QueryState q={routes}>{(rows) => rows.length === 0 ? <Empty title={t('pg.integrations.no_routing_rules_alerts_are_not')}><p><button className="btn sm" onClick={() => void routes.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-          <table className="table"><thead><tr><th>{t('pg.integrations.rule')}</th><th>{t('pg.integrations.if_severity_is_at_least')}</th><th>{t('pg.integrations.send_to')}</th><th>{t('pg.integrations.mode')}</th><th /></tr></thead><tbody>{rows.map((r) => (
+          <table className="table"><thead><tr><th>{t('pg.integrations.rule')}</th><th>{t('pg.integrations.if_severity_is_at_least')}</th><th>{t('pg.integrations.send_to')}</th><th>{t('pg.integrations.mode')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead><tbody>{rows.map((r) => (
             <tr key={r.id}><td>{r.name}</td><td><SevBadge s={r.match.min_severity} /></td><td>{r.channel_ids.map((c: string) => chans.data?.find((x) => x.id === c)?.name ?? c).join(', ')}</td><td>{r.digest ? 'digest (low and medium hourly)' : 'immediate'}{!r.enabled && ' (off)'}</td>
               <td><button className="btn sm danger" onClick={() => void run(() => mutate('notify.route_remove', { id: r.id }))}>{t('pg.integrations.remove')}</button></td></tr>))}</tbody></table>)}</QueryState></Card>
         <Card title={t('pg.integrations.add_routing_rule')}>
@@ -216,7 +216,7 @@ export function NotificationsPage({ route, nav }: PageProps) {
           <button className="btn primary" disabled={!rname.trim() || !chan} onClick={() => void run(() => mutate('notify.route_save', { route: { name: rname, match: { min_severity: minSev }, channel_ids: [chan], digest } }), () => t('pg.integrations.saved'))}>{t('pg.integrations.save_rule')}</button>
         </Card></>)}
       {tab === 'deliveries' && <Card title={t('wse.notify.deliveries' as StringKey)} flush><QueryState q={del}>{(rows) => rows.length === 0 ? <Empty title={t('pg.integrations.no_deliveries_yet')}><p><button className="btn sm" onClick={() => void del.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-        <table className="table"><thead><tr><th>{t('pg.integrations.when')}</th><th>{t('pg.integrations.subject')}</th><th>{t('pg.integrations.status')}</th><th>{t('pg.integrations.reference')}</th><th /></tr></thead><tbody>{rows.map((r) => (
+        <table className="table"><thead><tr><th>{t('pg.integrations.when')}</th><th>{t('pg.integrations.subject')}</th><th>{t('pg.integrations.status')}</th><th>{t('pg.integrations.reference')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead><tbody>{rows.map((r) => (
           <tr key={r.id}><td>{fmtAgo(r.created_at)}</td><td className="mono">{r.alert_id.slice(0, 12)}</td><td><Pill ok={r.status === 'delivered' || r.status === 'resolved' ? true : r.status === 'failed' ? false : 'warn'} text={r.status} />{r.last_error && <div className="muted">{r.last_error}</div>}</td><td className="mono">{r.external_ref ?? '—'}</td>
             <td>{(r.status === 'failed' || r.status === 'retry') && <button className="btn sm" onClick={() => void run(() => invoke('notify.retry', { id: r.id }))}>{t('wse.notify.retry' as StringKey)}</button>}</td></tr>))}</tbody></table>)}</QueryState></Card>}
     </div>
@@ -233,7 +233,7 @@ export function SiemPage(_props: PageProps) {
     <div className="grid">
       {confirm.dialog}{banner}
       <Card title={t('wse.siem.title' as StringKey)} flush><QueryState q={q}>{(rows) => rows.length === 0 ? <Empty title={t('wse.siem.empty' as StringKey)}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-        <table className="table"><thead><tr><th>{t('pg.integrations.name')}</th><th>{t('pg.integrations.type')}</th><th>{t('pg.integrations.status')}</th><th>{t('wse.siem.lag' as StringKey)}</th><th>{t('pg.integrations.sent')}</th><th>{t('wse.siem.dlq' as StringKey)}</th><th /></tr></thead><tbody>{rows.map((d) => (
+        <table className="table"><thead><tr><th>{t('pg.integrations.name')}</th><th>{t('pg.integrations.type')}</th><th>{t('pg.integrations.status')}</th><th>{t('wse.siem.lag' as StringKey)}</th><th>{t('pg.integrations.sent')}</th><th>{t('wse.siem.dlq' as StringKey)}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead><tbody>{rows.map((d) => (
           <tr key={d.id}><td>{d.name}</td><td>{d.type}</td><td><Pill ok={d.status === 'ok' ? true : d.status === 'new' ? 'warn' : false} text={d.status} />{d.last_error && <div className="muted">{d.last_error}</div>}</td><td className="num">{d.lag_s}s</td><td className="num">{d.sent_total}</td><td className="num">{d.dlq}</td>
             <td style={{ display: 'flex', gap: 6 }}><button className="btn sm" onClick={() => void run(() => invoke('siem.test', { id: d.id }), (x: any) => `${x.ok ? 'OK' : t('pg.integrations.failed')}: ${x.detail}`)}>{t('wse.siem.test' as StringKey)}</button>
               <button className="btn sm" onClick={() => void run(() => invoke('siem.replay', { id: d.id, from: Date.now() - 86400_000 }), () => t('pg.integrations.replaying'))}>{t('wse.siem.replay' as StringKey)}</button>
@@ -257,7 +257,7 @@ export function AiInventoryPage({ route, nav }: PageProps) {
   const { run, banner } = useAct(async () => { await q.refetch(); await shadow.refetch(); });
   const KINDS = ['', 'app', 'ide_extension', 'browser_extension', 'cli', 'mcp_server', 'model_runtime', 'model', 'package'];
   const rows = (items: any[]) => (
-    <table className="table"><thead><tr><th>{t('pg.integrations.name')}</th><th>{t('pg.integrations.kind')}</th><th>{t('pg.integrations.vendor')}</th><th>{t('pg.integrations.category')}</th><th>{t('pg.integrations.version')}</th><th>{t('pg.integrations.status')}</th><th /></tr></thead><tbody>{items.map((i) => (
+    <table className="table"><thead><tr><th>{t('pg.integrations.name')}</th><th>{t('pg.integrations.kind')}</th><th>{t('pg.integrations.vendor')}</th><th>{t('pg.integrations.category')}</th><th>{t('pg.integrations.version')}</th><th>{t('pg.integrations.status')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead><tbody>{items.map((i) => (
       <tr key={`${i.device_id}${i.kind}${i.name}`}><td>{i.name}{i.ai === 'possible' && <span className="badge"> {t('pg.integrations.possible_ai')}</span>}{i.risk_note && <div className="muted">{i.risk_note}</div>}</td><td>{i.kind}</td><td>{i.vendor ?? '—'}</td><td>{i.category}</td><td>{i.version ?? '—'}</td>
         <td><Pill ok={i.approval === 'approved' ? true : i.approval === 'blocked' ? false : 'warn'} text={i.approval} /></td>
         <td style={{ display: 'flex', gap: 6 }}><button className="btn sm" onClick={() => void run(() => mutate('ai.approve', { device_id: i.device_id, kind: i.kind, name: i.name, approval: 'approved' }))}>{t('wse.ai.approve' as StringKey)}</button>
@@ -295,7 +295,7 @@ export function ConnectorsPage({ route, nav }: PageProps) {
         <table className="table"><thead><tr><th>{t('pg.integrations.device')}</th><th>{t('pg.integrations.os')}</th><th>{t('pg.integrations.owner')}</th><th>{t('pg.integrations.compliance')}</th><th>{t('pg.integrations.last_check_in')}</th></tr></thead><tbody>{rows.map((d) => <tr key={d.device_key}><td>{d.hostname}</td><td>{d.os} {d.os_version}</td><td>{d.owner_email ?? '—'}</td><td><Pill ok={d.compliant === true ? true : d.compliant === false ? false : 'warn'} text={d.compliant == null ? 'unknown' : d.compliant ? 'compliant' : 'not compliant'} /></td><td>{d.last_check_in ? fmtAgo(d.last_check_in) : '—'}</td></tr>)}</tbody></table>)}</QueryState></Card></>)}
       {tab === 'labels' && (<>
         <Card title={t('wse.labels.title' as StringKey)} flush><QueryState q={labels}>{(rows) => rows.length === 0 ? <Empty title={t('pg.integrations.no_label_mappings_unmapped_labels_are')}><p><button className="btn sm" onClick={() => void labels.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
-          <table className="table"><thead><tr><th>{t('pg.integrations.source')}</th><th>{t('pg.integrations.label')}</th><th>{t('pg.integrations.cortextrace_classification')}</th><th /></tr></thead><tbody>{rows.map((l) => (
+          <table className="table"><thead><tr><th>{t('pg.integrations.source')}</th><th>{t('pg.integrations.label')}</th><th>{t('pg.integrations.cortextrace_classification')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead><tbody>{rows.map((l) => (
             <tr key={l.source + l.external_label_id}><td>{l.source}</td><td>{l.external_name}</td><td>
               <select className="input" aria-label={`Classification for ${l.external_name}`} value={l.classification} onChange={(e) => void run(() => mutate('labels.save', { source: l.source, external_label_id: l.external_label_id, external_name: l.external_name, classification: e.target.value }))}>{['public', 'internal', 'confidential', 'restricted'].map((c) => <option key={c}>{c}</option>)}</select></td>
               <td><button className="btn sm danger" onClick={async () => { const reason = await confirm.ask({ title: t('confirm.label_remove_title'), impact: [t('confirm.label_remove_impact')], reasonRequired: true, destructive: true, confirmLabel: t('confirm.label_remove_label') }); if (reason != null) void run(() => mutate('labels.remove', { source: l.source, id: l.external_label_id, reason })); }}>{t('pg.integrations.remove')}</button></td></tr>))}</tbody></table>)}</QueryState></Card>

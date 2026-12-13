@@ -1,15 +1,21 @@
 // Shared component library of @cortextrace/ui (contract 7): no IPC, no Electron, no desktop-only helpers, so the web
 // console (console/) imports it unchanged. Desktop-only components stay in src/renderer/ui.tsx.
-import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type CSSProperties } from 'react';
 import type { Severity } from '../../core/schema.ts';
 import { SEVERITY, riskLevel } from './tokens.ts';
+
+/** Props for a table row that opens something: the mouse, Enter and Space all work. Keys pressed on a control inside the row stay with that control. */
+export const openRow = (open: () => unknown) => ({
+  className: 'clickable', tabIndex: 0, onClick: () => void open(),
+  onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); void open(); } },
+});
 
 export function Card({ title, sub, right, children, className = '', flush }: { title?: ReactNode; sub?: ReactNode; right?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
   return (
     <section className={`card ${className}`}>
       {(title || right) && (
         <div className="card-h">
-          {title && <h3>{title}</h3>}
+          {title && <h2>{title}</h2>}
           {sub && <span className="sub">{sub}</span>}
           {right && <div className="right">{right}</div>}
         </div>
@@ -39,6 +45,7 @@ export function RiskMeter({ score, width }: { score: number; width?: number }) {
     <span className="risk-meter" style={{ width }} title={`Risk ${Math.round(score)} / 100 (${level})`}>
       <span className="track"><span className="bar" style={{ width: `${Math.max(2, score)}%`, background: color }} /></span>
       <span className="num dim" style={{ minWidth: 22, textAlign: 'right' }}>{Math.round(score)}</span>
+      <span className="sr-only">{level.toLowerCase()}</span>
     </span>
   );
 }
@@ -65,7 +72,7 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="empty"><h4>{title}</h4>{children}</div>;
+  return <div className="empty"><p className="state-title">{title}</p>{children}</div>;
 }
 
 export function Drawer({ title, onClose, children, actions }: { title: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
@@ -77,10 +84,10 @@ export function Drawer({ title, onClose, children, actions }: { title: ReactNode
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : 'Details'}>
+      <div className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : 'Details'}>
         <div className="drawer-h"><h2>{title}</h2><div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>{actions}<button className="btn ghost sm" onClick={onClose} aria-label="Close">Close</button></div></div>
         <div className="drawer-b">{children}</div>
-      </aside>
+      </div>
     </>
   );
 }

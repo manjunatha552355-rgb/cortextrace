@@ -43,6 +43,13 @@ async function discovery(issuer: string): Promise<Discovery> {
   return d;
 }
 
+/** Signing keys of an OIDC issuer, through its discovery document. */
+export async function jwks(issuer: string): Promise<{ keys: Record<string, any>[] }> {
+  const r = await fetch((await discovery(issuer)).jwks_uri, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  if (!r?.ok) throw new ApiError(503, 'unavailable', 'the identity provider did not return its signing keys');
+  return await r.json() as { keys: Record<string, any>[] };
+}
+
 export function verifyIdToken(token: string, jwks: { keys: Record<string, any>[] }, o: { issuer: string; audience: string; nonce: string; now: number }): Record<string, any> {
   const [h, p, s] = token.split('.');
   if (!h || !p || !s) throw new ApiError(401, 'unauthenticated', 'malformed ID token');
@@ -135,8 +142,7 @@ export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Rec
       if (!tr.ok) throw new ApiError(401, 'unauthenticated', 'identity provider refused the sign-in');
       const idToken = ((await tr.json()) as { id_token?: string }).id_token;
       if (!idToken) throw new ApiError(401, 'unauthenticated', 'identity provider returned no ID token');
-      const jwks = (await (await fetch(dsc.jwks_uri, { signal: AbortSignal.timeout(10_000) })).json()) as { keys: Record<string, any>[] };
-      const claims = verifyIdToken(idToken, jwks, { issuer: cfg.issuer, audience: cfg.client_id, nonce: st.data.nonce, now });
+      const claims = verifyIdToken(idToken, await jwks(cfg.issuer), { issuer: cfg.issuer, audience: cfg.client_id, nonce: st.data.nonce, now });
       const email = String(claims.email ?? '').toLowerCase();
       if (!email || claims.email_verified === false) throw new ApiError(403, 'forbidden', 'the identity provider did not give a verified email');
       const groups: string[] = Array.isArray(claims[cfg.groups_claim]) ? claims[cfg.groups_claim].map(String).slice(0, 200) : [];
@@ -263,6 +269,13 @@ export function identityHandlers(d: { tenancy: Tenancy; ready: () => Promise<Rec
       });
       await ctx.audit({ action: 'tenant.switched_out', category: 'identity', target, subject: p.user_id });
       return { access_token: s.token, token_type: 'Bearer' as const, expires_in: s.expires_in };
+    },
+
+    async logout(ctx) {
+      const p = user(ctx);
+      await ctx.q('UPDATE console_sessions SET revoked_at = $2 WHERE token_hash = $1', [p.session_hash, ctx.app.now()]);
+      await ctx.audit({ action: 'auth.signed_out', category: 'identity', target: p.user_id, subject: p.user_id });
+      return null;
     },
   };
 }

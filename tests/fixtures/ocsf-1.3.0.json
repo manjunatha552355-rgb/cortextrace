@@ -1,0 +1,3955 @@
+{
+ "source": "https://github.com/ocsf/ocsf-schema tag 1.3.0 (Apache-2.0)",
+ "version": "1.3.0",
+ "classes": {
+  "1001": {
+   "name": "file_activity",
+   "caption": "File System Activity",
+   "category_uid": 1,
+   "category_name": "System Activity",
+   "constraints": {},
+   "attributes": {
+    "access_mask": {
+     "type": "integer_t"
+    },
+    "action": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "action_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Denied",
+      "99": "Other"
+     }
+    },
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Create",
+      "2": "Read",
+      "3": "Update",
+      "4": "Delete",
+      "5": "Rename",
+      "6": "Set Attributes",
+      "7": "Set Security",
+      "8": "Get Attributes",
+      "9": "Get Security",
+      "10": "Encrypt",
+      "11": "Decrypt",
+      "12": "Mount",
+      "13": "Unmount",
+      "14": "Open",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor",
+     "required": true
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "attacks": {
+     "type": "object",
+     "object": "attack",
+     "array": true,
+     "profile": "security_control"
+    },
+    "authorizations": {
+     "type": "object",
+     "object": "authorization",
+     "array": true,
+     "profile": "security_control"
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "component": {
+     "type": "string_t"
+    },
+    "connection_uid": {
+     "type": "string_t"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "create_mask": {
+     "type": "string_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device",
+     "required": true
+    },
+    "disposition": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "disposition_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Blocked",
+      "3": "Quarantined",
+      "4": "Isolated",
+      "5": "Deleted",
+      "6": "Dropped",
+      "7": "Custom Action",
+      "8": "Approved",
+      "9": "Restored",
+      "10": "Exonerated",
+      "11": "Corrected",
+      "12": "Partially Corrected",
+      "13": "Uncorrected",
+      "14": "Delayed",
+      "15": "Detected",
+      "16": "No Action",
+      "17": "Logged",
+      "18": "Tagged",
+      "19": "Alert",
+      "20": "Count",
+      "21": "Reset",
+      "22": "Captcha",
+      "23": "Challenge",
+      "24": "Access Revoked",
+      "25": "Rejected",
+      "26": "Unauthorized",
+      "27": "Error",
+      "99": "Other"
+     }
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "file": {
+     "type": "object",
+     "object": "file",
+     "required": true
+    },
+    "file_diff": {
+     "type": "string_t"
+    },
+    "file_result": {
+     "type": "object",
+     "object": "file"
+    },
+    "firewall_rule": {
+     "type": "object",
+     "object": "firewall_rule",
+     "profile": "security_control"
+    },
+    "malware": {
+     "type": "object",
+     "object": "malware",
+     "array": true,
+     "profile": "security_control"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    }
+   }
+  },
+  "1007": {
+   "name": "process_activity",
+   "caption": "Process Activity",
+   "category_uid": 1,
+   "category_name": "System Activity",
+   "constraints": {},
+   "attributes": {
+    "action": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "action_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Denied",
+      "99": "Other"
+     }
+    },
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Launch",
+      "2": "Terminate",
+      "3": "Open",
+      "4": "Inject",
+      "5": "Set User ID",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor",
+     "required": true
+    },
+    "actual_permissions": {
+     "type": "integer_t"
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "attacks": {
+     "type": "object",
+     "object": "attack",
+     "array": true,
+     "profile": "security_control"
+    },
+    "authorizations": {
+     "type": "object",
+     "object": "authorization",
+     "array": true,
+     "profile": "security_control"
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device",
+     "required": true
+    },
+    "disposition": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "disposition_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Blocked",
+      "3": "Quarantined",
+      "4": "Isolated",
+      "5": "Deleted",
+      "6": "Dropped",
+      "7": "Custom Action",
+      "8": "Approved",
+      "9": "Restored",
+      "10": "Exonerated",
+      "11": "Corrected",
+      "12": "Partially Corrected",
+      "13": "Uncorrected",
+      "14": "Delayed",
+      "15": "Detected",
+      "16": "No Action",
+      "17": "Logged",
+      "18": "Tagged",
+      "19": "Alert",
+      "20": "Count",
+      "21": "Reset",
+      "22": "Captcha",
+      "23": "Challenge",
+      "24": "Access Revoked",
+      "25": "Rejected",
+      "26": "Unauthorized",
+      "27": "Error",
+      "99": "Other"
+     }
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "exit_code": {
+     "type": "integer_t"
+    },
+    "firewall_rule": {
+     "type": "object",
+     "object": "firewall_rule",
+     "profile": "security_control"
+    },
+    "injection_type": {
+     "type": "string_t"
+    },
+    "injection_type_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Remote Thread",
+      "2": "Load Library",
+      "3": "Queue APC",
+      "99": "Other"
+     }
+    },
+    "malware": {
+     "type": "object",
+     "object": "malware",
+     "array": true,
+     "profile": "security_control"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "module": {
+     "type": "object",
+     "object": "module"
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "process": {
+     "type": "object",
+     "object": "process",
+     "required": true
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "requested_permissions": {
+     "type": "integer_t"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    }
+   }
+  },
+  "2004": {
+   "name": "detection_finding",
+   "caption": "Detection Finding",
+   "category_uid": 2,
+   "category_name": "Findings",
+   "constraints": {},
+   "attributes": {
+    "action": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "action_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Denied",
+      "99": "Other"
+     }
+    },
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Create",
+      "2": "Update",
+      "3": "Close",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor",
+     "profile": "host"
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "attacks": {
+     "type": "object",
+     "object": "attack",
+     "array": true,
+     "profile": "security_control"
+    },
+    "authorizations": {
+     "type": "object",
+     "object": "authorization",
+     "array": true,
+     "profile": "security_control"
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "comment": {
+     "type": "string_t"
+    },
+    "confidence": {
+     "type": "string_t"
+    },
+    "confidence_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Low",
+      "2": "Medium",
+      "3": "High",
+      "99": "Other"
+     }
+    },
+    "confidence_score": {
+     "type": "integer_t"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device"
+    },
+    "disposition": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "disposition_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Blocked",
+      "3": "Quarantined",
+      "4": "Isolated",
+      "5": "Deleted",
+      "6": "Dropped",
+      "7": "Custom Action",
+      "8": "Approved",
+      "9": "Restored",
+      "10": "Exonerated",
+      "11": "Corrected",
+      "12": "Partially Corrected",
+      "13": "Uncorrected",
+      "14": "Delayed",
+      "15": "Detected",
+      "16": "No Action",
+      "17": "Logged",
+      "18": "Tagged",
+      "19": "Alert",
+      "20": "Count",
+      "21": "Reset",
+      "22": "Captcha",
+      "23": "Challenge",
+      "24": "Access Revoked",
+      "25": "Rejected",
+      "26": "Unauthorized",
+      "27": "Error",
+      "99": "Other"
+     }
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "evidences": {
+     "type": "object",
+     "object": "evidences",
+     "array": true
+    },
+    "finding_info": {
+     "type": "object",
+     "object": "finding_info",
+     "required": true
+    },
+    "firewall_rule": {
+     "type": "object",
+     "object": "firewall_rule",
+     "profile": "security_control"
+    },
+    "impact": {
+     "type": "string_t"
+    },
+    "impact_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Low",
+      "2": "Medium",
+      "3": "High",
+      "4": "Critical",
+      "99": "Other"
+     }
+    },
+    "impact_score": {
+     "type": "integer_t"
+    },
+    "malware": {
+     "type": "object",
+     "object": "malware",
+     "array": true,
+     "profile": "security_control"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "remediation": {
+     "type": "object",
+     "object": "remediation"
+    },
+    "resources": {
+     "type": "object",
+     "object": "resource_details",
+     "array": true
+    },
+    "risk_details": {
+     "type": "string_t"
+    },
+    "risk_level": {
+     "type": "string_t"
+    },
+    "risk_level_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Info",
+      "1": "Low",
+      "2": "Medium",
+      "3": "High",
+      "4": "Critical",
+      "99": "Other"
+     }
+    },
+    "risk_score": {
+     "type": "integer_t"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "New",
+      "2": "In Progress",
+      "3": "Suppressed",
+      "4": "Resolved",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    },
+    "vulnerabilities": {
+     "type": "object",
+     "object": "vulnerability",
+     "array": true
+    }
+   }
+  },
+  "3001": {
+   "name": "account_change",
+   "caption": "Account Change",
+   "category_uid": 3,
+   "category_name": "Identity & Access Management",
+   "constraints": {},
+   "attributes": {
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Create",
+      "2": "Enable",
+      "3": "Password Change",
+      "4": "Password Reset",
+      "5": "Disable",
+      "6": "Delete",
+      "7": "Attach Policy",
+      "8": "Detach Policy",
+      "9": "Lock",
+      "10": "MFA Factor Enable",
+      "11": "MFA Factor Disable",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor"
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device",
+     "profile": "host"
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "http_request": {
+     "type": "object",
+     "object": "http_request"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "policy": {
+     "type": "object",
+     "object": "policy"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "src_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    },
+    "user": {
+     "type": "object",
+     "object": "user",
+     "required": true
+    },
+    "user_result": {
+     "type": "object",
+     "object": "user"
+    }
+   }
+  },
+  "3002": {
+   "name": "authentication",
+   "caption": "Authentication",
+   "category_uid": 3,
+   "category_name": "Identity & Access Management",
+   "constraints": {
+    "at_least_one": [
+     "service",
+     "dst_endpoint"
+    ]
+   },
+   "attributes": {
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Logon",
+      "2": "Logoff",
+      "3": "Authentication Ticket",
+      "4": "Service Ticket Request",
+      "5": "Service Ticket Renew",
+      "6": "Preauth",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor"
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "auth_factors": {
+     "type": "object",
+     "object": "auth_factor",
+     "array": true
+    },
+    "auth_protocol": {
+     "type": "string_t"
+    },
+    "auth_protocol_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "NTLM",
+      "2": "Kerberos",
+      "3": "Digest",
+      "4": "OpenID",
+      "5": "SAML",
+      "6": "OAUTH 2.0",
+      "7": "PAP",
+      "8": "CHAP",
+      "9": "EAP",
+      "10": "RADIUS",
+      "99": "Other"
+     }
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "certificate": {
+     "type": "object",
+     "object": "certificate"
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device",
+     "profile": "host"
+    },
+    "dst_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "http_request": {
+     "type": "object",
+     "object": "http_request"
+    },
+    "is_cleartext": {
+     "type": "boolean_t"
+    },
+    "is_mfa": {
+     "type": "boolean_t"
+    },
+    "is_new_logon": {
+     "type": "boolean_t"
+    },
+    "is_remote": {
+     "type": "boolean_t"
+    },
+    "logon_process": {
+     "type": "object",
+     "object": "process"
+    },
+    "logon_type": {
+     "type": "string_t"
+    },
+    "logon_type_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "System",
+      "2": "Interactive",
+      "3": "Network",
+      "4": "Batch",
+      "5": "OS Service",
+      "7": "Unlock",
+      "8": "Network Cleartext",
+      "9": "New Credentials",
+      "10": "Remote Interactive",
+      "11": "Cached Interactive",
+      "12": "Cached Remote Interactive",
+      "13": "Cached Unlock",
+      "99": "Other"
+     }
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "service": {
+     "type": "object",
+     "object": "service"
+    },
+    "session": {
+     "type": "object",
+     "object": "session"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "src_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    },
+    "user": {
+     "type": "object",
+     "object": "user",
+     "required": true
+    }
+   }
+  },
+  "3004": {
+   "name": "entity_management",
+   "caption": "Entity Management",
+   "category_uid": 3,
+   "category_name": "Identity & Access Management",
+   "constraints": {},
+   "attributes": {
+    "access_list": {
+     "type": "string_t",
+     "array": true
+    },
+    "access_mask": {
+     "type": "integer_t"
+    },
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Create",
+      "2": "Read",
+      "3": "Update",
+      "4": "Delete",
+      "5": "Move",
+      "6": "Enroll",
+      "7": "Unenroll",
+      "8": "Enable",
+      "9": "Disable",
+      "10": "Activate",
+      "11": "Deactivate",
+      "12": "Suspend",
+      "13": "Resume",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor"
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "comment": {
+     "type": "string_t"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device",
+     "profile": "host"
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "entity": {
+     "type": "object",
+     "object": "managed_entity",
+     "required": true
+    },
+    "entity_result": {
+     "type": "object",
+     "object": "managed_entity"
+    },
+    "http_request": {
+     "type": "object",
+     "object": "http_request"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "src_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    }
+   }
+  },
+  "4001": {
+   "name": "network_activity",
+   "caption": "Network Activity",
+   "category_uid": 4,
+   "category_name": "Network Activity",
+   "constraints": {},
+   "attributes": {
+    "action": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "action_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Denied",
+      "99": "Other"
+     }
+    },
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Open",
+      "2": "Close",
+      "3": "Reset",
+      "4": "Fail",
+      "5": "Refuse",
+      "6": "Traffic",
+      "7": "Listen",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor",
+     "profile": "host"
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "app_name": {
+     "type": "string_t"
+    },
+    "attacks": {
+     "type": "object",
+     "object": "attack",
+     "array": true,
+     "profile": "security_control"
+    },
+    "authorizations": {
+     "type": "object",
+     "object": "authorization",
+     "array": true,
+     "profile": "security_control"
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "connection_info": {
+     "type": "object",
+     "object": "network_connection_info"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device",
+     "profile": "host"
+    },
+    "disposition": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "disposition_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Blocked",
+      "3": "Quarantined",
+      "4": "Isolated",
+      "5": "Deleted",
+      "6": "Dropped",
+      "7": "Custom Action",
+      "8": "Approved",
+      "9": "Restored",
+      "10": "Exonerated",
+      "11": "Corrected",
+      "12": "Partially Corrected",
+      "13": "Uncorrected",
+      "14": "Delayed",
+      "15": "Detected",
+      "16": "No Action",
+      "17": "Logged",
+      "18": "Tagged",
+      "19": "Alert",
+      "20": "Count",
+      "21": "Reset",
+      "22": "Captcha",
+      "23": "Challenge",
+      "24": "Access Revoked",
+      "25": "Rejected",
+      "26": "Unauthorized",
+      "27": "Error",
+      "99": "Other"
+     }
+    },
+    "dst_endpoint": {
+     "type": "object",
+     "object": "network_endpoint",
+     "required": true
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "firewall_rule": {
+     "type": "object",
+     "object": "firewall_rule",
+     "profile": "security_control"
+    },
+    "ja4_fingerprint_list": {
+     "type": "object",
+     "object": "ja4_fingerprint",
+     "array": true
+    },
+    "load_balancer": {
+     "type": "object",
+     "object": "load_balancer",
+     "profile": "load_balancer"
+    },
+    "malware": {
+     "type": "object",
+     "object": "malware",
+     "array": true,
+     "profile": "security_control"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "proxy": {
+     "type": "object",
+     "object": "network_proxy"
+    },
+    "proxy_connection_info": {
+     "type": "object",
+     "object": "network_connection_info",
+     "profile": "network_proxy"
+    },
+    "proxy_endpoint": {
+     "type": "object",
+     "object": "network_proxy",
+     "profile": "network_proxy"
+    },
+    "proxy_http_request": {
+     "type": "object",
+     "object": "http_request",
+     "profile": "network_proxy"
+    },
+    "proxy_http_response": {
+     "type": "object",
+     "object": "http_response",
+     "profile": "network_proxy"
+    },
+    "proxy_tls": {
+     "type": "object",
+     "object": "tls",
+     "profile": "network_proxy"
+    },
+    "proxy_traffic": {
+     "type": "object",
+     "object": "network_traffic",
+     "profile": "network_proxy"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "src_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "tls": {
+     "type": "object",
+     "object": "tls"
+    },
+    "traffic": {
+     "type": "object",
+     "object": "network_traffic"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    },
+    "url": {
+     "type": "object",
+     "object": "url"
+    }
+   }
+  },
+  "4002": {
+   "name": "http_activity",
+   "caption": "HTTP Activity",
+   "category_uid": 4,
+   "category_name": "Network Activity",
+   "constraints": {},
+   "attributes": {
+    "action": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "action_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Denied",
+      "99": "Other"
+     }
+    },
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Connect",
+      "2": "Delete",
+      "3": "Get",
+      "4": "Head",
+      "5": "Options",
+      "6": "Post",
+      "7": "Put",
+      "8": "Trace",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor",
+     "profile": "host"
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "app_name": {
+     "type": "string_t"
+    },
+    "attacks": {
+     "type": "object",
+     "object": "attack",
+     "array": true,
+     "profile": "security_control"
+    },
+    "authorizations": {
+     "type": "object",
+     "object": "authorization",
+     "array": true,
+     "profile": "security_control"
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "connection_info": {
+     "type": "object",
+     "object": "network_connection_info"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device",
+     "profile": "host"
+    },
+    "disposition": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "disposition_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Blocked",
+      "3": "Quarantined",
+      "4": "Isolated",
+      "5": "Deleted",
+      "6": "Dropped",
+      "7": "Custom Action",
+      "8": "Approved",
+      "9": "Restored",
+      "10": "Exonerated",
+      "11": "Corrected",
+      "12": "Partially Corrected",
+      "13": "Uncorrected",
+      "14": "Delayed",
+      "15": "Detected",
+      "16": "No Action",
+      "17": "Logged",
+      "18": "Tagged",
+      "19": "Alert",
+      "20": "Count",
+      "21": "Reset",
+      "22": "Captcha",
+      "23": "Challenge",
+      "24": "Access Revoked",
+      "25": "Rejected",
+      "26": "Unauthorized",
+      "27": "Error",
+      "99": "Other"
+     }
+    },
+    "dst_endpoint": {
+     "type": "object",
+     "object": "network_endpoint",
+     "required": true
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "file": {
+     "type": "object",
+     "object": "file"
+    },
+    "firewall_rule": {
+     "type": "object",
+     "object": "firewall_rule",
+     "profile": "security_control"
+    },
+    "http_cookies": {
+     "type": "object",
+     "object": "http_cookie",
+     "array": true
+    },
+    "http_request": {
+     "type": "object",
+     "object": "http_request",
+     "required": true
+    },
+    "http_response": {
+     "type": "object",
+     "object": "http_response",
+     "required": true
+    },
+    "http_status": {
+     "type": "integer_t"
+    },
+    "ja4_fingerprint_list": {
+     "type": "object",
+     "object": "ja4_fingerprint",
+     "array": true
+    },
+    "load_balancer": {
+     "type": "object",
+     "object": "load_balancer",
+     "profile": "load_balancer"
+    },
+    "malware": {
+     "type": "object",
+     "object": "malware",
+     "array": true,
+     "profile": "security_control"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "proxy": {
+     "type": "object",
+     "object": "network_proxy"
+    },
+    "proxy_connection_info": {
+     "type": "object",
+     "object": "network_connection_info",
+     "profile": "network_proxy"
+    },
+    "proxy_endpoint": {
+     "type": "object",
+     "object": "network_proxy",
+     "profile": "network_proxy"
+    },
+    "proxy_http_request": {
+     "type": "object",
+     "object": "http_request",
+     "profile": "network_proxy"
+    },
+    "proxy_http_response": {
+     "type": "object",
+     "object": "http_response",
+     "profile": "network_proxy"
+    },
+    "proxy_tls": {
+     "type": "object",
+     "object": "tls",
+     "profile": "network_proxy"
+    },
+    "proxy_traffic": {
+     "type": "object",
+     "object": "network_traffic",
+     "profile": "network_proxy"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "src_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "tls": {
+     "type": "object",
+     "object": "tls"
+    },
+    "traffic": {
+     "type": "object",
+     "object": "network_traffic"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    }
+   }
+  },
+  "4003": {
+   "name": "dns_activity",
+   "caption": "DNS Activity",
+   "category_uid": 4,
+   "category_name": "Network Activity",
+   "constraints": {},
+   "attributes": {
+    "action": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "action_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Denied",
+      "99": "Other"
+     }
+    },
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Query",
+      "2": "Response",
+      "6": "Traffic",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor",
+     "profile": "host"
+    },
+    "answers": {
+     "type": "object",
+     "object": "dns_answer",
+     "array": true
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "profile": "cloud"
+    },
+    "app_name": {
+     "type": "string_t"
+    },
+    "attacks": {
+     "type": "object",
+     "object": "attack",
+     "array": true,
+     "profile": "security_control"
+    },
+    "authorizations": {
+     "type": "object",
+     "object": "authorization",
+     "array": true,
+     "profile": "security_control"
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "connection_info": {
+     "type": "object",
+     "object": "network_connection_info"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device",
+     "profile": "host"
+    },
+    "disposition": {
+     "type": "string_t",
+     "profile": "security_control"
+    },
+    "disposition_id": {
+     "type": "integer_t",
+     "profile": "security_control",
+     "enum": {
+      "0": "Unknown",
+      "1": "Allowed",
+      "2": "Blocked",
+      "3": "Quarantined",
+      "4": "Isolated",
+      "5": "Deleted",
+      "6": "Dropped",
+      "7": "Custom Action",
+      "8": "Approved",
+      "9": "Restored",
+      "10": "Exonerated",
+      "11": "Corrected",
+      "12": "Partially Corrected",
+      "13": "Uncorrected",
+      "14": "Delayed",
+      "15": "Detected",
+      "16": "No Action",
+      "17": "Logged",
+      "18": "Tagged",
+      "19": "Alert",
+      "20": "Count",
+      "21": "Reset",
+      "22": "Captcha",
+      "23": "Challenge",
+      "24": "Access Revoked",
+      "25": "Rejected",
+      "26": "Unauthorized",
+      "27": "Error",
+      "99": "Other"
+     }
+    },
+    "dst_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "firewall_rule": {
+     "type": "object",
+     "object": "firewall_rule",
+     "profile": "security_control"
+    },
+    "ja4_fingerprint_list": {
+     "type": "object",
+     "object": "ja4_fingerprint",
+     "array": true
+    },
+    "load_balancer": {
+     "type": "object",
+     "object": "load_balancer",
+     "profile": "load_balancer"
+    },
+    "malware": {
+     "type": "object",
+     "object": "malware",
+     "array": true,
+     "profile": "security_control"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "proxy": {
+     "type": "object",
+     "object": "network_proxy"
+    },
+    "proxy_connection_info": {
+     "type": "object",
+     "object": "network_connection_info",
+     "profile": "network_proxy"
+    },
+    "proxy_endpoint": {
+     "type": "object",
+     "object": "network_proxy",
+     "profile": "network_proxy"
+    },
+    "proxy_http_request": {
+     "type": "object",
+     "object": "http_request",
+     "profile": "network_proxy"
+    },
+    "proxy_http_response": {
+     "type": "object",
+     "object": "http_response",
+     "profile": "network_proxy"
+    },
+    "proxy_tls": {
+     "type": "object",
+     "object": "tls",
+     "profile": "network_proxy"
+    },
+    "proxy_traffic": {
+     "type": "object",
+     "object": "network_traffic",
+     "profile": "network_proxy"
+    },
+    "query": {
+     "type": "object",
+     "object": "dns_query"
+    },
+    "query_time": {
+     "type": "long_t"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "rcode": {
+     "type": "string_t"
+    },
+    "rcode_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "NoError",
+      "1": "FormError",
+      "2": "ServError",
+      "3": "NXDomain",
+      "4": "NotImp",
+      "5": "Refused",
+      "6": "YXDomain",
+      "7": "YXRRSet",
+      "8": "NXRRSet",
+      "9": "NotAuth",
+      "10": "NotZone",
+      "11": "DSOTYPENI",
+      "16": "BADSIG_VERS",
+      "17": "BADKEY",
+      "18": "BADTIME",
+      "19": "BADMODE",
+      "20": "BADNAME",
+      "21": "BADALG",
+      "22": "BADTRUNC",
+      "23": "BADCOOKIE",
+      "24": "Unassigned",
+      "25": "Reserved",
+      "99": "Other"
+     }
+    },
+    "response_time": {
+     "type": "long_t"
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "src_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "tls": {
+     "type": "object",
+     "object": "tls"
+    },
+    "traffic": {
+     "type": "object",
+     "object": "network_traffic"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    }
+   }
+  },
+  "6003": {
+   "name": "api_activity",
+   "caption": "API Activity",
+   "category_uid": 6,
+   "category_name": "Application Activity",
+   "constraints": {},
+   "attributes": {
+    "activity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Create",
+      "2": "Read",
+      "3": "Update",
+      "4": "Delete",
+      "99": "Other"
+     }
+    },
+    "activity_name": {
+     "type": "string_t"
+    },
+    "actor": {
+     "type": "object",
+     "object": "actor",
+     "required": true
+    },
+    "api": {
+     "type": "object",
+     "object": "api",
+     "required": true
+    },
+    "category_name": {
+     "type": "string_t"
+    },
+    "category_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "class_name": {
+     "type": "string_t"
+    },
+    "class_uid": {
+     "type": "integer_t",
+     "required": true
+    },
+    "cloud": {
+     "type": "object",
+     "object": "cloud",
+     "profile": "cloud"
+    },
+    "count": {
+     "type": "integer_t"
+    },
+    "dst_endpoint": {
+     "type": "object",
+     "object": "network_endpoint"
+    },
+    "duration": {
+     "type": "long_t"
+    },
+    "end_time": {
+     "type": "long_t"
+    },
+    "enrichments": {
+     "type": "object",
+     "object": "enrichment",
+     "array": true
+    },
+    "http_request": {
+     "type": "object",
+     "object": "http_request"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "metadata": {
+     "type": "object",
+     "object": "metadata",
+     "required": true
+    },
+    "observables": {
+     "type": "object",
+     "object": "observable",
+     "array": true
+    },
+    "osint": {
+     "type": "object",
+     "object": "osint",
+     "array": true,
+     "profile": "osint"
+    },
+    "raw_data": {
+     "type": "string_t"
+    },
+    "resources": {
+     "type": "object",
+     "object": "resource_details",
+     "array": true
+    },
+    "severity": {
+     "type": "string_t"
+    },
+    "severity_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Informational",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "Critical",
+      "6": "Fatal",
+      "99": "Other"
+     }
+    },
+    "src_endpoint": {
+     "type": "object",
+     "object": "network_endpoint",
+     "required": true
+    },
+    "start_time": {
+     "type": "long_t"
+    },
+    "status": {
+     "type": "string_t"
+    },
+    "status_code": {
+     "type": "string_t"
+    },
+    "status_detail": {
+     "type": "string_t"
+    },
+    "status_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Success",
+      "2": "Failure",
+      "99": "Other"
+     }
+    },
+    "time": {
+     "type": "long_t",
+     "required": true
+    },
+    "timezone_offset": {
+     "type": "integer_t"
+    },
+    "type_name": {
+     "type": "string_t"
+    },
+    "type_uid": {
+     "type": "long_t",
+     "required": true
+    },
+    "unmapped": {
+     "type": "object",
+     "object": "object"
+    }
+   }
+  }
+ },
+ "objects": {
+  "metadata": {
+   "constraints": {},
+   "attributes": {
+    "correlation_uid": {
+     "type": "string_t"
+    },
+    "data_classification": {
+     "type": "object",
+     "object": "data_classification",
+     "profile": "data_classification"
+    },
+    "event_code": {
+     "type": "string_t"
+    },
+    "extension": {
+     "type": "object",
+     "object": "extension"
+    },
+    "extensions": {
+     "type": "object",
+     "object": "extension",
+     "array": true
+    },
+    "labels": {
+     "type": "string_t",
+     "array": true
+    },
+    "log_level": {
+     "type": "string_t"
+    },
+    "log_name": {
+     "type": "string_t"
+    },
+    "log_provider": {
+     "type": "string_t"
+    },
+    "log_version": {
+     "type": "string_t"
+    },
+    "logged_time": {
+     "type": "long_t"
+    },
+    "loggers": {
+     "type": "object",
+     "object": "logger",
+     "array": true
+    },
+    "modified_time": {
+     "type": "long_t"
+    },
+    "original_time": {
+     "type": "string_t"
+    },
+    "processed_time": {
+     "type": "long_t"
+    },
+    "product": {
+     "type": "object",
+     "object": "product",
+     "required": true
+    },
+    "profiles": {
+     "type": "string_t",
+     "array": true
+    },
+    "sequence": {
+     "type": "integer_t"
+    },
+    "tenant_uid": {
+     "type": "string_t"
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "version": {
+     "type": "string_t",
+     "required": true
+    }
+   }
+  },
+  "product": {
+   "constraints": {
+    "at_least_one": [
+     "name",
+     "uid"
+    ]
+   },
+   "attributes": {
+    "cpe_name": {
+     "type": "string_t"
+    },
+    "data_classification": {
+     "type": "object",
+     "object": "data_classification",
+     "profile": "data_classification"
+    },
+    "feature": {
+     "type": "object",
+     "object": "feature"
+    },
+    "lang": {
+     "type": "string_t"
+    },
+    "name": {
+     "type": "string_t"
+    },
+    "path": {
+     "type": "string_t"
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "url_string": {
+     "type": "string_t"
+    },
+    "vendor_name": {
+     "type": "string_t",
+     "required": true
+    },
+    "version": {
+     "type": "string_t"
+    }
+   }
+  },
+  "user": {
+   "constraints": {
+    "at_least_one": [
+     "account",
+     "name",
+     "uid"
+    ]
+   },
+   "attributes": {
+    "account": {
+     "type": "object",
+     "object": "account"
+    },
+    "credential_uid": {
+     "type": "string_t"
+    },
+    "domain": {
+     "type": "string_t"
+    },
+    "email_addr": {
+     "type": "string_t"
+    },
+    "full_name": {
+     "type": "string_t"
+    },
+    "groups": {
+     "type": "object",
+     "object": "group",
+     "array": true
+    },
+    "ldap_person": {
+     "type": "object",
+     "object": "ldap_person"
+    },
+    "name": {
+     "type": "string_t"
+    },
+    "org": {
+     "type": "object",
+     "object": "organization"
+    },
+    "risk_level": {
+     "type": "string_t"
+    },
+    "risk_level_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Info",
+      "1": "Low",
+      "2": "Medium",
+      "3": "High",
+      "4": "Critical",
+      "99": "Other"
+     }
+    },
+    "risk_score": {
+     "type": "integer_t"
+    },
+    "type": {
+     "type": "string_t"
+    },
+    "type_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "User",
+      "2": "Admin",
+      "3": "System",
+      "99": "Other"
+     }
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "uid_alt": {
+     "type": "string_t"
+    }
+   }
+  },
+  "session": {
+   "constraints": {},
+   "attributes": {
+    "count": {
+     "type": "integer_t"
+    },
+    "created_time": {
+     "type": "long_t"
+    },
+    "credential_uid": {
+     "type": "string_t"
+    },
+    "expiration_reason": {
+     "type": "string_t"
+    },
+    "expiration_time": {
+     "type": "long_t"
+    },
+    "is_mfa": {
+     "type": "boolean_t"
+    },
+    "is_remote": {
+     "type": "boolean_t"
+    },
+    "is_vpn": {
+     "type": "boolean_t"
+    },
+    "issuer": {
+     "type": "string_t"
+    },
+    "terminal": {
+     "type": "string_t"
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "uid_alt": {
+     "type": "string_t"
+    },
+    "uuid": {
+     "type": "string_t"
+    }
+   }
+  },
+  "process": {
+   "constraints": {
+    "at_least_one": [
+     "pid",
+     "uid"
+    ]
+   },
+   "attributes": {
+    "cmd_line": {
+     "type": "string_t"
+    },
+    "container": {
+     "type": "object",
+     "object": "container",
+     "profile": "container"
+    },
+    "created_time": {
+     "type": "long_t"
+    },
+    "file": {
+     "type": "object",
+     "object": "file"
+    },
+    "integrity": {
+     "type": "string_t"
+    },
+    "integrity_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Untrusted",
+      "2": "Low",
+      "3": "Medium",
+      "4": "High",
+      "5": "System",
+      "6": "Protected",
+      "99": "Other"
+     }
+    },
+    "lineage": {
+     "type": "string_t",
+     "array": true
+    },
+    "loaded_modules": {
+     "type": "string_t",
+     "array": true
+    },
+    "name": {
+     "type": "string_t"
+    },
+    "namespace_pid": {
+     "type": "integer_t",
+     "profile": "container"
+    },
+    "parent_process": {
+     "type": "object",
+     "object": "process"
+    },
+    "pid": {
+     "type": "integer_t"
+    },
+    "sandbox": {
+     "type": "string_t"
+    },
+    "session": {
+     "type": "object",
+     "object": "session"
+    },
+    "terminated_time": {
+     "type": "long_t"
+    },
+    "tid": {
+     "type": "integer_t"
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "user": {
+     "type": "object",
+     "object": "user"
+    },
+    "xattributes": {
+     "type": "object",
+     "object": "object"
+    }
+   }
+  },
+  "actor": {
+   "constraints": {
+    "at_least_one": [
+     "process",
+     "user",
+     "invoked_by",
+     "session",
+     "app_name",
+     "app_uid"
+    ]
+   },
+   "attributes": {
+    "app_name": {
+     "type": "string_t"
+    },
+    "app_uid": {
+     "type": "string_t"
+    },
+    "authorizations": {
+     "type": "object",
+     "object": "authorization",
+     "array": true
+    },
+    "idp": {
+     "type": "object",
+     "object": "idp"
+    },
+    "invoked_by": {
+     "type": "string_t"
+    },
+    "process": {
+     "type": "object",
+     "object": "process"
+    },
+    "session": {
+     "type": "object",
+     "object": "session"
+    },
+    "user": {
+     "type": "object",
+     "object": "user"
+    }
+   }
+  },
+  "device": {
+   "constraints": {
+    "at_least_one": [
+     "ip",
+     "uid",
+     "name",
+     "hostname",
+     "instance_uid",
+     "interface_uid",
+     "interface_name"
+    ]
+   },
+   "attributes": {
+    "agent_list": {
+     "type": "object",
+     "object": "agent",
+     "array": true
+    },
+    "autoscale_uid": {
+     "type": "string_t"
+    },
+    "boot_time": {
+     "type": "long_t"
+    },
+    "container": {
+     "type": "object",
+     "object": "container",
+     "profile": "container"
+    },
+    "created_time": {
+     "type": "long_t"
+    },
+    "desc": {
+     "type": "string_t"
+    },
+    "domain": {
+     "type": "string_t"
+    },
+    "first_seen_time": {
+     "type": "long_t"
+    },
+    "groups": {
+     "type": "object",
+     "object": "group",
+     "array": true
+    },
+    "hostname": {
+     "type": "string_t"
+    },
+    "hw_info": {
+     "type": "object",
+     "object": "device_hw_info"
+    },
+    "hypervisor": {
+     "type": "string_t"
+    },
+    "image": {
+     "type": "object",
+     "object": "image"
+    },
+    "imei": {
+     "type": "string_t"
+    },
+    "instance_uid": {
+     "type": "string_t"
+    },
+    "interface_name": {
+     "type": "string_t"
+    },
+    "interface_uid": {
+     "type": "string_t"
+    },
+    "ip": {
+     "type": "string_t"
+    },
+    "is_compliant": {
+     "type": "boolean_t"
+    },
+    "is_managed": {
+     "type": "boolean_t"
+    },
+    "is_personal": {
+     "type": "boolean_t"
+    },
+    "is_trusted": {
+     "type": "boolean_t"
+    },
+    "last_seen_time": {
+     "type": "long_t"
+    },
+    "location": {
+     "type": "object",
+     "object": "location"
+    },
+    "mac": {
+     "type": "string_t"
+    },
+    "modified_time": {
+     "type": "long_t"
+    },
+    "name": {
+     "type": "string_t"
+    },
+    "namespace_pid": {
+     "type": "integer_t",
+     "profile": "container"
+    },
+    "network_interfaces": {
+     "type": "object",
+     "object": "network_interface",
+     "array": true
+    },
+    "org": {
+     "type": "object",
+     "object": "organization"
+    },
+    "os": {
+     "type": "object",
+     "object": "os"
+    },
+    "owner": {
+     "type": "object",
+     "object": "user"
+    },
+    "region": {
+     "type": "string_t"
+    },
+    "risk_level": {
+     "type": "string_t"
+    },
+    "risk_level_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Info",
+      "1": "Low",
+      "2": "Medium",
+      "3": "High",
+      "4": "Critical",
+      "99": "Other"
+     }
+    },
+    "risk_score": {
+     "type": "integer_t"
+    },
+    "subnet": {
+     "type": "string_t"
+    },
+    "subnet_uid": {
+     "type": "string_t"
+    },
+    "type": {
+     "type": "string_t"
+    },
+    "type_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Server",
+      "2": "Desktop",
+      "3": "Laptop",
+      "4": "Tablet",
+      "5": "Mobile",
+      "6": "Virtual",
+      "7": "IOT",
+      "8": "Browser",
+      "9": "Firewall",
+      "10": "Switch",
+      "11": "Hub",
+      "12": "Router",
+      "13": "IDS",
+      "14": "IPS",
+      "15": "Load Balancer",
+      "99": "Other"
+     }
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "uid_alt": {
+     "type": "string_t"
+    },
+    "vlan_uid": {
+     "type": "string_t"
+    },
+    "vpc_uid": {
+     "type": "string_t"
+    },
+    "zone": {
+     "type": "string_t"
+    }
+   }
+  },
+  "file": {
+   "constraints": {},
+   "attributes": {
+    "accessed_time": {
+     "type": "long_t"
+    },
+    "accessor": {
+     "type": "object",
+     "object": "user"
+    },
+    "attributes": {
+     "type": "integer_t"
+    },
+    "company_name": {
+     "type": "string_t"
+    },
+    "confidentiality": {
+     "type": "string_t"
+    },
+    "confidentiality_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Not Confidential",
+      "2": "Confidential",
+      "3": "Secret",
+      "4": "Top Secret",
+      "5": "Private",
+      "6": "Restricted",
+      "99": "Other"
+     }
+    },
+    "created_time": {
+     "type": "long_t"
+    },
+    "creator": {
+     "type": "object",
+     "object": "user"
+    },
+    "data_classification": {
+     "type": "object",
+     "object": "data_classification",
+     "profile": "data_classification"
+    },
+    "desc": {
+     "type": "string_t"
+    },
+    "ext": {
+     "type": "string_t"
+    },
+    "hashes": {
+     "type": "object",
+     "object": "fingerprint",
+     "array": true
+    },
+    "is_system": {
+     "type": "boolean_t"
+    },
+    "mime_type": {
+     "type": "string_t"
+    },
+    "modified_time": {
+     "type": "long_t"
+    },
+    "modifier": {
+     "type": "object",
+     "object": "user"
+    },
+    "name": {
+     "type": "string_t",
+     "required": true
+    },
+    "owner": {
+     "type": "object",
+     "object": "user"
+    },
+    "parent_folder": {
+     "type": "string_t"
+    },
+    "path": {
+     "type": "string_t"
+    },
+    "product": {
+     "type": "object",
+     "object": "product"
+    },
+    "security_descriptor": {
+     "type": "string_t"
+    },
+    "signature": {
+     "type": "object",
+     "object": "digital_signature"
+    },
+    "size": {
+     "type": "long_t"
+    },
+    "type": {
+     "type": "string_t"
+    },
+    "type_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Regular File",
+      "2": "Folder",
+      "3": "Character Device",
+      "4": "Block Device",
+      "5": "Local Socket",
+      "6": "Named Pipe",
+      "7": "Symbolic Link",
+      "99": "Other"
+     }
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "version": {
+     "type": "string_t"
+    },
+    "xattributes": {
+     "type": "object",
+     "object": "object"
+    }
+   }
+  },
+  "network_endpoint": {
+   "constraints": {
+    "at_least_one": [
+     "ip",
+     "uid",
+     "name",
+     "hostname",
+     "svc_name",
+     "instance_uid",
+     "interface_uid",
+     "interface_name"
+    ]
+   },
+   "attributes": {
+    "agent_list": {
+     "type": "object",
+     "object": "agent",
+     "array": true
+    },
+    "autonomous_system": {
+     "type": "object",
+     "object": "autonomous_system"
+    },
+    "container": {
+     "type": "object",
+     "object": "container",
+     "profile": "container"
+    },
+    "domain": {
+     "type": "string_t"
+    },
+    "hostname": {
+     "type": "string_t"
+    },
+    "hw_info": {
+     "type": "object",
+     "object": "device_hw_info"
+    },
+    "instance_uid": {
+     "type": "string_t"
+    },
+    "interface_name": {
+     "type": "string_t"
+    },
+    "interface_uid": {
+     "type": "string_t"
+    },
+    "intermediate_ips": {
+     "type": "string_t",
+     "array": true
+    },
+    "ip": {
+     "type": "string_t"
+    },
+    "location": {
+     "type": "object",
+     "object": "location"
+    },
+    "mac": {
+     "type": "string_t"
+    },
+    "name": {
+     "type": "string_t"
+    },
+    "namespace_pid": {
+     "type": "integer_t",
+     "profile": "container"
+    },
+    "os": {
+     "type": "object",
+     "object": "os"
+    },
+    "owner": {
+     "type": "object",
+     "object": "user"
+    },
+    "port": {
+     "type": "integer_t"
+    },
+    "proxy_endpoint": {
+     "type": "object",
+     "object": "network_proxy"
+    },
+    "subnet_uid": {
+     "type": "string_t"
+    },
+    "svc_name": {
+     "type": "string_t"
+    },
+    "type": {
+     "type": "string_t"
+    },
+    "type_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Server",
+      "2": "Desktop",
+      "3": "Laptop",
+      "4": "Tablet",
+      "5": "Mobile",
+      "6": "Virtual",
+      "7": "IOT",
+      "8": "Browser",
+      "9": "Firewall",
+      "10": "Switch",
+      "11": "Hub",
+      "12": "Router",
+      "13": "IDS",
+      "14": "IPS",
+      "15": "Load Balancer",
+      "99": "Other"
+     }
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "vlan_uid": {
+     "type": "string_t"
+    },
+    "vpc_uid": {
+     "type": "string_t"
+    },
+    "zone": {
+     "type": "string_t"
+    }
+   }
+  },
+  "network_connection_info": {
+   "constraints": {},
+   "attributes": {
+    "boundary": {
+     "type": "string_t"
+    },
+    "boundary_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Localhost",
+      "2": "Internal",
+      "3": "External",
+      "4": "Same VPC",
+      "5": "Internet/VPC Gateway",
+      "6": "Virtual Private Gateway",
+      "7": "Intra-region VPC",
+      "8": "Inter-region VPC",
+      "9": "Local Gateway",
+      "10": "Gateway VPC",
+      "11": "Internet Gateway",
+      "99": "Other"
+     }
+    },
+    "direction": {
+     "type": "string_t"
+    },
+    "direction_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Inbound",
+      "2": "Outbound",
+      "3": "Lateral",
+      "99": "Other"
+     }
+    },
+    "protocol_name": {
+     "type": "string_t"
+    },
+    "protocol_num": {
+     "type": "integer_t"
+    },
+    "protocol_ver": {
+     "type": "string_t"
+    },
+    "protocol_ver_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "4": "Internet Protocol version 4 (IPv4)",
+      "6": "Internet Protocol version 6 (IPv6)",
+      "99": "Other"
+     }
+    },
+    "session": {
+     "type": "object",
+     "object": "session"
+    },
+    "tcp_flags": {
+     "type": "integer_t"
+    },
+    "uid": {
+     "type": "string_t"
+    }
+   }
+  },
+  "service": {
+   "constraints": {
+    "at_least_one": [
+     "name",
+     "uid"
+    ]
+   },
+   "attributes": {
+    "labels": {
+     "type": "string_t",
+     "array": true
+    },
+    "name": {
+     "type": "string_t"
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "version": {
+     "type": "string_t"
+    }
+   }
+  },
+  "api": {
+   "constraints": {},
+   "attributes": {
+    "group": {
+     "type": "object",
+     "object": "group"
+    },
+    "operation": {
+     "type": "string_t",
+     "required": true
+    },
+    "request": {
+     "type": "object",
+     "object": "request"
+    },
+    "response": {
+     "type": "object",
+     "object": "response"
+    },
+    "service": {
+     "type": "object",
+     "object": "service"
+    },
+    "version": {
+     "type": "string_t"
+    }
+   }
+  },
+  "url": {
+   "constraints": {
+    "at_least_one": [
+     "url_string",
+     "path"
+    ]
+   },
+   "attributes": {
+    "categories": {
+     "type": "string_t",
+     "array": true
+    },
+    "category_ids": {
+     "type": "integer_t",
+     "array": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Adult/Mature Content",
+      "3": "Pornography",
+      "4": "Sex Education",
+      "5": "Intimate Apparel/Swimsuit",
+      "6": "Nudity",
+      "7": "Extreme",
+      "9": "Scam/Questionable/Illegal",
+      "11": "Gambling",
+      "14": "Violence/Hate/Racism",
+      "15": "Weapons",
+      "16": "Abortion",
+      "17": "Hacking",
+      "18": "Phishing",
+      "20": "Entertainment",
+      "21": "Business/Economy",
+      "22": "Alternative Spirituality/Belief",
+      "23": "Alcohol",
+      "24": "Tobacco",
+      "25": "Controlled Substances",
+      "26": "Child Pornography",
+      "27": "Education",
+      "29": "Charitable Organizations",
+      "30": "Art/Culture",
+      "31": "Financial Services",
+      "32": "Brokerage/Trading",
+      "33": "Games",
+      "34": "Government/Legal",
+      "35": "Military",
+      "36": "Political/Social Advocacy",
+      "37": "Health",
+      "38": "Technology/Internet",
+      "40": "Search Engines/Portals",
+      "43": "Malicious Sources/Malnets",
+      "44": "Malicious Outbound Data/Botnets",
+      "45": "Job Search/Careers",
+      "46": "News/Media",
+      "47": "Personals/Dating",
+      "49": "Reference",
+      "50": "Mixed Content/Potentially Adult",
+      "51": "Chat (IM)/SMS",
+      "52": "Email",
+      "53": "Newsgroups/Forums",
+      "54": "Religion",
+      "55": "Social Networking",
+      "56": "File Storage/Sharing",
+      "57": "Remote Access Tools",
+      "58": "Shopping",
+      "59": "Auctions",
+      "60": "Real Estate",
+      "61": "Society/Daily Living",
+      "63": "Personal Sites",
+      "64": "Restaurants/Dining/Food",
+      "65": "Sports/Recreation",
+      "66": "Travel",
+      "67": "Vehicles",
+      "68": "Humor/Jokes",
+      "71": "Software Downloads",
+      "83": "Peer-to-Peer (P2P)",
+      "84": "Audio/Video Clips",
+      "85": "Office/Business Applications",
+      "86": "Proxy Avoidance",
+      "87": "For Kids",
+      "88": "Web Ads/Analytics",
+      "89": "Web Hosting",
+      "90": "Uncategorized",
+      "92": "Suspicious",
+      "93": "Sexual Expression",
+      "95": "Translation",
+      "96": "Non-Viewable/Infrastructure",
+      "97": "Content Servers",
+      "98": "Placeholders",
+      "99": "Other",
+      "101": "Spam",
+      "102": "Potentially Unwanted Software",
+      "103": "Dynamic DNS Host",
+      "106": "E-Card/Invitations",
+      "107": "Informational",
+      "108": "Computer/Information Security",
+      "109": "Internet Connected Devices",
+      "110": "Internet Telephony",
+      "111": "Online Meetings",
+      "112": "Media Sharing",
+      "113": "Radio/Audio Streams",
+      "114": "TV/Video Streams",
+      "118": "Piracy/Copyright Concerns",
+      "121": "Marijuana"
+     }
+    },
+    "domain": {
+     "type": "string_t"
+    },
+    "hostname": {
+     "type": "string_t"
+    },
+    "path": {
+     "type": "string_t"
+    },
+    "port": {
+     "type": "integer_t"
+    },
+    "query_string": {
+     "type": "string_t"
+    },
+    "resource_type": {
+     "type": "string_t"
+    },
+    "scheme": {
+     "type": "string_t"
+    },
+    "subdomain": {
+     "type": "string_t"
+    },
+    "url_string": {
+     "type": "string_t"
+    }
+   }
+  },
+  "http_request": {
+   "constraints": {},
+   "attributes": {
+    "args": {
+     "type": "string_t"
+    },
+    "http_headers": {
+     "type": "object",
+     "object": "http_header",
+     "array": true
+    },
+    "http_method": {
+     "type": "string_t",
+     "enum": {
+      "CONNECT": "Connect",
+      "DELETE": "Delete",
+      "GET": "Get",
+      "HEAD": "Head",
+      "OPTIONS": "Options",
+      "POST": "Post",
+      "PUT": "Put",
+      "TRACE": "Trace"
+     }
+    },
+    "length": {
+     "type": "integer_t"
+    },
+    "referrer": {
+     "type": "string_t"
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "url": {
+     "type": "object",
+     "object": "url"
+    },
+    "user_agent": {
+     "type": "string_t"
+    },
+    "version": {
+     "type": "string_t"
+    },
+    "x_forwarded_for": {
+     "type": "string_t",
+     "array": true
+    }
+   }
+  },
+  "http_response": {
+   "constraints": {},
+   "attributes": {
+    "code": {
+     "type": "integer_t",
+     "required": true
+    },
+    "content_type": {
+     "type": "string_t"
+    },
+    "http_headers": {
+     "type": "object",
+     "object": "http_header",
+     "array": true
+    },
+    "latency": {
+     "type": "integer_t"
+    },
+    "length": {
+     "type": "integer_t"
+    },
+    "message": {
+     "type": "string_t"
+    },
+    "status": {
+     "type": "string_t"
+    }
+   }
+  },
+  "analytic": {
+   "constraints": {
+    "at_least_one": [
+     "name",
+     "uid"
+    ]
+   },
+   "attributes": {
+    "category": {
+     "type": "string_t"
+    },
+    "desc": {
+     "type": "string_t"
+    },
+    "name": {
+     "type": "string_t"
+    },
+    "related_analytics": {
+     "type": "object",
+     "object": "analytic",
+     "array": true
+    },
+    "type": {
+     "type": "string_t"
+    },
+    "type_id": {
+     "type": "integer_t",
+     "required": true,
+     "enum": {
+      "0": "Unknown",
+      "1": "Rule",
+      "2": "Behavioral",
+      "3": "Statistical",
+      "4": "Learning (ML/DL)",
+      "5": "Fingerprinting",
+      "6": "Tagging",
+      "7": "Keyword Match",
+      "8": "Regular Expressions",
+      "9": "Exact Data Match",
+      "10": "Partial Data Match",
+      "11": "Indexed Data Match",
+      "99": "Other"
+     }
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "version": {
+     "type": "string_t"
+    }
+   }
+  },
+  "technique": {
+   "constraints": {
+    "at_least_one": [
+     "name",
+     "uid"
+    ]
+   },
+   "attributes": {
+    "name": {
+     "type": "string_t"
+    },
+    "src_url": {
+     "type": "string_t"
+    },
+    "uid": {
+     "type": "string_t"
+    }
+   }
+  },
+  "attack": {
+   "constraints": {
+    "at_least_one": [
+     "tactic",
+     "technique",
+     "sub_technique"
+    ]
+   },
+   "attributes": {
+    "sub_technique": {
+     "type": "object",
+     "object": "sub_technique"
+    },
+    "tactic": {
+     "type": "object",
+     "object": "tactic"
+    },
+    "tactics": {
+     "type": "object",
+     "object": "tactic",
+     "array": true
+    },
+    "technique": {
+     "type": "object",
+     "object": "technique"
+    },
+    "version": {
+     "type": "string_t"
+    }
+   }
+  },
+  "finding_info": {
+   "constraints": {},
+   "attributes": {
+    "analytic": {
+     "type": "object",
+     "object": "analytic"
+    },
+    "attacks": {
+     "type": "object",
+     "object": "attack",
+     "array": true
+    },
+    "created_time": {
+     "type": "long_t"
+    },
+    "data_sources": {
+     "type": "string_t",
+     "array": true
+    },
+    "desc": {
+     "type": "string_t"
+    },
+    "first_seen_time": {
+     "type": "long_t"
+    },
+    "kill_chain": {
+     "type": "object",
+     "object": "kill_chain_phase",
+     "array": true
+    },
+    "last_seen_time": {
+     "type": "long_t"
+    },
+    "modified_time": {
+     "type": "long_t"
+    },
+    "product_uid": {
+     "type": "string_t"
+    },
+    "related_analytics": {
+     "type": "object",
+     "object": "analytic",
+     "array": true
+    },
+    "related_events": {
+     "type": "object",
+     "object": "related_event",
+     "array": true
+    },
+    "src_url": {
+     "type": "string_t"
+    },
+    "title": {
+     "type": "string_t",
+     "required": true
+    },
+    "types": {
+     "type": "string_t",
+     "array": true
+    },
+    "uid": {
+     "type": "string_t",
+     "required": true
+    }
+   }
+  },
+  "managed_entity": {
+   "constraints": {
+    "at_least_one": [
+     "name",
+     "uid",
+     "device",
+     "group",
+     "org",
+     "policy",
+     "user"
+    ]
+   },
+   "attributes": {
+    "data": {
+     "type": "json_t"
+    },
+    "device": {
+     "type": "object",
+     "object": "device"
+    },
+    "email": {
+     "type": "object",
+     "object": "email"
+    },
+    "group": {
+     "type": "object",
+     "object": "group"
+    },
+    "name": {
+     "type": "string_t"
+    },
+    "org": {
+     "type": "object",
+     "object": "organization"
+    },
+    "policy": {
+     "type": "object",
+     "object": "policy"
+    },
+    "type": {
+     "type": "string_t"
+    },
+    "type_id": {
+     "type": "integer_t",
+     "enum": {
+      "0": "Unknown",
+      "1": "Device",
+      "2": "User",
+      "3": "Group",
+      "4": "Organization",
+      "5": "Policy",
+      "6": "Email",
+      "99": "Other"
+     }
+    },
+    "uid": {
+     "type": "string_t"
+    },
+    "user": {
+     "type": "object",
+     "object": "user"
+    },
+    "version": {
+     "type": "string_t"
+    }
+   }
+  }
+ }
+}

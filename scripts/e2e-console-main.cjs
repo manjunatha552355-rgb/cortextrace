@@ -71,7 +71,8 @@ async function go(wc, route) {
   return settle(wc);
 }
 async function snap(wc, name) {
-  try { wc.invalidate(); await sleep(250); const img = await wc.capturePage(); fs.writeFileSync(path.join(plan.out, `${String(++shot).padStart(3, '0')}-${name.replace(/[^a-z0-9]+/gi, '-')}.png`), img.toPNG()); } catch { /* hidden window capture is best effort */ }
+  try { await wc.capturePage(); wc.invalidate(); await sleep(400); const img = await wc.capturePage(); // the first capture of a hidden window returns the frame before
+    fs.writeFileSync(path.join(plan.out, `${String(++shot).padStart(3, '0')}-${name.replace(/[^a-z0-9]+/gi, '-')}.png`), img.toPNG()); } catch { /* hidden window capture is best effort */ }
 }
 const check = (name, ok, detail = '') => report.flows.push({ name, ok: !!ok, detail: ok ? '' : String(detail).slice(0, 1500) });
 
@@ -100,7 +101,7 @@ async function ownerRun() {
 
   // layout: sidebar, top bar with tenant switcher, search and bell
   await go(wc, '/');
-  check('layout has a sidebar nav, tenant switcher, search, bell and user menu', await js(wc, `!!document.querySelector('nav.sidebar') && !!document.querySelector('.tenant select') && !!document.querySelector('.gsearch input') && !!document.querySelector('summary[aria-label="Notifications"]') && !!document.querySelector('summary[aria-label="Account menu"]')`));
+  check('layout has a sidebar nav, tenant switcher, search, bell and user menu', await js(wc, `!!document.querySelector('nav.sidebar') && !!document.querySelector('.tenant select') && !!document.querySelector('.gsearch input') && !!document.querySelector('summary[aria-label^="Notifications"]') && !!document.querySelector('summary[aria-label^="Account menu"]')`));
   check('home shows the posture score and the not-available trend note', await js(wc, `/Posture score/.test(document.getElementById('main').innerText) && !!document.querySelector('.ring[role=img]') && /no posture history/.test(document.getElementById('main').innerText)`));
   check('home tiles show the severity labels with text (not colour alone)', await js(wc, `__t.all('.sev-tile .sev-label').length === 5 && __t.all('.sev-tile .sev-label svg').length === 5`));
 
@@ -111,7 +112,38 @@ async function ownerRun() {
   }
   // consent records are served now (WSC-30): the seeded server has none, so the empty state shows
   check('consent shows its empty state, not a not-available notice', /No consent records/.test(await go(wc, '/consent').then(() => js(wc, `document.getElementById('main').innerText`))));
-  check('incidents tab says it is not available yet', /Not available on this server yet/.test(await go(wc, '/alerts?tab=incidents').then(() => js(wc, `document.getElementById('main').innerText`))));
+
+  // the device's own audit log (items 28, 81)
+  await go(wc, `/devices/${plan.device.id}?tab=audit`);
+  await js(wc, `__t.btn('Verify chain').click()`);
+  check('the copy of the device audit log is listed and verifies', await waitFor(wc, `/Chain verified: 2 entries/.test(document.getElementById('main').innerText) && /e2e\\.device_entry/.test(document.getElementById('main').innerText)`, 15000), await js(wc, `document.getElementById('main').innerText`));
+
+  // incidents (item 57): list, page, note, status with a note, isolate with the device name, split
+  await go(wc, '/alerts?tab=incidents');
+  await js(wc, `document.querySelector('.datalist tbody .link-btn').click()`);
+  check('an incident opens from the list', await waitFor(wc, `location.pathname === '/console/alerts/incidents/${plan.incidentId}' && /What to do next/.test(document.getElementById('main').innerText)`, 15000), await js(wc, 'location.pathname'));
+  check('the incident page shows the attack chain', await waitFor(wc, `document.querySelectorAll('.chain-node').length > 0`));
+  await js(wc, `__t.set(__t.field('Note'), 'e2e: looking at this'); __t.btn('Add note').click()`);
+  check('a note is stored with its author', await waitFor(wc, `/u_owner/.test(__t.text('.inc-log')) && /looking at this/.test(__t.text('.inc-log'))`, 15000));
+  await js(wc, `__t.btn('Change status').click()`);
+  await modalOpen(wc);
+  check('a status change needs a note', await js(wc, `${modalBtn('Save')}.disabled`));
+  await js(wc, `__t.set(__t.field('Reason'), 'e2e: assigned'); ${modalBtn('Save')}.click()`);
+  check('the status changes and the incident is acknowledged', await waitFor(wc, `/Investigating/.test(__t.text('.kv')) && /In time/.test(__t.text('.kv'))`, 15000), await js(wc, `__t.text('.kv')`));
+  await waitFor(wc, `__t.btn('Isolate device')`);
+  await js(wc, `__t.btn('Isolate device').click()`);
+  await modalOpen(wc);
+  await js(wc, `__t.set(__t.field('Reason'), 'e2e: contain')`);
+  check('isolating from an incident needs the device name', await js(wc, `${modalBtn('Isolate device')}.disabled`));
+  await js(wc, `__t.set(__t.field('Type'), ${JSON.stringify(plan.device.hostname)}); ${modalBtn('Isolate device')}.click()`);
+  check('the response action is sent and logged', await waitFor(wc, `/The command was sent/.test(document.getElementById('main').innerText) && /Isolate device/.test(__t.text('.inc-log'))`, 15000), await js(wc, `document.querySelector('.modal') ? document.querySelector('.modal').innerText : __t.text('.inc-log')`));
+  await go(wc, `/alerts/incidents/${plan.incidentId}?view=timeline`);
+  await js(wc, `document.querySelector('.inc-alert input').click()`);
+  await waitFor(wc, `!__t.btn('Move to a new incident').disabled`);
+  await js(wc, `__t.btn('Move to a new incident').click()`);
+  await modalOpen(wc);
+  await js(wc, `__t.set(__t.field('Reason'), 'e2e: unrelated'); ${modalBtn('Move to a new incident')}.click()`);
+  check('a split opens the new incident', await waitFor(wc, `/^\\/console\\/alerts\\/incidents\\/inc_/.test(location.pathname) && location.pathname !== '/console/alerts/incidents/${plan.incidentId}'`, 15000), await js(wc, 'location.pathname'));
 
   // events: filters, pagination, detail drawer
   await go(wc, '/events');
@@ -284,7 +316,7 @@ async function ownerRun() {
   await waitFor(wc, `document.getElementById('main').getAttribute('data-tenant') === ${JSON.stringify(plan.tenantA)}`, 15000);
 
   // sign out returns to the sign-in screen and drops the token
-  await js(wc, `__t.btn('Account menu').click()`);
+  await js(wc, `__t.q('summary[aria-label^="Account menu"]').click()`);
   await js(wc, `__t.btn('Sign out').click()`);
   check('sign out clears the token and shows the sign-in screen', await waitFor(wc, `/Sign in to the fleet console/.test(document.body.innerText) && !sessionStorage.getItem('ct_console_token')`, 5000));
   win.destroy();
@@ -294,7 +326,7 @@ async function themeRuns() {
   for (const theme of ['dark', 'high-contrast']) {
     const run = { name: `owner-${theme}`, allowFailures: plan.owner.allow };
     const { win, wc } = await openRun(run);
-    await wc.loadURL(`${plan.base}/console/#token=${plan.owner.token}`);
+    await wc.loadURL(`${plan.base}/console/#token=${plan.browseToken}`);
     await settle(wc);
     await js(wc, `localStorage.setItem('ct_console_theme', '${theme}')`);
     for (const r of plan.themeRoutes) await audit(run, wc, r.path, r.expect, `${theme}-${r.label}`);
@@ -306,7 +338,7 @@ async function themeRuns() {
 async function widthRun(name, width, height, mobile) {
   const run = { name, width, height, mobile, allowFailures: plan.owner.allow };
   const { win, wc } = await openRun(run);
-  await wc.loadURL(`${plan.base}/console/#token=${plan.owner.token}`);
+  await wc.loadURL(`${plan.base}/console/#token=${plan.browseToken}`);
   await settle(wc);
   for (const r of plan.widthRoutes) await audit(run, wc, r.path, r.expect, `${name}-${r.label}`);
   if (name === 'mobile') {

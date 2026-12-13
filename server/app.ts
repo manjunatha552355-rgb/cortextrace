@@ -3,6 +3,7 @@
 //
 // Order: route match -> authentication (device mTLS / session token / API key) -> RBAC from the route table ->
 // query + body validation (zod) -> idempotency -> handler inside one tenant transaction (RLS) -> response validation.
+import { verifyIngestToken } from '../src/integrations/ci.ts';
 import { randomUUID } from 'node:crypto';
 import { gunzipSync, zstdDecompressSync } from 'node:zlib';
 import { z } from 'zod';
@@ -37,7 +38,7 @@ export type Principal =
       device_groups: string[] | null; own_devices_only: boolean;
       /** custom-role permissions (route ops) added to the built-in roles, and ops removed by an explicit deny role */
       custom_ops: string[]; denied_ops: string[] }
-  | { kind: 'api_key'; tenant_id: string; key_id: string; scopes: string[]; id: string }
+  | { kind: 'api_key'; tenant_id: string; key_id: string; scopes: string[]; id: string; /** a CI job or pod (item 22): recorded as the user of its events */ workload?: string }
   | { kind: 'none'; tenant_id: ''; id: 'anonymous' };
 
 export interface Ctx {
@@ -151,7 +152,8 @@ export class FleetApp {
       const raw = route.method === 'get' || route.method === 'delete' ? Buffer.alloc(0) : decodeBody(req, route.op === 'ingestEvents');
       if (route.body) {
         let parsed: unknown;
-        if (route.form) {
+        if (route.auth.includes('signed_callback')) parsed = {}; // a signature covers the bytes as sent (Slack sends a form): the handler passes them on unread
+        else if (route.form) {
           if (!/^application\/x-www-form-urlencoded/i.test(req.headers['content-type'] ?? '')) throw new ApiError(415, 'unsupported_encoding', 'Content-Type must be application/x-www-form-urlencoded');
           parsed = Object.fromEntries(new URLSearchParams(raw.toString('utf8')));
         } else {
@@ -225,6 +227,7 @@ export class FleetApp {
     if (auth.includes('device') && req.client_cert_fingerprint && !bearer) return this.authDevice(req);
     if (bearer?.startsWith('cts_') && auth.includes('user')) return this.authSession(bearer);
     if (bearer?.startsWith('ctk_') && auth.includes('api_key')) return this.authApiKey(bearer);
+    if (bearer?.startsWith('ct1.') && route.op === 'ingestEvents') return this.authWorkload(bearer);
     if (bearer?.startsWith('ctk_') && auth.includes('user')) throw new ApiError(403, 'forbidden', 'this route needs a signed-in person; API keys are not accepted');
     throw new ApiError(401, 'unauthenticated', auth.includes('device') && !auth.includes('user') ? 'a device certificate is required' : 'sign in required');
   }
@@ -270,6 +273,16 @@ export class FleetApp {
       const b = await bindingsFor(q, s.user_id, groups);
       return { kind: 'user', tenant_id: s.tenant_id, user_id: s.user_id, ...b, groups, step_up_at: s.step_up_at == null ? null : Number(s.step_up_at), session_hash: h, id: `user:${s.user_id}` } as Principal;
     });
+  }
+
+  /** item 22: a CI job or pod with the short-lived credential from /v2/ci/token-exchange; it can ingest and nothing else */
+  private async authWorkload(token: string): Promise<Principal> {
+    const w = verifyIngestToken(this.services.ciSecret as Buffer, token, this.now());
+    const known = w?.tenant_id && (await this.db.tx('', (q) => q<{ ok: boolean }>('SELECT ct_tenant_exists($1) AS ok', [w.tenant_id])))[0]?.ok;
+    if (!w || !known) throw new ApiError(401, 'unauthenticated', 'invalid or expired ingest credential');
+    const workload = `ci:${w.provider}:${w.repo}`;
+    const id = `${workload}:${w.run_id ?? ''}`;
+    return { kind: 'api_key', tenant_id: w.tenant_id!, key_id: id, scopes: ['ingest'], id: `api_key:${id}`, workload };
   }
 
   private async authApiKey(secret: string): Promise<Principal> {

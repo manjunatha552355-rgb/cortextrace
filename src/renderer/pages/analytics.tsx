@@ -2,7 +2,7 @@ import { HealthCheck } from './health-check.tsx';
 import { useMemo } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, seriesColor, agentName, fmtDuration, fmtNum, fmtAgo, DIM_LABEL, TYPE_LABEL, SEVERITIES } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, RiskMeter, t, queryGate, useConfirm } from '../ui.tsx';
+import { openRow, Card, Stat, SevBadge, AgentChip, RiskMeter, t, queryGate, useConfirm } from '../ui.tsx';
 import { StackedColumns, BarList, Heatmap, Histogram } from '../charts.tsx';
 import type { Severity } from '../../core/schema.ts';
 
@@ -62,7 +62,7 @@ export function AnalyticsPage({ from, to, nav }: PageProps) {
           <thead><tr><th>{t('pg.analytics.agent')}</th><th>{t('pg.analytics.events')}</th><th>{t('pg.analytics.sessions')}</th><th>{t('pg.analytics.commands')}</th><th>{t('pg.analytics.file_changes')}</th><th>{t('pg.analytics.mcp_calls')}</th><th>{t('pg.analytics.detections')}</th><th style={{ width: 150 }}>{t('pg.analytics.peak_event_risk')}</th></tr></thead>
           <tbody>
             {a.agent_compare.map((r: any) => (
-              <tr key={r.agent_type} className="clickable" onClick={() => nav('timeline', { agent_type: r.agent_type })}>
+              <tr key={r.agent_type} {...openRow(() => nav('timeline', { agent_type: r.agent_type }))}>
                 <td><AgentChip type={r.agent_type} /></td><td className="num">{fmtNum(r.events)}</td><td className="num">{r.sessions}</td><td className="num">{fmtNum(r.commands)}</td>
                 <td className="num">{fmtNum(r.file_changes)}</td><td className="num">{fmtNum(r.mcp)}</td><td className="num">{fmtNum(r.detections)}</td><td><RiskMeter score={r.max_risk} /></td>
               </tr>

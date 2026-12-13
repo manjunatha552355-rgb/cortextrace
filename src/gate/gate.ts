@@ -41,7 +41,9 @@ export interface GateDeps {
   emit: (e: EventInput) => void;
   /** true when a human can answer held actions here (desktop app). A headless engine has none (M2 decision D3). */
   hasApprover: () => boolean;
-  onHeld: (a: Approval) => void;
+  onHeld: (a: Approval, matched?: { rule_ids: string[]; policy_ids: string[] }) => void;
+  /** item 3.4: an approver asked the requester something */
+  onQuestion?: (a: Approval) => void;
   onResolved: (a: Approval) => void;
   /** item 3: a pending approval moved to the next approver tier (notify the next tier on every channel) */
   onEscalated?: (a: Approval, notify: string[]) => void;
@@ -248,7 +250,7 @@ export class Gate {
       session_id: req.session_id, agent_type: req.agent_type, requester: req.user_id, approvers: tiers[0]!,
     });
     base.approval_id = approval.approval_id;
-    this.d.onHeld(approval);
+    this.d.onHeld(approval, { rule_ids: common.rule_ids, policy_ids: common.policy_ids });
     if (sched) this.track(approval, sched, tiers, Math.max(sched.final_ms, holdMs), cacheKey);
     const outcome = await new Promise<Verdict | 'timeout' | 'abandoned'>((resolve) => {
       const done = (v: Verdict | 'timeout' | 'abandoned') => { clearTimeout(timer); this.waiters.delete(approval.approval_id); resolve(v); };
@@ -326,11 +328,11 @@ export class Gate {
    * The approver asks the requester a question (item 3.4). The first question pauses the escalation and expiry clock for up to
    * PAUSE_MS (an answer resumes it sooner). The agent's own wait is not stretched: its hook timeout sits just above gate.timeout_s.
    */
-  askInfo(approvalId: string, question: string, ctx: ChangeContext): Approval {
+  askInfo(approvalId: string, question: string, ctx: ChangeContext, at = Date.now()): Approval {
     const tr = this.tracks.get(approvalId);
     const first = !this.approvals.get(approvalId)?.asked_info.length;
     const pause = tr && first ? PAUSE_MS : 0;
-    const a = this.approvals.addQuestion(approvalId, { question: question.trim().slice(0, 1000), asked_by: ctx.actor.id, at: Date.now() }, pause);
+    const a = this.approvals.addQuestion(approvalId, { question: question.trim().slice(0, 1000), asked_by: ctx.actor.id, at }, pause);
     if (!a) throw new Error('approval is not pending');
     this.d.audit({ actor: ctx.actor, action: 'approval.info_requested', category: 'policy', target: `${a.kind}: ${a.request.target}`.slice(0, 500), subject: a.agent_type, reason: ctx.reason ?? null, links: { approval_id: a.approval_id } });
     if (tr && pause) {
@@ -341,6 +343,7 @@ export class Gate {
       tr.pauseTimer = setTimeout(() => this.resume(tr), PAUSE_MS);
       tr.lifeMs += PAUSE_MS; // matches the expires_at pushed out in the store
     }
+    this.d.onQuestion?.(a);
     return a;
   }
 
@@ -367,15 +370,16 @@ export class Gate {
   }
 
   /**
-   * The only way to answer a held action. Called from Electron IPC (desktop UI), never from the agent-facing API.
+   * The only way to answer a held action. Called from Electron IPC (desktop UI), a verified chat callback or a signed verdict from the
+   * fleet server (`fleet_verdict`: the server already applied the tenant's self-approval rule to the signed-in approver), never from the agent-facing API.
    * Throws with a message when the verdict is not allowed (reason, confirmation, self-approval) or someone else decided first.
    */
-  async respond(approvalId: string, verdict: Verdict, ctx: ChangeContext & { confirmed?: boolean; channel?: string }): Promise<Approval> {
+  async respond(approvalId: string, verdict: Verdict, ctx: ChangeContext & { confirmed?: boolean; channel?: string; fleet_verdict?: boolean }): Promise<Approval> {
     const cfg = this.d.cfg();
     const a = this.approvals.get(approvalId);
     if (!a) throw new Error('approval not found');
     if (a.status !== 'pending') throw new Error(`already decided by ${a.approver ?? a.status}`);
-    const problem = verdictProblem(a, verdict, { reason: ctx.reason, confirmed: ctx.confirmed, selfApproval: cfg.approvals.self_approval, requireReason: cfg.approvals.require_reason });
+    const problem = verdictProblem(a, verdict, { reason: ctx.reason, confirmed: ctx.confirmed, selfApproval: ctx.fleet_verdict ? 'all' : cfg.approvals.self_approval, requireReason: cfg.approvals.require_reason });
     if (problem) throw new Error(problem);
     const allow = verdict === 'allow_once' || verdict === 'allow_always';
     // Evidence first: the decision is audited before it takes effect.

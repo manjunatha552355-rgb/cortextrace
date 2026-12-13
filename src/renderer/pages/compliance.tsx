@@ -174,7 +174,7 @@ export function CompliancePage({ nav }: PageProps) {
           </Empty>
         ) : (
           <table className="table">
-            <thead><tr><th>{t('pg.compliance.framework')}</th><th>{t('pg.compliance.period')}</th><th>{t('pg.compliance.content')}</th><th>{t('pg.compliance.status')}</th><th>{t('pg.compliance.created')}</th><th /></tr></thead>
+            <thead><tr><th>{t('pg.compliance.framework')}</th><th>{t('pg.compliance.period')}</th><th>{t('pg.compliance.content')}</th><th>{t('pg.compliance.status')}</th><th>{t('pg.compliance.created')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>{packs.map((p: any) => (
               <tr key={p.pack_id}>
                 <td>{p.framework}</td><td className="dim">{t('pg.compliance.range', { from: day(p.period_from), to: day(p.period_to) })}</td>

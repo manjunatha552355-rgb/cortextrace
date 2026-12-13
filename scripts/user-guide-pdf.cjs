@@ -8,6 +8,7 @@ const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const dir = resolve(__dirname, '..', 'docs', 'user-guide');
+const { version } = require('../package.json');
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const slug = (s) => s.toLowerCase().replace(/<[^>]+>/g, '').replace(/[^a-z0-9 -]/g, '').trim().replace(/ /g, '-');
 
@@ -65,7 +66,7 @@ const chapters = files.map((f) => `<section class="chapter">${md(strip(readFileS
 const toc = files.map((f) => { const t = readFileSync(join(dir, f), 'utf8').match(/^# (.*)$/m)[1]; return `<li><a href="#ch-${f.replace(/\.md$/, '')}">${esc(t)}</a></li>`; }).join('');
 const logo = readFileSync(resolve(__dirname, '..', 'build', 'logo.svg'), 'utf8');
 
-const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CortexTrace User Guide 2.0.0-beta.1</title>
+const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CortexTrace User Guide ${version}</title>
 <style>
 @page { size: A4; margin: 22mm 20mm 24mm; }
 @page :first { margin: 0; }
@@ -102,7 +103,7 @@ figcaption { font-size: 8.5pt; color: var(--ink-3); margin-top: 2mm; }
 </style></head><body>
 <section class="cover">
   <div class="mark">${logo}</div>
-  <div class="kicker">User guide · Version 2.0.0-beta.1</div>
+  <div class="kicker">User guide · Version ${version}</div>
   <h1>CortexTrace</h1>
   <div class="lede">See what the AI agents on your computer are doing, get told when it looks risky, and stop a risky action before it runs.</div>
   <div class="foot"><span>Windows · macOS · Linux</span><span>December 2026</span></div>
@@ -122,7 +123,7 @@ app.whenReady().then(async () => {
   const pdf = await w.webContents.printToPDF({
     pageSize: 'A4', printBackground: true, preferCSSPageSize: true, displayHeaderFooter: true,
     headerTemplate: '<span></span>',
-    footerTemplate: '<div style="width:100%;font:8px Segoe UI,Arial,sans-serif;color:#6b7180;padding:0 20mm;display:flex;justify-content:space-between"><span>CortexTrace User Guide · 2.0.0-beta.1</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>',
+    footerTemplate: `<div style="width:100%;font:8px Segoe UI,Arial,sans-serif;color:#6b7180;padding:0 20mm;display:flex;justify-content:space-between"><span>CortexTrace User Guide · ${version}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>`,
   });
   writeFileSync(join(dir, 'CortexTrace-User-Guide.pdf'), pdf);
   console.log(`user guide: ${files.length} chapters, ${(pdf.length / 1024 / 1024).toFixed(1)} MB PDF`);

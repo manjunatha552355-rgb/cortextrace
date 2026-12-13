@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Icon, Logo } from '../../src/renderer/ui/components.tsx';
 import { THEMES } from '../../src/renderer/ui/tokens.ts';
 import { ct, ctn, type ConsoleKey } from './strings.ts';
-import { authState, get, getToken, post, setToken, subscribeAuth, subscribeSync, sync } from './api.ts';
+import { authState, get, getToken, post, replaceSession, subscribeAuth, subscribeSync, sync } from './api.ts';
 import { AppContext, applyTheme, storedTheme, useApp, type ThemeChoice } from './app-context.tsx';
 import { useAsync, useInterval } from './hooks.ts';
 import { match, navigate, useLocation } from './router.ts';
@@ -20,6 +20,7 @@ import { Enrolment } from './screens/Enrolment.tsx';
 import { Policies } from './screens/Policies.tsx';
 import { Approvals } from './screens/Approvals.tsx';
 import { Alerts, Events } from './screens/Events.tsx';
+import { IncidentPage } from './screens/Incidents.tsx';
 import { Access, Tenants } from './screens/Access.tsx';
 import { Audit } from './screens/Audit.tsx';
 import { Onboarding } from './screens/Onboarding.tsx';
@@ -68,6 +69,7 @@ const ROUTES: { pattern: string; title: ConsoleKey; ops: string[]; render: (p: R
   { pattern: '/approvals', title: 'nav.approvals', ops: ['listApprovals'], render: () => <Approvals /> },
   { pattern: '/events', title: 'nav.events', ops: ['listEvents'], render: () => <Events /> },
   { pattern: '/alerts', title: 'nav.alerts', ops: ['listEvents'], render: () => <Alerts /> },
+  { pattern: '/alerts/incidents/:id', title: 'inc.title', ops: ['getIncident'], render: (p) => <IncidentPage key={p.id} id={p.id!} /> },
   { pattern: '/access', title: 'nav.access', ops: ['listRoleBindings'], render: () => <Access /> },
   { pattern: '/tenants', title: 'nav.tenants', ops: ['listTenants'], render: () => <Tenants /> },
   { pattern: '/audit', title: 'nav.audit', ops: ['listAudit'], render: () => <Audit /> },
@@ -171,7 +173,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
       </form>
       <span className="grow" />
       <details className="menu">
-        <summary className="btn" aria-label={ct('top.bell')}>
+        <summary className="btn" aria-label={total > 0 ? `${ct('top.bell')}: ${total}` : ct('top.bell')}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3.5 11.5h9l-1.2-1.6V7a3.3 3.3 0 0 0-6.6 0v2.9zM6.8 13.5a1.3 1.3 0 0 0 2.4 0" /></svg>
           {total > 0 && <span className="bell-n num">{total}</span>}
         </summary>
@@ -183,7 +185,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
         </div>
       </details>
       <details className="menu">
-        <summary className="btn" aria-label={ct('top.user')}>{me.email}</summary>
+        <summary className="btn" aria-label={`${ct('top.user')}: ${me.email}`}>{me.email}</summary>
         <div className="menu-pop">
           <p className="muted">{me.roles.join(', ') || ct('common.none')}</p>
           <label className="field"><span>{ct('top.theme')}</span>
@@ -199,7 +201,7 @@ function TopBar({ onMenu }: { onMenu: () => void }) {
               </select>
             </label>
           )}
-          <button className="btn" onClick={() => setToken(null)}>{ct('top.signout')}</button>
+          <button className="btn" onClick={() => replaceSession(null)}>{ct('top.signout')}</button>
         </div>
       </details>
     </header>
@@ -244,7 +246,7 @@ function Authed({ token }: { token: string }) {
   const setView = (v: ViewId) => { setViewState(v); try { sessionStorage.setItem('ct_console_view', v); } catch { /* not persisted */ } navigate('/'); };
   const switchTenant = async (id: string) => {
     const r = await post<{ access_token: string }>('/v2/auth/switch-tenant', { tenant_id: id });
-    setToken(r.access_token);
+    replaceSession(r.access_token);
     setEpoch((n) => n + 1);
     navigate('/');
   };

@@ -106,7 +106,11 @@ const SENSOR_TENANT_TABLES = ['sensor_state', 'sensor_items', 'sensor_rules', 's
 const CONSENT_TENANT_TABLES = ['consents'] as const;
 /** WSC-31, WSC-32: governance records (items 79, 81). */
 const GOVERNANCE_TENANT_TABLES = ['escalations', 'backup_runs', 'legal_holds'] as const;
-export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES, ...SENSOR_TENANT_TABLES, ...CONSENT_TENANT_TABLES, ...GOVERNANCE_TENANT_TABLES] as const;
+/** WSC-38: audit chains shipped by devices (item 28), append-only. */
+const AUDIT_TENANT_TABLES = ['device_audit'] as const;
+/** WSC-41: fleet incidents (item 57). */
+const INCIDENT_TENANT_TABLES = ['incidents', 'incident_alerts', 'incident_log'] as const;
+export const TENANT_TABLES = [...BASE_TENANT_TABLES, ...IDENTITY_TENANT_TABLES, ...SENSOR_TENANT_TABLES, ...CONSENT_TENANT_TABLES, ...GOVERNANCE_TENANT_TABLES, ...AUDIT_TENANT_TABLES, ...INCIDENT_TENANT_TABLES] as const;
 
 const rls = (t: string) => `
 ALTER TABLE ${t} ALTER COLUMN tenant_id SET DEFAULT current_setting('app.tenant_id', true);
@@ -286,6 +290,23 @@ ALTER TABLE legal_holds ADD COLUMN source_device text;
   `
 ALTER TABLE approvals ADD COLUMN delegated_to jsonb NOT NULL DEFAULT '[]', ADD COLUMN paused_ms bigint NOT NULL DEFAULT 0;
 `,
+  // ==== WSC-38, migration 11 (item 28): the server copy of each device's own audit chain, append-only like audit_log. ====
+  `
+CREATE TABLE device_audit (tenant_id text NOT NULL, device_id text NOT NULL, seq bigint NOT NULL, ts bigint NOT NULL, entry jsonb NOT NULL, hash text NOT NULL, received_at bigint NOT NULL, PRIMARY KEY (tenant_id, device_id, seq));
+${AUDIT_TENANT_TABLES.map(rls).join('\n')}
+REVOKE UPDATE, DELETE ON device_audit FROM ct_app;
+`,
+  // ==== WSC-41, migration 12 (item 57): incidents, their alerts (one row per event, so merge and split move rows) and their log of notes, actions and status changes. ====
+  `
+CREATE TABLE incidents (tenant_id text NOT NULL, incident_id text NOT NULL, group_key text NOT NULL, title text NOT NULL, severity text NOT NULL, status text NOT NULL, owner text, ticket_url text,
+  first_ts bigint NOT NULL, last_ts bigint NOT NULL, alert_count int NOT NULL DEFAULT 0, acked_at bigint, resolution text, merged_into text, indicators jsonb NOT NULL DEFAULT '[]', PRIMARY KEY (tenant_id, incident_id));
+CREATE INDEX incidents_recent ON incidents (tenant_id, last_ts DESC, incident_id DESC);
+CREATE TABLE incident_alerts (tenant_id text NOT NULL, event_id text NOT NULL, incident_id text NOT NULL, device_id text, ts bigint NOT NULL, severity text NOT NULL, title text NOT NULL, doc jsonb NOT NULL, PRIMARY KEY (tenant_id, event_id));
+CREATE INDEX incident_alerts_incident ON incident_alerts (tenant_id, incident_id, ts);
+CREATE TABLE incident_log (tenant_id text NOT NULL, n bigint GENERATED ALWAYS AS IDENTITY, entry_id text NOT NULL, incident_id text NOT NULL, kind text NOT NULL, at bigint NOT NULL, by_user text NOT NULL, text text NOT NULL, data jsonb NOT NULL DEFAULT '{}', PRIMARY KEY (tenant_id, entry_id));
+CREATE INDEX incident_log_incident ON incident_log (tenant_id, incident_id, at);
+${INCIDENT_TENANT_TABLES.map(rls).join('\n')}
+`,
 ];
 
 /** Reverse of each migration (item 21: versioned and reversible). Index i undoes MIGRATIONS[i]. */
@@ -315,4 +336,8 @@ ALTER TABLE devices DROP COLUMN IF EXISTS governance_key_history;
 DELETE FROM ct_migrations WHERE id = 9;`,
   `ALTER TABLE approvals DROP COLUMN IF EXISTS delegated_to, DROP COLUMN IF EXISTS paused_ms;
 DELETE FROM ct_migrations WHERE id = 10;`,
+  `DROP TABLE IF EXISTS ${AUDIT_TENANT_TABLES.join(', ')};
+DELETE FROM ct_migrations WHERE id = 11;`,
+  `DROP TABLE IF EXISTS ${INCIDENT_TENANT_TABLES.join(', ')};
+DELETE FROM ct_migrations WHERE id = 12;`,
 ];

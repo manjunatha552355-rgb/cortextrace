@@ -57,7 +57,7 @@ export function CanariesPage(_: PageProps) {
         </Card>
         <Card title={t('pg.adv.alarms')} sub={t('pg.adv.alarms_sub')} flush>
           {!events?.length ? <NoData title={t('pg.adv.no_alarms')} text={t('pg.adv.no_alarms_text')} onRefresh={q.refetch} /> : (
-            <table className="table"><thead><tr><th>{t('pg.adv.time')}</th><th>{t('pg.adv.agent')}</th><th>{t('pg.adv.canary')}</th><th>{t('pg.adv.trigger')}</th><th>{t('pg.adv.who')}</th><th /></tr></thead>
+            <table className="table"><thead><tr><th>{t('pg.adv.time')}</th><th>{t('pg.adv.agent')}</th><th>{t('pg.adv.canary')}</th><th>{t('pg.adv.trigger')}</th><th>{t('pg.adv.who')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
               <tbody>{events.map((e) => (
                 <tr key={e.event_id}>
                   <td>{fmtDateTime(e.timestamp)}</td><td><AgentChip type={e.agent_type} /></td><td className="mono">{e.payload.kind} {String(e.payload.location).slice(-40)}</td>
@@ -185,7 +185,7 @@ export function SandboxPage(_: PageProps) {
         </Card>
         <Card title={t('pg.adv.runs')} flush>
           {!q.data?.runs?.length ? <NoData title={t('sandbox.title')} text={t('sandbox.empty')} onRefresh={q.refetch} /> : (
-            <table className="table"><thead><tr><th>{t('pg.adv.started')}</th><th>{t('pg.adv.profile')}</th><th>{t('pg.adv.command')}</th><th>{t('pg.adv.c_status')}</th><th /></tr></thead>
+            <table className="table"><thead><tr><th>{t('pg.adv.started')}</th><th>{t('pg.adv.profile')}</th><th>{t('pg.adv.command')}</th><th>{t('pg.adv.c_status')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
               <tbody>{q.data.runs.map((r: any) => (
                 <tr key={r.run_id}><td>{fmtDateTime(r.started_at)}</td><td><span className="badge"><Icon name="gate" size={12} /> {t('sandbox.badge')} · {r.profile}</span></td><td className="mono">{String(r.command).slice(0, 80)}</td>
                   <td>{r.status}{r.exit_code != null ? ` (${t('pg.adv.exit', { code: r.exit_code })})` : ''}</td>
@@ -273,7 +273,7 @@ export function BrowserPage(_: PageProps) {
         </Card>
         <Card title={t('pg.adv.browser_actions')} flush>
           {!events?.length ? <NoData title={t('pg.adv.no_browser')} text={t('pg.adv.no_browser_text')} onRefresh={cfg.refetch} /> : (
-            <table className="table"><thead><tr><th>{t('pg.adv.time')}</th><th>{t('pg.adv.agent')}</th><th>{t('pg.adv.host')}</th><th>{t('pg.adv.action')}</th><th>{t('pg.adv.automation')}</th><th /></tr></thead>
+            <table className="table"><thead><tr><th>{t('pg.adv.time')}</th><th>{t('pg.adv.agent')}</th><th>{t('pg.adv.host')}</th><th>{t('pg.adv.action')}</th><th>{t('pg.adv.automation')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
               <tbody>{events.map((e) => <tr key={e.event_id}><td>{fmtDateTime(e.timestamp)}</td><td><AgentChip type={e.agent_type} /></td><td className="mono">{e.payload.url_host || '—'}</td><td>{e.payload.action}</td><td>{e.payload.automation}</td><td>{e.payload.sensitive_domain && <span className="badge sev sev-HIGH">{t('pg.adv.sensitive')}</span>}</td></tr>)}</tbody></table>
           )}
         </Card>
@@ -315,7 +315,7 @@ export function BehaviourPage(_: PageProps) {
         </Card>
         <Card title={t('pg.adv.anomalies')} flush>
           {!anomalies.length ? <NoData title={t('pg.adv.no_anomalies')} text={t('pg.adv.no_anomalies_text')} onRefresh={refetch} /> : (
-            <table className="table"><thead><tr><th>{t('pg.adv.time')}</th><th>{t('pg.adv.agent')}</th><th>{t('pg.adv.what')}</th><th /></tr></thead>
+            <table className="table"><thead><tr><th>{t('pg.adv.time')}</th><th>{t('pg.adv.agent')}</th><th>{t('pg.adv.what')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
               <tbody>{anomalies.map((d) => (
                 <tr key={d.detection_id}><td>{fmtDateTime(d.timestamp)}</td><td><AgentChip type={d.agent_type} /></td><td>{d.reason}<div className="dim">{d.evidence?.[0]}</div></td>
                   <td style={{ textAlign: 'right' }}>{d.evidence?.[0] && <button className="btn sm" onClick={() => void act(() => mutate('anomaly.feedback', { scope: `agent:${d.agent_type}`, feature: String(d.rule_id).replace('anomaly.', ''), value: String(d.evidence[0]).slice(0, 200) }), t('pg.adv.marked_expected'))}>{t('behaviour.expected')}</button>}</td></tr>

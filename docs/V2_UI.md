@@ -40,7 +40,7 @@ Pages added to the desktop: `home`, `incident` (`#/incident?id=<incident id>`), 
 
 These need the fleet server (WS-C) or other workstreams and are shown as unavailable, with the reason, not as dead controls:
 fleet tiles (devices online, business-unit risk), response actions beyond kill session (isolate, revoke, rotate, disable,
-roll back, ticket), contained and resolved incident states, email delivery of reports to recipients and the history of sent reports, push notifications for the console
+roll back, ticket), the contained incident state and incidents across devices (the fleet console has both), email delivery of reports to recipients and the history of sent reports, push notifications for the console
 PWA, step-up re-authentication for approvals, tenant-level role scoping. The screens take the frozen fleet types
 (`src/contracts/fleet.ts`) at the boundary, so the console can feed them without changes.
 

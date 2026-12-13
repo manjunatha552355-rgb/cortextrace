@@ -70,12 +70,21 @@ export const serverConfigSchema = z.strictObject({
     osv: z.strictObject({ enabled: z.boolean().default(false), url: z.url({ protocol: /^https$/ }).default('https://api.osv.dev') }).prefault({}),
     epss: z.strictObject({ enabled: z.boolean().default(false), url: z.url({ protocol: /^https$/ }).default('https://api.first.org/data/v1/epss') }).prefault({}),
   }).prefault({}),
+  /** item 22: CI jobs and Kubernetes workloads exchange their provider's OIDC token (audience: the origin of public_url) for a 15-minute ingest credential. Nothing listed = every exchange is refused. */
+  ci: z.strictObject({
+    /** enrolled repositories (`match` is a glob such as acme/*; Kubernetes: namespace/service-account); `tenant_id` may be left out when the server has one tenant */
+    repos: z.array(z.strictObject({ provider: z.enum(['github', 'gitlab', 'kubernetes']), match: z.string().min(1).max(300), tenant_id: z.string().min(1).nullable().default(null) })).max(1000).default([]),
+    gitlab_issuers: z.array(https).default([]), kubernetes_issuers: z.array(https).default([]),
+  }).prefault({}),
   /** the web console (console/), served as static files under /console/ from the build output */
   console: z.strictObject({ enabled: z.boolean().default(true), dir: z.string().default('dist/console') }).prefault({}),
   session: z.strictObject({
     lifetime_s: z.number().int().min(300).max(86_400).default(8 * 3600), idle_s: z.number().int().min(60).max(86_400).default(1800),
     step_up_s: z.number().int().min(30).max(3600).default(300),
   }).prefault({}),
+  /** item 57: alerts of one session or person less than `window_min` apart are one incident; minutes to acknowledge, per severity */
+  incidents: z.strictObject({ window_min: z.number().int().min(1).max(1440).default(30),
+    sla_minutes: z.strictObject({ CRITICAL: z.number().int().min(1).default(15), HIGH: z.number().int().min(1).default(60), MEDIUM: z.number().int().min(1).default(240) }).prefault({}) }).prefault({}),
   retention: z.strictObject({ events_days: z.number().int().min(1).max(3650).default(90), idempotency_hours: z.number().int().min(1).max(168).default(24),
     /** item 21: export expired events to the object store (sealed with the tenant key), verify, then delete */
     archive_events: z.boolean().default(true), archive_days: z.number().int().min(1).max(3650).default(365) }).prefault({}),

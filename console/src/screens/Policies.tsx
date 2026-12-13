@@ -162,7 +162,7 @@ function Bundles() {
   return (
     <>
       {canWrite && (
-        <div className="card"><div className="card-h"><h3>{ct('bundles.build')}</h3></div>
+        <div className="card"><div className="card-h"><h2>{ct('bundles.build')}</h2></div>
           <form className="card-b filters" onSubmit={(e) => { e.preventDefault(); void build(); }}>
             <Field label={ct('bundles.scope_type')}>{(id) => <select id={id} className="input" value={scopeType} onChange={(e) => { const v = e.target.value as typeof scopeType; setScopeType(v); setScopeId(v === 'tenant' ? me.tenant_id : ''); }}>{['tenant', 'group', 'device_tag', 'device'].map((s) => <option key={s} value={s}>{s}</option>)}</select>}</Field>
             <Field label={ct('bundles.scope_id')}>{(id) => <input id={id} className="input" value={scopeId} onChange={(e) => setScopeId(e.target.value)} required />}</Field>
@@ -174,7 +174,7 @@ function Bundles() {
           <FailureNotice error={error} />
         </div>
       )}
-      <div className="card"><div className="card-h"><h3>{ct('bundles.known')}</h3></div>
+      <div className="card"><div className="card-h"><h2>{ct('bundles.known')}</h2></div>
         <div className="card-b">
           <form className="filters" onSubmit={(e) => { e.preventDefault(); if (lookup.trim()) { add(lookup.trim()); setLookup(''); } }}>
             <Field label={ct('bundles.lookup')}>{(id) => <input id={id} className="input" value={lookup} onChange={(e) => setLookup(e.target.value)} />}</Field>

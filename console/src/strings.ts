@@ -39,7 +39,7 @@ export const CONSOLE_EN = {
   'state.denied.view': 'Your role cannot open this screen.',
   'state.reload': 'Refresh',
   'list.search_here': 'Search this list',
-  'list.sort_by': 'Sort by {column}',
+  'list.actions': 'Actions', 'list.sort_by': 'Sort by {column}',
   'list.load_more': 'Load more',
   'list.loaded': '{count} loaded',
   'list.all_loaded': 'All {count} rows loaded',

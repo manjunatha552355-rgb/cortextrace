@@ -11,3 +11,9 @@ __pycache__/
 *.egg-info/
 deploy/secrets/
 sensor/target/
+
+# local secrets and settings (deploy/secrets.example and config.example.yaml are the templates)
+.env
+.env.*
+!.env.example
+deploy/config.yaml

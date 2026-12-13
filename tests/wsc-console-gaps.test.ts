@@ -98,7 +98,7 @@ test('stream: requires sign-in, roles and a served topic', async () => {
     const analyst = await fx.user(a, ['analyst']);
     assert.equal((await open(fx, analyst.token, '?topics=approvals')).status, 403, 'an analyst may not read approvals');
     assert.equal((await open(fx, analyst.token, '?topics=events,nonsense')).status, 422);
-    assert.equal((await open(fx, analyst.token, '?topics=incidents')).status, 422, 'known topic without a producer');
+    assert.equal((await open(fx, analyst.token, '?topics=posture')).status, 422, 'known topic without a producer');
     const ok = listen(await open(fx, analyst.token, '?topics=events'));
     assert.match(ok.raw(), /event: ack/);
     ok.stop();

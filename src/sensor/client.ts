@@ -64,6 +64,9 @@ export class SensorClient extends EventEmitter {
   /** true while protection_disabled is raised and not yet restored */
   heartbeatLost = false;
   lastHeartbeatAt = 0;
+  /** sensor silence this engine was awake to observe; see tick() */
+  private silentMs = 0;
+  private lastTickAt = 0;
   private opts: SensorClientOptions;
   private sock: Socket | null = null;
   private rx: Buffer = Buffer.alloc(0);
@@ -87,6 +90,8 @@ export class SensorClient extends EventEmitter {
   start() {
     this.stopped = false;
     this.lastHeartbeatAt = Date.now();
+    this.silentMs = 0;
+    this.lastTickAt = performance.now();
     const hb = setInterval(() => this.tick(), Math.max(10, Math.floor(this.hbMs / 2)));
     hb.unref();
     this.timers.push(hb);
@@ -109,7 +114,12 @@ export class SensorClient extends EventEmitter {
   private tick() {
     if (this.stopped) return;
     if (this.state === 'ready') { try { this.send({ heartbeat: this.ownHeartbeat() }); } catch { /* socket closing */ } }
-    if (!this.heartbeatLost && Date.now() - this.lastHeartbeatAt > HEARTBEAT_MISSES * this.hbMs) {
+    // Time the engine itself did not run (laptop sleep, a starved CPU) says nothing about the sensor, and after it timers run
+    // before the buffered heartbeats are read. So one tick adds at most one interval; stalls can slow the count, never reset it.
+    const now = performance.now();
+    this.silentMs += Math.min(now - this.lastTickAt, this.hbMs);
+    this.lastTickAt = now;
+    if (!this.heartbeatLost && this.silentMs > HEARTBEAT_MISSES * this.hbMs) {
       this.heartbeatLost = true;
       this.emit('protection_disabled', { route: 'heartbeat_lost', since: this.lastHeartbeatAt });
     }
@@ -215,6 +225,8 @@ export class SensorClient extends EventEmitter {
 
   private noteHeartbeat() {
     this.lastHeartbeatAt = Date.now();
+    this.silentMs = 0;
+    this.lastTickAt = performance.now();
     if (this.heartbeatLost) { this.heartbeatLost = false; this.emit('protection_restored'); }
   }
 

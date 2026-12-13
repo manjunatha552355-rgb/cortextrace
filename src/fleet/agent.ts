@@ -3,7 +3,8 @@
 // keys pinned at enrolment, payload type, expiry, device scope, replay and (bundles) sequence.
 import { createHash, type KeyObject } from 'node:crypto';
 import { policyBundleSchema, type PolicyBundle, type SignedEnvelope } from '../contracts/policy.ts';
-import { fleetCommandSchema, TWO_PERSON_COMMANDS, type FleetCommand } from '../contracts/fleet.ts';
+import type { z } from 'zod';
+import { approvalVerdictSchema, fleetCommandSchema, TWO_PERSON_COMMANDS, type FleetCommand } from '../contracts/fleet.ts';
 import { parsePolicies, yamlSha256 } from '../gate/policy.ts';
 import { ed25519FromRaw, openEnvelope } from './envelope.ts';
 import type { FleetClient } from './client.ts';
@@ -56,6 +57,14 @@ export function verifyCommand(env: unknown, keys: Map<string, KeyObject>, o: { d
   return { ok: true, command: c };
 }
 
+export type ApprovalVerdict = z.infer<typeof approvalVerdictSchema>;
+/** A console decision on a held action: signed by the tenant key, for this device and tenant, not expired. Anything else is null and ignored. */
+export function verifyVerdict(env: unknown, keys: Map<string, KeyObject>, o: { device_id: string; tenant_id: string; now: number }): ApprovalVerdict | null {
+  const opened = openEnvelope(env, 'approval_verdict', keys);
+  const v = opened.ok ? approvalVerdictSchema.safeParse(opened.payload) : null;
+  return v?.success && v.data.device_id === o.device_id && v.data.tenant_id === o.tenant_id && v.data.expires_at > o.now ? v.data : null;
+}
+
 export interface AgentDeps {
   engineVersion: string; tags(): string[];
   /** apply a verified bundle; throw to report the failure (the last good bundle stays) */
@@ -66,6 +75,12 @@ export interface AgentDeps {
   readEvents(fromTs: number, limit: number): AgentEvent[];
   /** items 63, 71, 73, 75: the device's inventory and sensor state for the console; null when this device may not report (not managed, or consent does not allow it) */
   sensorState?(): unknown | null;
+  /** item 28: ships the device's own audit chain from the last acknowledged entry */
+  shipAudit?(): Promise<void>;
+  /** item 3: forwards held actions, reports what became of them, fetches questions */
+  syncApprovals?(): Promise<void>;
+  /** item 3: applies a verified console decision; the same verdict is delivered again until it expires, so this must ignore approvals that are no longer open */
+  applyVerdict?(v: ApprovalVerdict): Promise<void>;
   now?: () => number;
   /** offline buffer caps (defaults 1 GB / 7 days) and the drop report hook (audit entry + metric) */
   buffer?: { max_bytes?: number; max_age_ms?: number; onDrop?: (r: DropReport) => void };
@@ -93,7 +108,7 @@ export class FleetAgent {
 
   /** One pass: renew, bundles, commands (and approval verdicts), events. Each part is independent: one failing does not stop the others. */
   async tick() {
-    const steps: [string, () => Promise<void>][] = [['renew', async () => { await this.c.renewIfDue(this.now()); }], ['bundles', () => this.bundles()], ['commands', () => this.commands()], ['events', () => this.events()], ['sensor', () => this.sensorState()]];
+    const steps: [string, () => Promise<void>][] = [['renew', async () => { await this.c.renewIfDue(this.now()); }], ['bundles', () => this.bundles()], ['approvals', async () => { await this.d.syncApprovals?.(); }], ['commands', () => this.commands()], ['events', () => this.events()], ['audit', async () => { await this.d.shipAudit?.(); }], ['sensor', () => this.sensorState()]];
     let failed = 0;
     this.reached = false;
     for (const [name, fn] of steps) { try { await fn(); } catch (e) { failed++; this.lastError = `${name}: ${(e as Error).message}`; } }
@@ -130,7 +145,12 @@ export class FleetAgent {
     if (r.status !== 200) throw new Error(`commands ${r.status}`);
     const keys = keyMap(this.c.state.server_keys, this.now());
     for (const env of r.body.commands as { payload_type: string }[]) {
-      if (env.payload_type !== 'command') continue; // approval verdicts are consumed by the approvals module
+      if (env.payload_type === 'approval_verdict') {
+        const verdict = verifyVerdict(env, keys, { device_id: this.c.state.device_id, tenant_id: this.c.state.tenant_id, now: this.now() });
+        if (verdict) await this.d.applyVerdict?.(verdict);
+        continue;
+      }
+      if (env.payload_type !== 'command') continue;
       const v = verifyCommand(env, keys, { device_id: this.c.state.device_id, tags: this.d.tags(), now: this.now(), seen: new Set(this.c.state.seen_commands), tenant_id: this.c.state.tenant_id });
       if (!v.ok) {
         if (v.error === 'replayed' || v.error === 'not_for_this_device') continue;

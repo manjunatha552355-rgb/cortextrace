@@ -272,11 +272,55 @@ export const approvalMetrics = z.strictObject({
   decisions_per_approver: z.record(z.string(), z.number().int()), auto_timeouts: z.number().int(), abandoned: z.number().int(), escalated: z.number().int(),
 });
 export const approvalAskInfo = z.strictObject({ question: z.string().trim().min(1).max(1000) });
+/**
+ * What became of a forwarded approval on the device (decided there, in chat, expired or abandoned), and the requester's answers to
+ * questions (matched by the question's `at`).
+ */
+export const approvalState = z.strictObject({
+  status: z.enum(APPROVAL_STATUSES), approver: z.string().max(200).nullable(), channel: z.enum(['desktop', 'console', 'slack', 'teams', 'mobile']).nullable(), reason: z.string().max(2000).nullable(),
+  answers: z.array(z.strictObject({ at: ms, answer: z.string().max(2000) })).max(50),
+});
+/**
+ * Provider callbacks (chat buttons, ticket webhooks, canary service) waiting for this device, as received. The server cannot verify them: the
+ * provider's secret is on the device, which checks the signature. `url` is the address to register at the provider; `key` in it ties it to this device.
+ */
+export const callbacksQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0) });
+export const deviceCallbacks = z.strictObject({
+  url: z.string(), items: z.array(z.strictObject({ seq: z.number().int(), type: z.string(), channel_id: z.string().nullable(), headers: z.record(z.string(), z.string()), body_b64: z.string(), received_at: ms })),
+  questions: z.array(z.strictObject({ approval_id: id, question: z.string(), asked_by: z.string(), at: ms })),
+});
+export const callbackQuery = z.looseObject({ tenant: id, device: id, key: z.string().min(32).max(128), channel: z.string().min(1).max(64).optional() });
+export const CALLBACK_TYPES = ['slack', 'teams', 'jira', 'servicenow', 'canary'] as const;
 /** Payload of a signed `approval_verdict` envelope sent back to the device that forwarded the approval. */
 export const approvalVerdictSchema = z.strictObject({
   approval_id: id, device_id: id, tenant_id: id, verdict: z.enum(['allow_once', 'allow_session', 'deny']), approver: z.string().min(1).max(200),
   reason: z.string().max(2000).nullable(), decided_at: ms, expires_at: ms, nonce: z.string().min(16).max(64),
 });
+
+// ---------- incidents (item 57) ----------
+export const INCIDENT_STATUSES = ['new', 'investigating', 'contained', 'resolved', 'false_positive'] as const;
+export const incidentListQuery = pageQuery.extend({ status: z.enum(INCIDENT_STATUSES).optional(), severity: z.enum(SEVERITIES).optional(), owner: id.optional(), device: id.optional() });
+export const fleetIncident = z.strictObject({
+  incident_id: id, title: z.string(), severity: z.enum(SEVERITIES), status: z.enum(INCIDENT_STATUSES), owner: z.string().nullable(), ticket_url: z.string().nullable(), first_ts: ms, last_ts: ms,
+  alert_count: z.number().int().nonnegative(), acked_at: ms.nullable(), resolution: z.string().nullable(), merged_into: id.nullable(),
+  /** time to acknowledge for the severity (server config `incidents.sla_minutes`) */
+  sla: z.strictObject({ state: z.enum(['none', 'running', 'met', 'breached']), remaining_ms: z.number() }),
+});
+export const incidentDetail = fleetIncident.extend({
+  summary: z.strictObject({ what: z.string(), why: z.string(), next: z.string() }),
+  /** the alerts and the other events of their sessions, oldest first; `pinned` names the alerts */
+  timeline: z.array(eventSchema), pinned: z.array(z.string()), truncated: z.boolean(),
+  entities: z.strictObject({ users: z.array(z.string()), devices: z.array(z.string()), sessions: z.array(z.string()), destinations: z.array(z.string()), repos: z.array(z.string()), secrets: z.array(z.string()) }),
+  log: z.array(z.strictObject({ entry_id: z.string(), kind: z.enum(['note', 'action', 'status']), at: ms, by: z.string(), text: z.string(), data: z.record(z.string(), z.unknown()) })),
+});
+/** `note` is required when the status changes */
+export const incidentUpdate = z.strictObject({ status: z.enum(INCIDENT_STATUSES).optional(), owner: id.nullable().optional(), ticket_url: z.url({ protocol: /^https$/ }).max(1000).nullable().optional(), note: z.string().trim().max(2000).optional() });
+export const incidentNote = z.strictObject({ text: z.string().trim().min(1).max(4000) });
+/** Follows the fleet command rules (signed, typed confirmation, second approver); for `kill`, `session_id` null means every session of the device in the incident */
+export const incidentActionBody = z.strictObject({ type: z.enum(['kill', 'isolate', 'release']), device_id: id, session_id: z.string().max(200).nullable().default(null), reason, second_approver: id.nullable().default(null), typed_confirmation: z.string().max(255).optional() });
+export const incidentMerge = z.strictObject({ incident_ids: z.array(id).min(1).max(50), reason });
+export const incidentSplit = z.strictObject({ event_ids: z.array(z.string().max(200)).min(1).max(500), reason });
+export const incidentReport = z.strictObject({ filename: z.string(), markdown: z.string() });
 
 // ---------- backups and legal holds (item 81) ----------
 export const backupRun = z.strictObject({ backup_id: id, type: z.enum(['postgres', 'clickhouse', 'audit_anchors', 'evidence', 'endpoint_logs']), started_at: ms, finished_at: ms.nullable(), size: z.number().int().nonnegative(), location: z.string(), status: z.enum(['running', 'ok', 'failed']), verified: z.boolean() });
@@ -404,7 +448,7 @@ export interface FleetRoute {
   form?: boolean;
 }
 
-const R = { admin: ['owner', 'admin'] as Role[], policy: ['owner', 'admin', 'policy_admin'] as Role[], respond: ['owner', 'admin', 'responder'] as Role[], read: ['owner', 'admin', 'policy_admin', 'responder', 'analyst', 'auditor'] as Role[], audit: ['owner', 'admin', 'auditor'] as Role[], approve: ['owner', 'admin', 'responder', 'approver'] as Role[] };
+const R = { admin: ['owner', 'admin'] as Role[], policy: ['owner', 'admin', 'policy_admin'] as Role[], respond: ['owner', 'admin', 'responder'] as Role[], triage: ['owner', 'admin', 'responder', 'analyst'] as Role[], read: ['owner', 'admin', 'policy_admin', 'responder', 'analyst', 'auditor'] as Role[], audit: ['owner', 'admin', 'auditor'] as Role[], approve: ['owner', 'admin', 'responder', 'approver'] as Role[] };
 const human: Auth[] = ['user', 'api_key'];
 const write = { idempotency: 'required' as const };
 
@@ -500,8 +544,19 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'get', path: '/v2/audit', op: 'listAudit', tag: 'audit', summary: 'Audit log (server chain and shipped device chains)', items: [28, 80], auth: human, roles: R.audit, query: auditListQuery, response: page(auditEntryWire) },
   { method: 'post', path: '/v2/audit/verify', op: 'verifyAudit', tag: 'audit', summary: 'Verify a chain (server or one device)', items: [28], auth: human, roles: R.audit, body: auditVerifyRequest, response: auditVerifyResult, idempotency: 'optional' },
   { method: 'get', path: '/v2/audit/export', op: 'exportAudit', tag: 'audit', summary: 'Signed JSONL bundle for a time range', items: [28], auth: human, roles: R.audit, query: auditExportQuery, response: 'ndjson' },
+  // incidents
+  { method: 'get', path: '/v2/incidents', op: 'listIncidents', tag: 'incidents', summary: 'Incidents, most recently active first', items: [57], auth: human, roles: R.read, query: incidentListQuery, response: page(fleetIncident) },
+  { method: 'get', path: '/v2/incidents/{id}', op: 'getIncident', tag: 'incidents', summary: 'One incident: summary, timeline with the alerts pinned, entities, notes and actions', items: [54, 57], auth: human, roles: R.read, response: incidentDetail },
+  { method: 'post', path: '/v2/incidents/{id}', op: 'updateIncident', tag: 'incidents', summary: 'Change status (with a note), owner or ticket link', items: [57], auth: ['user'], roles: R.triage, body: incidentUpdate, response: incidentDetail, ...write },
+  { method: 'post', path: '/v2/incidents/{id}/notes', op: 'addIncidentNote', tag: 'incidents', summary: 'Add a note; @user-id mentions a colleague', items: [57], auth: ['user'], roles: R.triage, body: incidentNote, response: incidentDetail, status: 201, ...write },
+  { method: 'post', path: '/v2/incidents/{id}/actions', op: 'incidentAction', tag: 'incidents', summary: 'Respond: stop sessions, isolate or release a device of the incident', items: [4, 57, 70], auth: ['user'], roles: R.respond, body: incidentActionBody, response: commandSchema, status: 202, step_up: true, ...write },
+  { method: 'post', path: '/v2/incidents/{id}/merge', op: 'mergeIncidents', tag: 'incidents', summary: 'Merge other incidents into this one', items: [57], auth: ['user'], roles: R.respond, body: incidentMerge, response: incidentDetail, ...write },
+  { method: 'post', path: '/v2/incidents/{id}/split', op: 'splitIncident', tag: 'incidents', summary: 'Move some alerts into a new incident', items: [57], auth: ['user'], roles: R.respond, body: incidentSplit, response: incidentDetail, status: 201, ...write },
+  { method: 'get', path: '/v2/incidents/{id}/report', op: 'incidentReport', tag: 'incidents', summary: 'Post-incident report in Markdown (same timeline and actions as the page)', items: [57], auth: human, roles: R.read, response: incidentReport },
   // approvals
   { method: 'post', path: '/v2/devices/self/approvals', op: 'forwardApproval', tag: 'device-channel', summary: 'Forward a held action for routing to the console, chat and mobile', items: [3, 56], auth: ['device'], roles: [], body: approvalForward, response: approvalSchema, status: 201, ...write },
+  { method: 'post', path: '/v2/devices/self/approvals/{id}/state', op: 'syncApproval', tag: 'device-channel', summary: 'Report what became of a forwarded approval on the device and the answers to questions', items: [3], auth: ['device'], roles: [], body: approvalState, response: approvalSchema, ...write },
+  { method: 'get', path: '/v2/devices/self/callbacks', op: 'getDeviceCallbacks', tag: 'device-channel', summary: 'What waits for this device: provider callbacks (kept 5 minutes) and unanswered questions on its approvals; also the callback URL to register', items: [3, 26, 38], auth: ['device'], roles: [], query: callbacksQuery, response: deviceCallbacks },
   { method: 'get', path: '/v2/approvals', op: 'listApprovals', tag: 'approvals', summary: 'Approval inbox', items: [3, 56], auth: human, roles: R.approve, query: approvalListQuery, response: page(approvalSchema) },
   { method: 'get', path: '/v2/approvals/metrics', op: 'approvalMetrics', tag: 'approvals', summary: 'Approver metrics: median and p90 time to decide, decisions per approver, auto-timeouts, escalations', items: [3], auth: human, roles: R.read.concat(['approver']), query: approvalMetricsQuery, response: approvalMetrics },
   { method: 'get', path: '/v2/approvals/{id}', op: 'getApproval', tag: 'approvals', summary: 'One approval with context', items: [3], auth: human, roles: R.approve, response: approvalSchema },
@@ -509,7 +564,7 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'post', path: '/v2/approvals/{id}/deny', op: 'deny', tag: 'approvals', summary: 'Deny (reason required)', items: [3], auth: ['user'], roles: R.approve, body: approvalDeny, response: approvalSchema, ...write },
   { method: 'post', path: '/v2/approvals/{id}/delegate', op: 'delegateApproval', tag: 'approvals', summary: 'Delegate an approval to a user, group or role (current approvers only; audited)', items: [3], auth: ['user'], roles: R.approve, body: approvalDelegate, response: approvalSchema, ...write },
   { method: 'post', path: '/v2/approvals/{id}/ask-info', op: 'askInfo', tag: 'approvals', summary: 'Ask the requester a question (timer pauses up to 10 minutes)', items: [3], auth: ['user'], roles: R.approve, body: approvalAskInfo, response: approvalSchema, ...write },
-  { method: 'post', path: '/v2/integrations/{type}/callback', op: 'integrationCallback', tag: 'integrations', summary: 'Inbound provider callback (Slack, Teams, ticketing, canary service)', items: [3, 26, 38], auth: ['signed_callback'], roles: [], body: z.record(z.string(), z.unknown()), response: z.record(z.string(), z.unknown()), idempotency: 'optional', description: 'Verified with the provider signature (Slack v0 HMAC with a 5-minute replay window, Teams/Bot Framework JWT, HMAC for the others) and, for approvals, a single-use token bound to the approver identity. See src/contracts/connectors.ts.' },
+  { method: 'post', path: '/v2/integrations/{type}/callback', op: 'integrationCallback', tag: 'integrations', summary: 'Inbound provider callback (Slack, Teams, ticketing, canary service)', items: [3, 26, 38], auth: ['signed_callback'], roles: [], query: callbackQuery, body: z.record(z.string(), z.unknown()), response: z.record(z.string(), z.unknown()), idempotency: 'optional', description: 'Relayed as received (JSON or form body, at most 256 KiB) to the device named in the URL, which holds the provider secret. Verified there with the provider signature (Slack v0 HMAC with a 5-minute replay window, Teams/Bot Framework JWT, HMAC for the others) and, for approvals, a single-use token bound to the approver identity. See src/contracts/connectors.ts.' },
   // backups and legal holds
   { method: 'get', path: '/v2/backups', op: 'listBackups', tag: 'backups', summary: 'Backup runs', items: [81], auth: human, roles: R.audit, query: pageQuery, response: page(backupRun) },
   { method: 'post', path: '/v2/backups/verify', op: 'verifyBackup', tag: 'backups', summary: 'Restore the latest server backup into an isolated database and verify the audit chain and row counts (404 when there is no backup)', items: [81], auth: human, roles: R.audit, body: backupVerify, response: backupVerifyResult, ...write },
@@ -522,6 +577,7 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'get', path: '/v2/auth/saml/login', op: 'samlLogin', tag: 'auth', summary: 'Start SAML 2.0 sign-in (SP-initiated, HTTP-POST binding)', items: [19], auth: ['none'], roles: [], query: z.strictObject({ tenant: id.optional(), return_to: z.string().max(2048).optional() }), response: 'redirect' },
   { method: 'post', path: '/v2/auth/saml/acs', op: 'samlAcs', tag: 'auth', summary: 'SAML assertion consumer service (signed assertion required; replay refused)', items: [19], auth: ['none'], roles: [], body: samlAcsForm, form: true, response: 'redirect', idempotency: 'optional' },
   { method: 'post', path: '/v2/auth/switch-tenant', op: 'switchTenant', tag: 'auth', summary: 'Tenant switcher token exchange (audited in both tenants)', items: [20], auth: ['user'], roles: ROLES.slice(), body: switchTenant, response: tokenResponse, idempotency: 'optional' },
+  { method: 'post', path: '/v2/auth/logout', op: 'logout', tag: 'auth', summary: 'Sign out: ends the calling session on the server (audited)', items: [19], auth: ['user'], roles: ROLES.slice(), response: null, ...write },
   { method: 'get', path: '/v2/me', op: 'getMe', tag: 'auth', summary: 'Roles, permissions and default view of the caller', items: [19, 58], auth: ['user'], roles: ROLES.slice(), response: meSchema },
   { method: 'get', path: '/v2/tenants', op: 'listTenants', tag: 'tenants', summary: 'Tenants (owner only; MSP parents see their children)', items: [20], auth: ['user'], roles: ['owner'], query: pageQuery, response: page(tenantSchema) },
   { method: 'post', path: '/v2/tenants', op: 'createTenant', tag: 'tenants', summary: 'Create a tenant', items: [20], auth: ['user'], roles: ['owner'], body: tenantCreate, response: tenantSchema, status: 201, step_up: true, ...write },

@@ -34,7 +34,7 @@ const DURATION_MS = process.env.FUZZ_DURATION_S ? Number(process.env.FUZZ_DURATI
 function fuzz(name: string, fn: (x: unknown) => void) {
   const only = process.env.FUZZ_TARGET;
   test(`fuzz: ${name} never throws unexpectedly and stays fast`, { skip: only && only !== name ? `FUZZ_TARGET=${only}` : false }, () => {
-    const t0 = performance.now();
+    const t0 = performance.now(), cpu0 = process.cpuUsage();
     const deadline = Date.now() + DURATION_MS;
     let i = 0;
     for (; DURATION_MS ? Date.now() < deadline : i < N; i++) {
@@ -49,7 +49,8 @@ function fuzz(name: string, fn: (x: unknown) => void) {
       if (DURATION_MS) assert.ok(performance.now() - t1 < 2000, `${name}: one input took ${Math.round(performance.now() - t1)} ms (seed ${SEED}, iteration ${i}): ${JSON.stringify(x)?.slice(0, 300)}`);
     }
     if (DURATION_MS) console.log(`fuzz ${name}: ${i} inputs in ${Math.round((performance.now() - t0) / 1000)} s, seed ${SEED}`);
-    else assert.ok(performance.now() - t0 < 10_000, 'bounded time');
+    // what the parser costs, not what other programs on the machine cost it
+    else { const c = process.cpuUsage(cpu0); assert.ok((c.user + c.system) / 1000 < 10_000, `bounded time: ${Math.round((c.user + c.system) / 1000)} ms of CPU`); }
     assert.equal(({} as Record<string, unknown>).polluted, undefined);
   });
 }

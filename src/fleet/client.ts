@@ -13,10 +13,16 @@ export interface FleetState {
   server_keys: { key_id: string; alg: 'Ed25519'; public_key: string; purposes: string[]; not_after: number | null }[];
   /** highest applied bundle sequence per scope ("type:id"): rollback protection survives restarts */
   applied: Record<string, number>;
+  /** what the newest bundle of each scope put on this device: its policies and the settings it locked */
+  managed?: Record<string, { policies: string[]; locked: string[] }>;
   /** commands already executed (replay protection), newest last */
   seen_commands: string[];
   /** ship cursor: events with timestamp >= ship_ts are (re)sent; the server de-duplicates by event_id */
   ship_ts: number; device_seq: number;
+  /** last local audit entry the server acknowledged (item 28) */
+  audit_seq?: number;
+  /** approvals the server was told about and not yet told the outcome of (item 3) */
+  open_approvals?: string[];
 }
 export interface HttpResult { status: number; body: any }
 export interface EnrolDevice { hostname: string; os: 'windows' | 'macos' | 'linux'; os_version: string; arch: string; hardware_serial_sha256: string | null; engine_version: string; sensor_version: string | null }
@@ -41,7 +47,8 @@ function send(url: string, method: string, path: string, o: { ca?: string; cert?
       res.on('end', () => { const t = Buffer.concat(chunks).toString('utf8'); let body: unknown = null; try { body = t ? JSON.parse(t) : null; } catch { body = t; } resolve({ status: res.statusCode ?? 0, body }); });
     });
     req.on('timeout', () => req.destroy(new Error('request timed out')));
-    req.on('error', reject);
+    // the server may close an idle kept-alive connection just as it is used again: the request never ran, so it is sent once more
+    req.on('error', (e: NodeJS.ErrnoException) => { if (req.reusedSocket && e.code === 'ECONNRESET') resolve(send(url, method, path, o)); else reject(e); });
     req.end(payload);
   });
 }

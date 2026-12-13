@@ -40,9 +40,39 @@ First start creates the root and issuing CA (keys sealed with the KEK under `dat
 
 `POST /v2/bundles/build` compiles the tenant's policies for a scope and signs them. `POST /v2/bundles/{id}/rollout` takes stages (for example 5 % canary, then 100 %); the worker advances a stage after its soak once every online cohort device applied it, and rolls back automatically when the block rate exceeds `auto_rollback_multiplier` times the baseline (default 3). `POST /v2/bundles/{id}/rollback` restores the previous content as a new bundle with a higher sequence.
 
+On the device the bundle is binding: gate, approval and kill settings show as "Managed by your organisation" and cannot be changed there, policies made on the device are not used, and a policy you take out of the bundle is removed. Decision WSC-43.
+
 ## Fleet kill
 
 `POST /v2/commands` with `type: kill` and a selector. Above 10 devices it needs `typed_confirmation` (the number of devices) and a second approver (`kill.fleet_requires_second_approver`); the approver calls `POST /v2/commands/{id}/approve`. Devices stop the matching sessions through the same code as the local kill switch and report a result per device.
+
+## Approvals and provider callbacks
+
+A connected device forwards each held action to the server (the target is redacted first), so it can be decided in the console. The decision returns as a signed verdict within about 2 seconds. Whoever decides first wins, on the device or in the console; a console decision that came too late is audited as `approval.verdict_not_applied`. A question asked in the console appears on the device, and the answer comes back. Buttons in Slack and Teams, ticket webhooks and canary hits use `POST /v2/integrations/{type}/callback`, which must be reachable by the provider: see `docs/INTEGRATIONS.md`. Decision WSC-40.
+
+## Incidents
+
+Events at MEDIUM and above are grouped into incidents as they arrive: the same session; the same person and agent within `incidents.window_min` (default 30); or, for HIGH and CRITICAL, a shared destination, domain, file hash, package or canary. `incidents.sla_minutes` sets the time to acknowledge. Closed incidents are deleted after `retention.events_days` unless a legal hold applies. Decision WSC-41.
+
+## Device audit logs
+
+Devices ship their hash-chained audit log in signed segments. The server refuses a segment that does not continue its copy, so a log rewritten on the device is noticed. Decision WSC-38.
+
+## CI jobs
+
+```yaml
+ci:
+  repos:
+    - { provider: github, match: "acme/*" }               # tenant_id is needed when the server has more than one tenant
+    - { provider: gitlab, match: "acme/payments" }
+  gitlab_issuers: ["https://gitlab.example.com"]
+```
+
+A job exchanges its provider's OIDC token for a 15-minute credential that can only send events. Repositories not listed are refused. Decision WSC-39.
+
+## Container images
+
+No image is published. Build `deploy/Dockerfile.server` and push it to your registry; Compose builds it by itself, and the Helm chart asks for `image.repository`. Decision WSC-42.
 
 ## Signing keys in KMS or an HSM
 
@@ -96,7 +126,7 @@ The server serves the browser console under `/console/` (`console: {enabled, dir
 
 ## Limits of this build
 
-gRPC streaming is not served (the HTTPS channel with long-poll replaces it, WSC-5, WSC-18). AWS credentials for KMS come from environment variables only. Real ClickHouse, KMS, HSM, SAML IdPs and Helm installs are manual checks; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-27) and `docs/V2_MANUAL_CHECKS.md`.
+gRPC streaming is not served (the HTTPS channel with long-poll replaces it, WSC-5, WSC-18). AWS credentials for KMS come from environment variables only. Real ClickHouse, KMS, HSM, SAML IdPs and Helm installs are manual checks; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-43) and `docs/V2_MANUAL_CHECKS.md`.
 
 ## Benchmarks
 

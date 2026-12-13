@@ -4,6 +4,8 @@ import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../src/renderer/ui/tokens.css';
 import '../../src/renderer/ui/components.css';
+import '../../src/renderer/ui/evidence.css';
+import '../../src/renderer/ui/evidence.css';
 import './console.css';
 import { App } from './App.tsx';
 import { applyTheme, storedTheme } from './app-context.tsx';
@@ -22,7 +24,7 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   componentDidCatch(error: unknown) { console.error('console render error', error); }
   render() {
     return this.state.failed
-      ? <div className="boot"><div className="state state-error" role="alert"><h4>{ct('state.error.title')}</h4><button className="btn primary" onClick={() => location.reload()}>{ct('state.reload')}</button></div></div>
+      ? <div className="boot"><div className="state state-error" role="alert"><p className="state-title">{ct('state.error.title')}</p><button className="btn primary" onClick={() => location.reload()}>{ct('state.reload')}</button></div></div>
       : this.props.children;
   }
 }

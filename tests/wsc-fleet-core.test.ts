@@ -121,6 +121,11 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
     const appRule = await fx.api('POST', '/v2/app-rules', { token: B.token, body: { match_type: 'hash', value: 'a', action: 'block', mode: 'audit', scope: {}, expires_at: null, reason: 'r' } });
     assert.equal(appRule.status, 201, JSON.stringify(appRule.body));
     await fx.api('POST', '/v2/devices/self/sensor-state', { device: bDev, body: { quarantine: [{ quarantine_id: 'q1', sha256: 'a'.repeat(64), original_path: '/x', reason: 'r', quarantined_at: 1, restored_at: null, restored_by: null }], extensions: [{ browser: 'chrome', ext_id: 'abc', name: 'x', version: '1', permissions: [], install_source: 'store', publisher_verified: true, recent_owner_change: false, threat_intel_hit: false, sends_page_content_to_ai: false, seen_at: 1 }] } });
+    // an incident of tenant B, with two alerts
+    const alert = async (id: string) => (await import('../src/core/schema.ts')).makeEvent({ event_type: 'command_execution', source: 'hook', agent_type: 'claude-code', adapter_id: 'claude-code', session_id: 's_inc', severity: 'HIGH', payload: { command: id } } as never);
+    const incEv = [await alert('one'), await alert('two')];
+    assert.equal((await fx.api('POST', '/v2/ingest/events', { device: bDev, body: { batch_id: 'i'.repeat(20), device_seq: 2, events: incEv }, idem: 'i'.repeat(20) })).status, 200);
+    const inc = { id: (await fx.api('GET', '/v2/incidents', { token: B.token })).body.items[0].incident_id as string };
     const stages = { stages: [{ percent: 100 }] };
     const rule = { scope: {}, expires_at: null, reason: 'r' };
     const table: Record<string, { id: string; body?: unknown; q?: string }> = {
@@ -138,6 +143,8 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
       updateDeviceControlRule: { id: 'nope', body: { ...rule, device_class: 'mass_storage', mode: 'block' } }, deleteDeviceControlRule: { id: 'nope', q: '?reason=r' },
       updateDlpRule: { id: 'nope', body: { ...rule, channels: ['print'], classifications: [], action: 'block' } }, deleteDlpRule: { id: 'nope', q: '?reason=r' },
       setExtensionStatus: { id: 'chrome:abc', body: { status: 'blocked', reason: 'r' } }, setPrivilegedMode: { id: 'grp', body: { enabled: false, capabilities: [], reason: 'r' } },
+      getIncident: inc, incidentReport: inc, updateIncident: { ...inc, body: { status: 'investigating', note: 'x' } }, addIncidentNote: { ...inc, body: { text: 'x' } }, incidentAction: { ...inc, body: { type: 'isolate', device_id: bDev.device_id, reason: 'r', typed_confirmation: 'b-host' } },
+      mergeIncidents: { ...inc, body: { incident_ids: ['inc_other'], reason: 'r' } }, splitIncident: { ...inc, body: { event_ids: [incEv[0]!.event_id], reason: 'r' } },
       issueUninstallToken: { id: bDev.device_id, body: { reason: 'r' } }, updateRole: { id: role.body.role_id, body: { name: 'renamed' } }, deleteRole: { id: role.body.role_id },
     };
     let n = 0;
@@ -151,10 +158,10 @@ test('tenant isolation: every route that takes an id answers 404 for another ten
     }
     assert.ok(n >= 20);
     // lists never include the other tenant
-    for (const p of ['/v2/devices', '/v2/policies', '/v2/events', '/v2/approvals', '/v2/api-keys', '/v2/role-bindings', '/v2/audit']) {
+    for (const p of ['/v2/devices', '/v2/policies', '/v2/events', '/v2/approvals', '/v2/api-keys', '/v2/role-bindings', '/v2/audit', '/v2/incidents']) {
       const r = await fx.api('GET', p, { token: A.token });
       const text = JSON.stringify(r.body);
-      assert.ok(!text.includes(bDev.device_id) && !text.includes('"pb"') && !text.includes('ap1') && !text.includes(key.body.key_id), `${p} leaked tenant B`);
+      assert.ok(!text.includes(bDev.device_id) && !text.includes('"pb"') && !text.includes('ap1') && !text.includes(key.body.key_id) && !text.includes(inc.id), `${p} leaked tenant B`);
     }
     // an API key of tenant A cannot reach tenant B's data either
     void openEnvelope;
@@ -200,6 +207,21 @@ test('roles: only an owner grants owner or admin; the last owner cannot be remov
     assert.ok(me.body.permissions.includes('createEnrolmentToken'));
     const audit = await fx.api('GET', '/v2/audit?category=identity', { token: owner.token });
     assert.ok(audit.body.items.some((a: any) => a.action === 'role_binding.created'));
+  } finally { await fx.close(); }
+});
+
+test('sign out: the session stops working on the server at once, other sessions keep working, and it is audited', async () => {
+  const fx = await fixture();
+  try {
+    const one = await fx.user(fx.tenants.a, ['owner'], 'u_o');
+    const other = await fx.user(fx.tenants.a, ['owner'], 'u_p');
+    assert.equal((await fx.api('GET', '/v2/me', { token: one.token })).status, 200);
+    assert.equal((await fx.api('POST', '/v2/auth/logout', { token: one.token })).status, 204);
+    assert.equal((await fx.api('GET', '/v2/me', { token: one.token })).status, 401);
+    assert.equal((await fx.api('POST', '/v2/auth/logout', { token: one.token })).status, 401);
+    const audit = await fx.api('GET', '/v2/audit?category=identity', { token: other.token });
+    assert.equal(audit.status, 200, 'another session is untouched');
+    assert.ok(audit.body.items.some((a: any) => a.action === 'auth.signed_out' && a.target === 'u_o'));
   } finally { await fx.close(); }
 });
 

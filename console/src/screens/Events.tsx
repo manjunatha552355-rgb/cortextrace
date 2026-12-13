@@ -1,6 +1,6 @@
 // Events (live query) and Alerts and incidents. Events page by cursor with server-side filters (GET /v2/events), or
 // through POST /v2/query when free text or a session is searched. Alerts are the events at MEDIUM and above shown in the
-// three-line pattern. Incidents have no route on this server yet and say so. Live updates come from GET /v2/stream (live.ts) and fall back to polling.
+// three-line pattern; the Incidents tab groups them (Incidents.tsx). Live updates come from GET /v2/stream (live.ts) and fall back to polling.
 import { useState } from 'react';
 import { Drawer, SeverityLabel } from '../../../src/renderer/ui/components.tsx';
 import { ct } from '../strings.ts';
@@ -9,9 +9,10 @@ import { useAsync } from '../hooks.ts';
 import { useLive, type LiveState } from '../live.ts';
 import { navigate, params, useLocation, useParam } from '../router.ts';
 import { RANGES, SEV_ORDER, alertLines, sevRank, summarize, type RangeId } from '../vm/events.ts';
-import { ApiFailure, classify } from '../vm/errors.ts';
+import { ApiFailure } from '../vm/errors.ts';
 import type { AgentEvent, Page, QueryResponse, Severity } from '../types.ts';
-import { Banner, Field, PageHeader, StateView, TabPanel, Tabs, Time, failureState } from '../components/common.tsx';
+import { Field, PageHeader, TabPanel, Tabs, Time } from '../components/common.tsx';
+import { IncidentList } from './Incidents.tsx';
 import { DataList, type Col } from '../components/DataList.tsx';
 
 export function eventCols(): Col<AgentEvent>[] {
@@ -46,7 +47,7 @@ function EventDrawer({ e, onClose }: { e: AgentEvent; onClose: () => void }) {
     <Drawer title={ct('events.detail')} onClose={onClose}>
       <AlertLinesView e={e} />
       <h3 className="section-title">{ct('detail.json')}</h3>
-      <pre className="json">{JSON.stringify(e, null, 2)}</pre>
+      <pre className="json" tabIndex={0}>{JSON.stringify(e, null, 2)}</pre>
     </Drawer>
   );
 }
@@ -125,7 +126,7 @@ export function Alerts() {
   const [sevP, setSev] = useParam('sev', 'HIGH');
   const sev = (['MEDIUM', 'HIGH', 'CRITICAL'].includes(sevP) ? sevP : 'HIGH') as Severity;
   const [open, setOpen] = useState<AgentEvent | null>(null);
-  const live = useLive('alerts');
+  const live = useLive(tab);
   const tabs = [{ id: 'alerts' as const, label: ct('alerts.tab.alerts') }, { id: 'incidents' as const, label: ct('alerts.tab.incidents') }];
   const cols: Col<AgentEvent>[] = [
     { id: 'time', header: ct('events.col.time'), cell: (e) => <Time ts={e.timestamp} />, sort: (e) => e.timestamp, exp: (e) => new Date(e.timestamp).toISOString() },
@@ -139,9 +140,9 @@ export function Alerts() {
       <PageHeader title={ct('alerts.title')} />
       <Tabs tabs={tabs} active={tab} onChange={(t) => navigate(`/alerts?tab=${t}`, true)} />
       <TabPanel id={tab}>
-        {tab === 'incidents' ? <StateView state={{ kind: 'unavailable', what: 'unavail.incidents' }}>{null}</StateView> : (
+        <LiveChip state={live.state} />
+        {tab === 'incidents' ? <IncidentList refresh={live.tick} /> : (
           <>
-            <LiveChip state={live.state} />
             <Field label={ct('events.f.severity')}>{(id) => <select id={id} className="input" value={sev} onChange={(e) => setSev(e.target.value)}>{(['MEDIUM', 'HIGH', 'CRITICAL'] as const).map((s) => <option key={s} value={s}>{ct(`severity.${s}`)}</option>)}</select>}</Field>
             <DataList<AgentEvent> name="alerts" label={ct('alerts.tab.alerts')} columns={cols} getKey={(e) => e.event_id} role="analyst" deps={[sev]} refresh={live.tick}
               load={pageOf<AgentEvent>('/v2/events', { min_severity: sev, from: Date.now() - 7 * 86_400_000, limit: 100 })} onOpen={setOpen}
@@ -153,4 +154,3 @@ export function Alerts() {
     </>
   );
 }
-void Banner; void classify; void failureState;

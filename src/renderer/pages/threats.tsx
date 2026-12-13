@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtAgo, fmtDateTime, DIM_LABEL, SEVERITIES, sevRank, agentName } from '../lib.ts';
-import { Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer, mutate, t, queryGate } from '../ui.tsx';
+import { openRow, Card, Stat, SevBadge, AgentChip, Empty, SearchInput, Segmented, Switch, Drawer, mutate, t, queryGate } from '../ui.tsx';
 import { BarList } from '../charts.tsx';
 import { DetectionDrawer } from './agents.tsx';
 import { InjectionActions } from './supply.tsx';
@@ -71,7 +71,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
               <div className="card" key={inc.id} style={{ marginBottom: 10 }}>
                 <div className="card-h">
                   <SevBadge s={inc.top.severity} />
-                  <h3>{inc.top.title}{inc.alerts.length > 1 && <span className="muted"> + {inc.alerts.length - 1} related</span>}</h3>
+                  <h2>{inc.top.title}{inc.alerts.length > 1 && <span className="muted"> + {inc.alerts.length - 1} related</span>}</h2>
                   <span className="sub">{fmtAgo(inc.last)}</span>
                   <div className="right">
                     <AgentChip type={inc.top.agent_type} />
@@ -83,7 +83,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
                   <table className="table">
                     <tbody>
                       {inc.alerts.map((a) => (
-                        <tr key={a.alert_id} className="clickable" onClick={() => void openAlert(a)}>
+                        <tr key={a.alert_id} {...openRow(() => void openAlert(a))}>
                           <td style={{ width: 90 }}><SevBadge s={a.severity} /></td>
                           <td>{a.title}{a.count > 1 && <span className="badge" style={{ marginLeft: 6 }} title={t('pg.threats.deduplicated_occurrences')}>×{a.count}</span>}</td>
                           <td className="muted" style={{ width: 150 }}>{fmtDateTime(a.last_ts)}</td>
@@ -106,7 +106,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
                   <thead><tr><th>{t('pg.threats.severity')}</th><th>{t('pg.threats.rule')}</th><th>{t('pg.threats.class')}</th><th>{t('pg.threats.agent')}</th><th>{t('pg.threats.evidence')}</th><th>{t('pg.threats.confidence')}</th><th>{t('pg.threats.when')}</th></tr></thead>
                   <tbody>
                     {filteredDets.map((d) => (
-                      <tr key={d.detection_id} className="clickable" onClick={() => setOpenDet(d)}>
+                      <tr key={d.detection_id} {...openRow(() => setOpenDet(d))}>
                         <td><SevBadge s={d.severity} /></td>
                         <td>{d.rule_name}</td>
                         <td className="dim">{d.classification === 'policy_violation' ? t('pg.threats.violation') : d.classification === 'observation' ? t('pg.threats.observation') : t('pg.threats.indicator')}</td>
@@ -195,7 +195,7 @@ export function PoliciesPage(_: PageProps) {
         </div>
         {policies.length === 0 ? <Empty title={t('pg.threats.no_policies')}><p><button className="btn sm primary" onClick={() => setEditing({ index: null, text: JSON.stringify(EMPTY_POLICY, null, 2) })}>{t('cta.new_policy')}</button></p></Empty> : (
           <table className="table">
-            <thead><tr><th>{t('pg.threats.enabled')}</th><th>{t('pg.threats.policy')}</th><th>{t('pg.threats.mode')}</th><th>{t('pg.threats.severity')}</th><th>{t('pg.threats.applies_to')}</th><th /></tr></thead>
+            <thead><tr><th>{t('pg.threats.enabled')}</th><th>{t('pg.threats.policy')}</th><th>{t('pg.threats.mode')}</th><th>{t('pg.threats.severity')}</th><th>{t('pg.threats.applies_to')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>
               {policies.map((p, i) => (
                 <tr key={p.id}>

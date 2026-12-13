@@ -43,7 +43,7 @@ function NewToken({ onClose, onCreated }: { onClose: () => void; onCreated: () =
         <p><code className="token mono" data-testid="enrol-token">{made.token}</code> <CopyButton value={made.token ?? ''} /></p>
         {made.install_commands && <h3 className="section-title">{ct('enrol.install')}</h3>}
         {Object.entries(made.install_commands ?? {}).map(([os, cmd]) => (
-          <div key={os}><strong>{os}</strong> <CopyButton value={cmd} /><pre className="json">{cmd}</pre></div>
+          <div key={os}><strong>{os}</strong> <CopyButton value={cmd} /><pre className="json" tabIndex={0}>{cmd}</pre></div>
         ))}
       </Modal>
     );

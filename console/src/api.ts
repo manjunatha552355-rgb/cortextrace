@@ -25,13 +25,25 @@ export function setToken(t: string | null) {
   authSubs.forEach((f) => f());
 }
 
+/** Ends a session on the server. Best effort: if it cannot be reached, the session still ends by its idle and lifetime limits. */
+const endSession = (t: string) => {
+  fetch('/v2/auth/logout', { method: 'POST', headers: { authorization: `Bearer ${t}`, 'idempotency-key': crypto.randomUUID() }, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', keepalive: true }).catch(() => {});
+};
+/** Replaces the current session (tenant switch), or ends it (sign out), and revokes the old one on the server. */
+export function replaceSession(next: string | null) {
+  const old = token;
+  setToken(next);
+  if (old) endSession(old);
+}
+
 type Query = Record<string, string | number | boolean | null | undefined>;
 export interface CallOptions { body?: unknown; query?: Query; signal?: AbortSignal }
 
 async function call(method: string, path: string, o: CallOptions): Promise<Response> {
   const qs = o.query ? Object.entries(o.query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&') : '';
   const headers: Record<string, string> = { accept: 'application/json' };
-  if (token) headers.authorization = `Bearer ${token}`;
+  const used = token;
+  if (used) headers.authorization = `Bearer ${used}`;
   if (method !== 'GET') headers['idempotency-key'] = crypto.randomUUID();
   if (o.body !== undefined) headers['content-type'] = 'application/json';
   let res: Response;
@@ -52,12 +64,13 @@ async function call(method: string, path: string, o: CallOptions): Promise<Respo
     code = j.error?.code ?? code; message = j.error?.message ?? message;
     rid = j.error?.request_id ?? rid;
   } catch { /* not JSON */ }
-  throw fail(res.status, code, message, rid);
+  throw fail(res.status, code, message, rid, used);
 }
-function fail(status: number, code: string, message: string, rid: string) {
+function fail(status: number, code: string, message: string, rid: string, used: string | null) {
   const f = new ApiFailure(status, code, message, rid);
-  // a dead session returns to the sign-in screen; a step-up request does not end the session
-  if (status === 401 && code !== 'step_up_required') { authState.expired = true; setToken(null); }
+  // a dead session returns to the sign-in screen; a step-up request does not end the session, and neither does a late
+  // answer for a session that was already replaced
+  if (status === 401 && used === token && code !== 'step_up_required') { authState.expired = true; setToken(null); }
   return f;
 }
 

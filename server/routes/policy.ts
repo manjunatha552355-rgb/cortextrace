@@ -203,7 +203,8 @@ export function policyHandlers(d: { tenancy: Tenancy }): Record<string, Handler>
         apiVersion: 'cortextrace.io/v2' as const, kind: 'PolicyBundle' as const, bundle_id: 'pending', tenant_id: ctx.principal.tenant_id, sequence: seq, scope: b.scope, priority: b.priority,
         created_at: now, created_by: ctx.principal.id, expires_at: null, min_engine_version: '2.0.0',
         policies: pols.map((p) => ({ policy_id: p.policy.metadata.id, version: p.version, sha256: yamlSha256(p.yaml), yaml: p.yaml })),
-        settings: { values: { gate: cfg.gate, approvals: cfg.approvals, kill: cfg.kill, policy: { require_signature: true }, ...sensorParts.settings }, locked: ['gate.mode', 'approvals.self_approval', 'policy.require_signature', ...sensorParts.locked] },
+        // the whole of gate, approvals and kill: a per-agent override or an open fail mode would undo a locked gate.mode (item 1)
+        settings: { values: { features: { gate: cfg.features.gate }, gate: cfg.gate, approvals: cfg.approvals, kill: cfg.kill, policy: { require_signature: true }, ...sensorParts.settings }, locked: ['features.gate', 'gate', 'approvals', 'kill', 'policy.require_signature', ...sensorParts.locked] },
         notice: null, privileged_mode: sensorParts.privileged_mode, sections: sensorParts.sections,
       };
       // the bundle id is derived from the signed content so it is stable and content-addressed; sequence is part of the content

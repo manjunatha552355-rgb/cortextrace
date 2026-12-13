@@ -28,8 +28,7 @@ function metFixture(e: Engine, from: number, to: number) {
   db.prepare("INSERT INTO detections (detection_id,ts,rule_id,rule_name,agent_id,agent_type,event_id,classification,dimension,severity,confidence,reason,evidence,recommended_action,related) VALUES ('d1',?,'policy.x','x','a1','claude-code','ev-0','suspicious_indicator','policy',3,1,'r','[]','a','[]')").run(from + 1000);
   db.prepare("INSERT INTO approvals (approval_id,decision_id,created_at,expires_at,status,kind,request,severity,risk_score,reasons,agent_type,requester,approver,channel,verdict,decided_at) VALUES ('ap1','d1',?,?,'approved','command','{}','HIGH',50,'[]','claude-code','owner@example.com','owner@example.com','desktop','allow',?)").run(from + 10, to, from + 20);
   e.config.update({ gate: { mode: 'enforce' }, egress: { mode: 'enforce' }, policy: { require_signature: true }, retention: { days: 365 } }, admin('test fixture'));
-  e.savePolicies(`apiVersion: cortextrace.io/v2\nkind: Policy\nmetadata: { id: p1, name: P1 }\nspec: { mode: enforce, decision: deny, match: { action: [command] }, conditions: [{ field: target, op: contains, value: nope }] }\n`, 'fixture', admin());
-  db.prepare('UPDATE gate_policy_versions SET signature = ?').run('sig');
+  e.savePolicies(`apiVersion: cortextrace.io/v2\nkind: Policy\nmetadata: { id: p1, name: P1 }\nspec: { mode: enforce, decision: deny, match: { action: [command] }, conditions: [{ field: target, op: contains, value: nope }] }\n`, 'fixture', { actor: { type: 'system', id: 'fleet', role: null, via: 'fleet' }, reason: null }, 'sig'); // as a signed fleet bundle does: local changes are refused while signatures are required
   db.prepare('CREATE TABLE IF NOT EXISTS consent_records (id TEXT, user_id TEXT, created_at INTEGER)').run();
   db.prepare("INSERT INTO consent_records VALUES ('c1','owner@example.com',?)").run(from + 5);
   db.prepare('CREATE TABLE IF NOT EXISTS fleet_role_bindings (id TEXT)').run();
