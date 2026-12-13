@@ -340,6 +340,10 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   // Regression (M3 gate, run 12): capture must work while the window is covered or minimized, as when the owner keeps
   // working during an e2e streak. Chromium stops painting occluded/minimized windows unless e2e mode turns that off.
   await wait(1000);
+  // the window is minimized only after it has been shown and drawn once, as a person would: page load alone does not mean either
+  for (const t0 = Date.now(); !w.isVisible() && Date.now() - t0 < 20_000; await wait(100));
+  await shot('00-window-before-minimize');
+  progress(`before minimize ${await env()}`);
   w.minimize();
   await wait(1500);
   // twice: the second capture starts on a page that has already settled, the case that needs the repaint

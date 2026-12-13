@@ -1,0 +1,33 @@
+# Temporary: measures the minimized-window capture on macOS. Removed before merge.
+name: Mac probe
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [current, drawn-first]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx electron scripts/icons.cjs
+      - name: Log the state before minimize in the current code
+        if: matrix.variant == 'current'
+        run: |
+          git show 7bc0d0c:src/main/main.ts > src/main/main.ts
+          perl -0pi -e 's/\n  w\.minimize\(\);/\n  progress(`before minimize \${w.isVisible()} focused=\${w.isFocused()}`);\n  w.minimize();/' src/main/main.ts
+      - run: npm run build
+      - run: |
+          for i in $(seq 1 10); do
+            CORTEXTRACE_E2E_PAGES=home E2E_OUT=probe-$i node scripts/e2e.mjs > probe-$i.log 2>&1 || true
+            echo "== run $i"; grep -v "page ready\|visual" probe-$i/progress.log | head -7 | cut -c1-230
+          done
