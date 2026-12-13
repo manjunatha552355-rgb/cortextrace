@@ -20,7 +20,7 @@ Related documents:
 | PARTIAL | 0 |
 | MISSING | 0 |
 
-"Done with manual check" is not the same as proven: those checks need hardware, certificates, tenants or people this project does not have (section 3), and most have not been run.
+"Done with manual check" is not the same as proven: those checks need hardware, certificates, tenants or people this project does not have (section 3), and most have not been run. The ones that were say so, with the date, in V2_MANUAL_CHECKS.md.
 
 ## 2. Verification
 
@@ -31,8 +31,8 @@ The results of the automated checks are in the CI runs. Locally: `npm run typech
 | What | Where |
 |---|---|
 | Native sensor (Rust, Swift, C minifilter, eBPF): compile, sign, load; Atomic Red Team; 7-day soak | V2_MANUAL_CHECKS.md, WS-H |
-| Real Postgres, ClickHouse, cloud, IdP (Keycloak is the free option), MDM and chat tenants | V2_MANUAL_CHECKS.md, WS-C and WS-E |
-| Real agents (Claude Code, Cursor, Codex) fail-closed hooks | V2_MANUAL_CHECKS.md, M2a |
+| Real cloud, identity provider, MDM and chat tenants (Postgres, ClickHouse, Keycloak, Vault, a simulated AWS and Kubernetes were run 2026-12-13) | V2_MANUAL_CHECKS.md, WS-C and WS-E |
+| Cursor and Codex fail-closed hooks (Claude Code was run 2026-12-13) | V2_MANUAL_CHECKS.md, M2a |
 | macOS and Linux kill switch, sandbox, signature checks | V2_MANUAL_CHECKS.md; macOS through the friend kit |
 | Hindi and Kannada consent wording read by a native speaker | V2_MANUAL_CHECKS.md, WS-D |
 | Deployer adapts `docs/legal/` templates to its jurisdiction | decision LEGAL-1 (no lawyer review is commissioned) |
