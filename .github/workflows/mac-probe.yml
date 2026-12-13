@@ -9,8 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [current, drawn-first]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        variant: [at-once]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -22,10 +22,10 @@ jobs:
       - run: npm ci
       - run: npx electron scripts/icons.cjs
       - name: Log the state before minimize in the current code
-        if: matrix.variant == 'current'
+        if: matrix.variant == 'at-once'
         run: |
           git show 7bc0d0c:src/main/main.ts > src/main/main.ts
-          perl -0pi -e 's/\n  w\.minimize\(\);/\n  progress(`before minimize \${w.isVisible()} focused=\${w.isFocused()}`);\n  w.minimize();/' src/main/main.ts
+          perl -0pi -e 's/\n  await wait\(1000\);\n  w\.minimize\(\);/\n  progress(`before minimize \${w.isVisible()} focused=\${w.isFocused()}`);\n  w.minimize();/' src/main/main.ts
       - run: npm run build
       - run: |
           for i in $(seq 1 1); do
