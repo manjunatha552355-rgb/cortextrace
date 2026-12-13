@@ -25,6 +25,8 @@ spec:
           securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
           readinessProbe: { httpGet: { path: /healthz, port: https, scheme: HTTPS }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /healthz, port: https, scheme: HTTPS }, initialDelaySeconds: 20, periodSeconds: 20 }
+          # a stopping pod answers until every node has dropped its address; without this, pods are refused during an update
+          lifecycle: { preStop: { exec: { command: ["sleep", "5"] } } }
           resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
           volumeMounts:
             - { name: tls, mountPath: /tls, readOnly: true }
