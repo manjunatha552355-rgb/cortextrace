@@ -137,8 +137,12 @@ export function curlProblem(versionOutput: string | null | undefined): string | 
 // curl exists: it is not reported as missing.
 let curlSeen: string | null = null;
 export function curlVersionOutput(cmd: string = curl, args = ['--version'], timeout = 3000): string | null | undefined {
-  if (curlSeen) return curlSeen;
-  try { return (curlSeen = execFileSync(cmd, args, { encoding: 'utf8', timeout, windowsHide: true })); }
+  if (cmd === curl && curlSeen) return curlSeen;
+  try {
+    const out = execFileSync(cmd, args, { encoding: 'utf8', timeout, windowsHide: true });
+    if (cmd === curl) curlSeen = out;
+    return out;
+  }
   catch (e) { return (e as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? undefined : null; }
 }
 
