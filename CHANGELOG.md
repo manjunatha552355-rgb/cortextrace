@@ -38,6 +38,7 @@ Second public beta. 2.0.0-beta.1 was tagged and built but never published; its r
 - Fleet server: there was no way to add a second person. Bind a role to an email address to invite them, or connect your identity provider through SCIM, which had no address until now.
 - Compose and Helm: secrets such as the OIDC client secret could not be passed to the server. Use `deploy/secrets/server.env` or `server.envFromSecret`.
 - The `cortextrace` command named in the documentation did not exist after an install. `npm install --global .` in the source folder now provides it.
+- On a very busy computer, connecting an agent could fail with "curl was not found" although curl is installed.
 - Windows: `cortextrace run`, `cortextrace ci` and the package checks broke arguments that contain spaces or quotes, and could not start tools installed as `.cmd` files in some cases.
 - Console: dates in the future were all shown as "soon". They now say in how many minutes, hours or days. Empty lists explain what fills them.
 - Release verification accepts cosign's bundle format and the SLSA generator's Sigstore v0.3 bundle, still checking every field.

@@ -121,7 +121,9 @@ export function parseCurlVersion(out: string): [number, number] | null {
   const m = /^curl (\d+)\.(\d+)/m.exec(out);
   return m ? [Number(m[1]), Number(m[2])] : null;
 }
-export function curlProblem(versionOutput: string | null): string | null {
+/** null = curl is missing; undefined = it started but gave no answer in time, so it is there and its version is unknown. */
+export function curlProblem(versionOutput: string | null | undefined): string | null {
+  if (versionOutput === undefined) return null;
   const v = versionOutput == null ? null : parseCurlVersion(versionOutput);
   if (!v) return `Cortextrace hooks need curl ${CURL_MIN.join('.')} or newer, and ${curl} was not found on PATH. Install curl, then enable the integration again.`;
   if (v[0] < CURL_MIN[0] || (v[0] === CURL_MIN[0] && v[1] < CURL_MIN[1])) {
@@ -131,11 +133,13 @@ export function curlProblem(versionOutput: string | null): string | null {
 }
 // A successful probe is kept for the life of the process: the installed curl does not change under a running engine, and a
 // later spawn that merely timed out on a loaded machine must not read as "curl missing" and silently skip a hook refresh.
-// Failures are not cached, so installing curl is still noticed on the next call.
+// Failures are not cached, so installing curl is still noticed on the next call. A first probe that times out proves that
+// curl exists: it is not reported as missing.
 let curlSeen: string | null = null;
-export function curlVersionOutput(): string | null {
+export function curlVersionOutput(cmd: string = curl, args = ['--version'], timeout = 3000): string | null | undefined {
   if (curlSeen) return curlSeen;
-  try { return (curlSeen = execFileSync(curl, ['--version'], { encoding: 'utf8', timeout: 3000, windowsHide: true })); } catch { return null; }
+  try { return (curlSeen = execFileSync(cmd, args, { encoding: 'utf8', timeout, windowsHide: true })); }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? undefined : null; }
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? undefined : JSON.stringify(v));

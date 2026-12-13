@@ -64,6 +64,9 @@ test('curl version check: 7.55+ required, clear message otherwise', () => {
   assert.equal(curlProblem('curl 7.55.0 (x86_64-pc-linux-gnu)'), null);
   assert.match(curlProblem('curl 7.54.1 (x86_64-apple-darwin)')!, /7\.55 or newer.*Found curl 7\.54/);
   assert.match(curlProblem(null)!, /not found/);
+  assert.equal(curlProblem(undefined), null, 'slow to answer is not missing');
+  assert.equal(curlVersionOutput(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], 100), undefined);
+  assert.equal(curlVersionOutput('no-such-curl'), null);
 });
 
 test('weakening changes are identified; humans need admin + reason, system changes do not', () => {
