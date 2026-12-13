@@ -264,8 +264,11 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   const ejs = async (js: string, step: string) => Promise.race([w.webContents.executeJavaScript(js), wait(10_000).then(async () => { const m = `renderer did not answer within 10 s at step "${step}" ${await env()}`; progress(m); progress(`renderer stack: ${await rendererStack()}`); throw new Error(m); })]);
   // Screenshot capture only: Chromium's compositor occasionally fails with UnknownVizError (locked screen, GPU hiccup),
   // or never settles. Each attempt is capped at 15 s; up to 2 retries, each logged. Assertions are never retried.
+  // capturePage is answered by the next drawn frame. An idle page in a minimized window draws none (seen on macOS: renderer
+  // and GPU at 0 %, every attempt timed out), so a repaint is requested until the capture settles.
   const shot = async (name: string) => {
     for (let attempt = 0; ; attempt++) {
+      const repaint = setInterval(() => w.webContents.invalidate(), 100);
       try {
         const img = await Promise.race([w.webContents.capturePage(), wait(15_000).then(() => { throw new Error('UnknownVizError: capturePage did not settle within 15 s'); })]);
         writeFileSync(join(outDir, `${name.replace(/[^A-Za-z0-9_-]/g, '_')}.png`), (img as Electron.NativeImage).toPNG());
@@ -275,7 +278,7 @@ async function runE2E(w: BrowserWindow, outDir: string) {
         console.warn(`e2e: screenshot ${name} failed (${String((e as Error)?.message ?? e).slice(0, 80)}), retry ${attempt + 1} of 2`);
         progress(`screenshot ${name} retry ${attempt + 1} ${await env()}`);
         await wait(500);
-      }
+      } finally { clearInterval(repaint); }
     }
   };
   // Visual regression capture (item 52): a second, data-free launch (scripts/e2e.mjs sets CORTEXTRACE_E2E_VISUAL) captures the key
@@ -339,9 +342,9 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   await wait(1000);
   w.minimize();
   await wait(1500);
-  await shot('00-window-minimized');
+  // twice: the second capture starts on a page that has already settled, the case that needs the repaint
+  for (let i = 1; i <= 2; i++) { const t0 = Date.now(); await shot('00-window-minimized'); progress(`minimized capture ${i} ok ${Date.now() - t0} ms`); }
   w.restore();
-  progress('minimized capture ok');
   const pages = (process.env.CORTEXTRACE_E2E_PAGES ?? 'home,overview,live,threats,timeline,agents,sessions,graph,processes,commands,files,tools,network,mcp,policies,analytics,health,audit,approvals,decisions,gate-policies,network-control,reports,help,mcp-tools,packages,classification,ai-providers,threat-intel,secrets,settings,consent,escalations,endpoint,settings?tab=privacy,settings?tab=backups,posture,rules,identity,ai-inventory,notifications,siem,connectors,canaries,sandbox,usage,behaviour,browser,updates,compliance,marketplace').split(',');
   await wait(2500);
   await shot('00-onboarding');
