@@ -107,7 +107,16 @@ export class FleetAgent {
   private now() { return (this.d.now ?? Date.now)(); }
 
   /** One pass: renew, bundles, commands (and approval verdicts), events. Each part is independent: one failing does not stop the others. */
-  async tick() {
+  tick(): Promise<void> {
+    this.busy++;
+    const p = this.last.then(() => this.pass()).finally(() => { this.busy--; });
+    this.last = p.catch(() => {});
+    return p;
+  }
+  /** passes asked for and not finished: they run one after the other, and the timer skips its turn while one is running */
+  busy = 0;
+  private last: Promise<void> = Promise.resolve();
+  private async pass() {
     const steps: [string, () => Promise<void>][] = [['renew', async () => { await this.c.renewIfDue(this.now()); }], ['bundles', () => this.bundles()], ['approvals', async () => { await this.d.syncApprovals?.(); }], ['commands', () => this.commands()], ['events', () => this.events()], ['audit', async () => { await this.d.shipAudit?.(); }], ['sensor', () => this.sensorState()]];
     let failed = 0;
     this.reached = false;

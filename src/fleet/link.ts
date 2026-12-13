@@ -231,7 +231,9 @@ export function startFleetLink(engine: Engine, opts: { dir: string; version: str
   });
   engine.gov.fleet = fleetTransport(client, engine.gov.keys);
   engine.gov.shipExistingHolds();
-  const t = setInterval(() => { if (!engine.stopped) void agent.tick().catch(() => {}); }, opts.poll_ms ?? POLL_MS);
+  const poll = () => { if (!engine.stopped && !agent.busy) void agent.tick().catch(() => {}); };
+  const first = setImmediate(poll); // contact the server now, not after the first interval: a computer that just joined must not read as offline
+  const t = setInterval(poll, opts.poll_ms ?? POLL_MS);
   t.unref();
   const onHeld = (a: Approval, matched?: { rule_ids: string[]; policy_ids: string[] }) => approvals.held(a, matched);
   engine.on('gate.held', onHeld);
@@ -242,5 +244,5 @@ export function startFleetLink(engine: Engine, opts: { dir: string; version: str
     void agent.commands().then(() => approvals.sync()).catch(() => {}).finally(() => { polling = false; });
   }, opts.approval_poll_ms ?? APPROVAL_POLL_MS);
   fast.unref();
-  return { agent, callbackUrl: (type, channel) => approvals.callbackUrl(type, channel), stop: () => { clearInterval(t); clearInterval(fast); engine.off('gate.held', onHeld); } };
+  return { agent, callbackUrl: (type, channel) => approvals.callbackUrl(type, channel), stop: () => { clearImmediate(first); clearInterval(t); clearInterval(fast); engine.off('gate.held', onHeld); } };
 }

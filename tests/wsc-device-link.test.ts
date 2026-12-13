@@ -39,10 +39,16 @@ const until = async <T>(what: string, f: () => Promise<T | undefined | false | n
 };
 const push = (engine: Engine, n: number, session = 's1') => engine.decideAction({ kind: 'command', target: `git push --force origin b${n}`, agent_type: 'claude-code', session_id: session });
 
+test('item 17: a device contacts the server as soon as the link starts, not after the first poll interval', async () => {
+  await linked(async ({ link }) => { await until('the first contact (the interval is one hour here)', () => link.agent.online); });
+});
+
 test('item 3: an action held on a device without a desktop app reaches the console, and the approver decides what the agent does', async () => {
   await linked(async ({ fx, engine, link, owner }) => {
     // not connected yet and nobody at the device: the gate does not wait for an approver who cannot come
+    engine.fleetLink = null;
     assert.equal((await push(engine, 0)).decided_by, 'no_approver');
+    engine.fleetLink = link;
     await link.agent.tick();
     assert.equal(link.agent.lastError, null);
 
