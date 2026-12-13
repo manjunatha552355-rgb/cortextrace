@@ -26,6 +26,37 @@ export function pgliteDriver(db: { query: (t: string, p?: unknown[]) => Promise<
   };
 }
 
+/**
+ * `pg` writes every JS array as a Postgres array, PGlite looks at the type of the parameter. No table has an array column:
+ * an array is one only where the statement says so (ANY, ALL, ?|, ?&, ::text[]), and everywhere else it is the value of a jsonb column.
+ */
+export const pgParams = (text: string, params?: unknown[]) => params?.map((v, i) =>
+  Array.isArray(v) && !new RegExp(`(?:(?:\\b(?:ANY|ALL)\\s*\\(|\\?[|&])\\s*\\$${i + 1}\\b)|(?:\\$${i + 1}::\\w+\\[\\])`, 'i').test(text) ? JSON.stringify(v) : v);
+
+/** 57P03: the database is starting; 08*: no connection yet. A wrong password or name is not in the list: waiting does not cure it. */
+const NOT_UP_YET = /^(57P03|08\w{3}|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH)$/;
+
+/**
+ * Runs the start of a server alone. Pods start together, against one database and one volume: the first one migrates and
+ * makes the CA and the first tenant while the others wait, then find everything in place. Also waits for a database that is
+ * still starting. The lock belongs to the connection, so a server that dies here frees it.
+ */
+export async function startAlone<T>(driver: Driver, fn: () => Promise<T>, waitMs = 60_000): Promise<T> {
+  const until = Date.now() + waitMs;
+  let c: Conn;
+  for (;;) {
+    try { c = await driver.acquire(); break; } catch (e) {
+      if (!NOT_UP_YET.test(String((e as { code?: string }).code)) || Date.now() > until) throw e;
+      console.log(`waiting for the database (${(e as { code?: string }).code})`);
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  try {
+    await c.query('SELECT pg_advisory_lock(7067201)');
+    try { return await fn(); } finally { await c.query('SELECT pg_advisory_unlock(7067201)'); }
+  } finally { c.release(); }
+}
+
 export async function pgDriver(url: string, max = 20): Promise<Driver> {
   const pg = (await import('pg')).default;
   pg.types.setTypeParser(20, Number); // int8 epoch ms fit in a double
@@ -33,7 +64,7 @@ export async function pgDriver(url: string, max = 20): Promise<Driver> {
   return {
     async acquire() {
       const c = await pool.connect();
-      return { query: (t, p) => c.query(t, p as unknown[]), exec: (t) => c.query(t), release: () => c.release() };
+      return { query: (t, p) => c.query(t, pgParams(t, p)), exec: (t) => c.query(t), release: () => c.release() };
     },
     close: () => pool.end(),
   };

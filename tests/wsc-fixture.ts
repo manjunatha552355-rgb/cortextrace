@@ -2,7 +2,7 @@
 // in-process requests through FleetApp.handle (same pipeline as the TLS listener), simulated devices.
 import { randomBytes } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
-import { Db, pgliteDriver } from '../server/db.ts';
+import { Db, pgDriver, pgliteDriver, type Driver } from '../server/db.ts';
 import { serverConfigSchema, type ServerConfig } from '../server/config.ts';
 import { createFleetServer, type FleetServer } from '../server/server.ts';
 import { createIssuingCa, createRootCa, createCsr, generateKeyPair, exportPrivatePem, certFingerprint, type Ca, type KeyPair } from '../src/fleet/pki.ts';
@@ -42,8 +42,22 @@ export interface Fixture {
 }
 export interface Dev { device_id: string; tenant_id: string; fingerprint: string; keys?: KeyPair; cert_pem?: string }
 
+/**
+ * PGlite, or a fresh database on a real server when CORTEXTRACE_TEST_POSTGRES is set (CI job fleet-postgres): PGlite and
+ * the `pg` driver send parameters differently, so a suite that only ever ran on PGlite says nothing about a real install.
+ */
+export async function testDriver(): Promise<Driver> {
+  const url = process.env.CORTEXTRACE_TEST_POSTGRES;
+  if (!url) return pgliteDriver(new PGlite({ parsers: { 20: Number } } as never) as never);
+  const run = async (sql: string) => { const d = await pgDriver(url, 1); const c = await d.acquire(); try { await c.exec(sql); } finally { c.release(); await d.close(); } };
+  const name = `ct_test_${randomBytes(6).toString('hex')}`;
+  await run(`CREATE DATABASE ${name}`);
+  const d = await pgDriver(Object.assign(new URL(url), { pathname: `/${name}` }).href);
+  return { acquire: () => d.acquire(), close: async () => { await d.close(); await run(`DROP DATABASE ${name} WITH (FORCE)`); } };
+}
+
 export async function fixture(over: Record<string, unknown> = {}): Promise<Fixture> {
-  const db = new Db(pgliteDriver(new PGlite({ parsers: { 20: Number } } as never) as never));
+  const db = new Db(await testDriver());
   await db.migrate();
   const config = serverConfigSchema.parse({ tenancy: { mode: 'multi' }, public_url: 'https://fleet.test', data_dir: './data-test', ...over });
   const clock = { now: Date.now() };

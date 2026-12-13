@@ -1,6 +1,7 @@
 // Item 49: device management rollout. MDM connectors (Intune via Graph, Jamf Pro, Kandji) read device inventory and
-// compliance, and deploy the agent; deployment templates (MSI properties, macOS configuration profile, Linux packages,
-// Ansible, Puppet) are generated prefilled with the server URL and an enrolment token that is shown once and never stored.
+// compliance, and deploy the agent. Deployment scripts (Windows, macOS, Linux, Ansible, Puppet) install the package and leave two
+// files: managed.json (server address, locked settings) and the enrolment token. The app reads them at its next start, joins the
+// fleet and empties the token file. Our installers take no properties of their own, so nothing is passed to them.
 import type { DatabaseSync } from 'node:sqlite';
 import { mdmConfigSchema, type DeployPackage, type MdmConfig, type MdmConnector, type MdmDevice, type TestResult } from '../contracts/connectors.ts';
 import type { Page } from '../contracts/storage.ts';
@@ -89,35 +90,78 @@ export function createMdm(config: unknown, d: MdmDeps): MdmConnector {
 }
 
 // ---------- templates ----------
-const ps = (s: string) => s.replace(/'/g, "''");
-export function windowsInstallScript(p: DeployPackage, token: string): string {
-  const props = Object.entries({ ...p.settings, ENROL_TOKEN: token }).map(([k, v]) => `${k}="${v.replace(/"/g, '')}"`).join(' ');
-  return `$ErrorActionPreference='Stop'\n$f=Join-Path $env:TEMP 'cortextrace.msi'\nInvoke-WebRequest -UseBasicParsing -Uri '${ps(p.package_url)}' -OutFile $f\nif ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -ne '${p.package_sha256}') { throw 'package hash mismatch' }\nStart-Process msiexec.exe -ArgumentList '/i',$f,'/qn','/norestart','${props.replace(/'/g, "''")}' -Wait\n`;
+const ps = (s: string) => `'${s.replace(/'/g, "''")}'`;
+const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+interface Managed { server_url: string; token: string; ca_sha256?: string }
+const managedJson = (m: Managed, tokenFile: string) => JSON.stringify({ fleet: { server_url: m.server_url, enrolment_token_file: tokenFile, ...(m.ca_sha256 ? { ca_sha256: m.ca_sha256.replace(/[^0-9a-f]/gi, '').toLowerCase() } : {}) } });
+/** What a person without administrator rights may do with the token file: the app runs as them and empties it after use. The folder itself stays read-only to them. */
+function windowsManaged(m: Managed): string {
+  return `$d = Join-Path $env:ProgramData 'Cortextrace'
+New-Item -ItemType Directory -Force $d | Out-Null
+icacls $d /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+[IO.File]::WriteAllText("$d\\managed.json", ${ps(managedJson(m, 'C:\\ProgramData\\Cortextrace\\enrol-token'))})
+[IO.File]::WriteAllText("$d\\enrol-token", ${ps(m.token)})
+icacls "$d\\enrol-token" /grant '*S-1-5-32-545:M' | Out-Null
+New-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run' -Name Cortextrace -Value ('"{0}" --hidden' -f (Join-Path $env:ProgramFiles 'Cortextrace\\Cortextrace.exe')) -Force | Out-Null
+`;
 }
+function unixManaged(m: Managed, dir: string): string {
+  return `install -d -m 755 ${sh(dir)}
+printf '%s' ${sh(managedJson(m, `${dir}/enrol-token`))} > ${sh(`${dir}/managed.json`)}
+chmod 644 ${sh(`${dir}/managed.json`)}
+printf '%s' ${sh(m.token)} > ${sh(`${dir}/enrol-token`)}
+chmod 666 ${sh(`${dir}/enrol-token`)}
+`;
+}
+const MAC_DIR = '/Library/Application Support/Cortextrace', LINUX_DIR = '/etc/cortextrace';
+const macAutostart = `cat > /Library/LaunchAgents/dev.cortextrace.desktop.plist <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>Label</key><string>dev.cortextrace.desktop</string><key>RunAtLoad</key><true/><key>ProgramArguments</key><array><string>/Applications/Cortextrace.app/Contents/MacOS/Cortextrace</string><string>--hidden</string></array></dict></plist>
+EOF
+`;
+const linuxAutostart = '[Desktop Entry]\nType=Application\nName=Cortextrace\nExec=cortextrace --hidden\n';
+
+const of = (p: DeployPackage, token: string): Managed => ({ server_url: p.settings.SERVER_URL ?? '', token, ca_sha256: p.settings.CA_FINGERPRINT });
+/** Runs as SYSTEM (the MSI installs for the computer). */
+export function windowsInstallScript(p: DeployPackage, token: string): string {
+  return `$ErrorActionPreference = 'Stop'
+$f = Join-Path $env:TEMP 'cortextrace.msi'
+Invoke-WebRequest -UseBasicParsing -Uri ${ps(p.package_url)} -OutFile $f
+if ((Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -ne '${p.package_sha256}') { throw 'package hash mismatch' }
+${windowsManaged(of(p, token))}$r = Start-Process msiexec.exe -ArgumentList '/i',$f,'/qn','/norestart' -Wait -PassThru
+if ($r.ExitCode -notin 0, 3010) { throw "msiexec failed: $($r.ExitCode)" }
+`;
+}
+/** Runs as root. */
 export function macInstallScript(p: DeployPackage, token: string): string {
-  const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-  return `#!/bin/bash\nset -euo pipefail\nf=$(mktemp /tmp/cortextrace.XXXXXX.pkg)\ncurl -fsSL ${q(p.package_url)} -o "$f"\n[ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = '${p.package_sha256}' ] || { echo 'package hash mismatch'; exit 1; }\nCORTEXTRACE_ENROL_TOKEN=${q(token)} installer -pkg "$f" -target /\n`;
+  return `#!/bin/bash
+set -euo pipefail
+f=$(mktemp /tmp/cortextrace.XXXXXX.pkg)
+curl -fsSL ${sh(p.package_url)} -o "$f"
+[ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = '${p.package_sha256}' ] || { echo 'package hash mismatch'; exit 1; }
+${unixManaged(of(p, token), MAC_DIR)}${macAutostart}installer -pkg "$f" -target /
+`;
 }
 
-export interface TemplateInput { server_url: string; mode: 'personal' | 'managed'; enrol_token?: string; team_id?: string; package_url?: string; package_sha256?: string }
+export interface TemplateInput { server_url: string; mode: 'personal' | 'managed'; enrol_token?: string; team_id?: string; package_url?: string; /** fingerprint of the server's own root certificate; leave out when its certificate is publicly trusted */ ca_sha256?: string }
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-/** Managed keys (the macOS preferences domain io.cortextrace.agent, MSI properties and the Linux config file all map to these). */
-export const MANAGED_KEYS = { SERVER_URL: 'fleet.server_url', MODE: 'mode', ENROL_TOKEN: '(consumed at enrolment; never stored)' } as const;
+/** Keys of managed.json this deployment sets; any other setting may be added and is then locked on the device. */
+export const MANAGED_KEYS = { server: 'fleet.server_url', token: 'fleet.enrolment_token_file (emptied after enrolment)', certificate: 'fleet.ca_sha256' } as const;
 
 export function deployPackages(i: TemplateInput) {
-  if (!/^https:\/\//.test(i.server_url)) throw new Error('server_url must be an https URL');
+  if (!/^https:\/\/[^\s'"<>`$\\]+$/.test(i.server_url)) throw new Error('server_url must be an https URL'); // it goes into scripts run as administrator
   const tok = i.enrol_token ?? '<ENROLMENT_TOKEN>';
   const url = i.package_url ?? `${i.server_url.replace(/\/$/, '')}/download`;
   const team = i.team_id ?? 'TEAMID0000';
-  const kv = { SERVER_URL: i.server_url, MODE: i.mode };
+  // personal: the app alone, not connected to a fleet
+  const m: Managed | null = i.mode === 'managed' ? { server_url: i.server_url, token: tok, ca_sha256: i.ca_sha256 || undefined } : null;
   const mobileconfig = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
  <key>PayloadType</key><string>Configuration</string><key>PayloadVersion</key><integer>1</integer><key>PayloadIdentifier</key><string>io.cortextrace.agent.profile</string>
  <key>PayloadUUID</key><string>7E1A6B0A-3C5D-4E0F-9D2B-0C0F4A7A1001</string><key>PayloadDisplayName</key><string>Cortextrace</string><key>PayloadScope</key><string>System</string>
  <key>PayloadContent</key><array>
-  <dict><key>PayloadType</key><string>com.apple.ManagedClient.preferences</string><key>PayloadVersion</key><integer>1</integer><key>PayloadIdentifier</key><string>io.cortextrace.agent.prefs</string><key>PayloadUUID</key><string>7E1A6B0A-3C5D-4E0F-9D2B-0C0F4A7A1002</string>
-   <key>PayloadContent</key><dict><key>io.cortextrace.agent</key><dict><key>Forced</key><array><dict><key>mcx_preference_settings</key><dict><key>SERVER_URL</key><string>${esc(i.server_url)}</string><key>MODE</key><string>${i.mode}</string></dict></dict></array></dict></dict></dict>
   <dict><key>PayloadType</key><string>com.apple.system-extension-policy</string><key>PayloadVersion</key><integer>1</integer><key>PayloadIdentifier</key><string>io.cortextrace.agent.sysext</string><key>PayloadUUID</key><string>7E1A6B0A-3C5D-4E0F-9D2B-0C0F4A7A1003</string>
    <key>AllowedSystemExtensions</key><dict><key>${team}</key><array><string>io.cortextrace.agent.endpoint-security</string><string>io.cortextrace.agent.network</string></array></dict><key>AllowedSystemExtensionTypes</key><dict><key>${team}</key><array><string>EndpointSecurityExtension</string><string>NetworkExtension</string></array></dict></dict>
   <dict><key>PayloadType</key><string>com.apple.webcontent-filter</string><key>PayloadVersion</key><integer>1</integer><key>PayloadIdentifier</key><string>io.cortextrace.agent.netext</string><key>PayloadUUID</key><string>7E1A6B0A-3C5D-4E0F-9D2B-0C0F4A7A1004</string>
@@ -126,17 +170,31 @@ export function deployPackages(i: TemplateInput) {
    <key>Services</key><dict><key>SystemPolicyAllFiles</key><array><dict><key>Identifier</key><string>io.cortextrace.agent</string><key>IdentifierType</key><string>bundleID</string><key>CodeRequirement</key><string>identifier "io.cortextrace.agent" and anchor apple generic and certificate leaf[subject.OU] = "${team}"</string><key>Allowed</key><true/></dict></array></dict></dict>
  </array></dict></plist>
 `;
-  const msiProps = Object.entries({ ...kv, ENROL_TOKEN: tok }).map(([k, v]) => `${k}="${v}"`).join(' ');
-  const linuxConf = `# /etc/cortextrace/managed.json (settings here are locked; the local UI shows them as managed)\n{"fleet":{"server_url":"${i.server_url}"},"mode":"${i.mode}"}\n`;
+  const json = m && managedJson(m, `${LINUX_DIR}/enrol-token`);
+  const win = `# install-cortextrace.ps1, run as administrator or SYSTEM next to cortextrace.msi\n$ErrorActionPreference = 'Stop'\n${m ? windowsManaged(m) : ''}$r = Start-Process msiexec.exe -ArgumentList '/i',('"{0}"' -f (Join-Path $PSScriptRoot 'cortextrace.msi')),'/qn','/norestart' -Wait -PassThru\nexit $r.ExitCode\n`;
+  const linux = (install: string) => `${m ? `${unixManaged(m, LINUX_DIR)}printf '%b' ${sh(linuxAutostart.replaceAll('\n', '\\n'))} > /etc/xdg/autostart/cortextrace.desktop\n` : ''}${install}\n`;
   return {
     managed_keys: MANAGED_KEYS,
-    windows: { msi_command: `msiexec /i cortextrace.msi /qn /norestart ${msiProps}`, intune: { install: `msiexec /i cortextrace.msi /qn /norestart ${msiProps}`, uninstall: 'msiexec /x {PRODUCT-CODE} /qn', detection: 'Registry: HKLM\\SOFTWARE\\Cortextrace\\Agent  Version  exists' }, sccm_workspace_one: 'Same MSI command line as the install command.' },
-    macos: { mobileconfig, pkg_install: `CORTEXTRACE_ENROL_TOKEN='${tok}' installer -pkg cortextrace.pkg -target /`, jamf: ['Upload cortextrace.pkg to Settings > Packages.', 'Upload the configuration profile (Computers > Configuration Profiles) scoped to the target group.', 'Create a policy with the package, trigger Enrollment Complete + Recurring Check-in, scope to the same group.'], kandji: ['Library > Add New > Custom App: upload cortextrace.pkg, run at enrolment.', 'Library > Add New > Custom Profile: upload the mobileconfig.', 'Assign both to the Blueprint.'] },
-    linux: { deb: `CORTEXTRACE_SERVER_URL=${i.server_url} CORTEXTRACE_ENROL_TOKEN='${tok}' dpkg -i cortextrace.deb`, rpm: `CORTEXTRACE_SERVER_URL=${i.server_url} CORTEXTRACE_ENROL_TOKEN='${tok}' rpm -i cortextrace.rpm`, managed_config: linuxConf,
-      ansible: `- name: Install Cortextrace\n  ansible.builtin.apt:\n    deb: ${url}/cortextrace.deb\n  environment:\n    CORTEXTRACE_SERVER_URL: "${i.server_url}"\n    CORTEXTRACE_ENROL_TOKEN: "{{ cortextrace_enrol_token }}"\n`,
-      puppet: `package { 'cortextrace':\n  ensure   => installed,\n  provider => 'dpkg',\n  source   => '${url}/cortextrace.deb',\n}\nfile { '/etc/cortextrace/managed.json':\n  content => '${JSON.stringify({ fleet: { server_url: i.server_url }, mode: i.mode })}',\n  mode    => '0644',\n}\n` },
+    windows: { msi_command: win, intune: { install: 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File install-cortextrace.ps1', uninstall: 'msiexec /x {PRODUCT-CODE} /qn', detection: 'File: %ProgramFiles%\\Cortextrace\\Cortextrace.exe exists' }, sccm_workspace_one: 'Same script as the install program, run for the system.' },
+    macos: { mobileconfig, pkg_install: `${m ? `${unixManaged(m, MAC_DIR)}${macAutostart}` : ''}installer -pkg cortextrace.pkg -target /\n`, jamf: ['Upload cortextrace.pkg to Settings > Packages.', 'Upload the configuration profile (Computers > Configuration Profiles) scoped to the target group.', 'Add the lines above the installer command as a script that runs before the package.', 'Create a policy with both, trigger Enrollment Complete + Recurring Check-in, scope to the same group.'], kandji: ['Library > Add New > Custom App: upload cortextrace.pkg, run at enrolment, with the lines above the installer command as its preinstall script.', 'Library > Add New > Custom Profile: upload the mobileconfig.', 'Assign both to the Blueprint.'] },
+    linux: { deb: linux('apt-get install -y ./cortextrace.deb'), rpm: linux('rpm -i cortextrace.rpm'), managed_config: json ?? '{}',
+      ansible: `${json ? `- name: Cortextrace settings folder
+  ansible.builtin.file: { path: ${LINUX_DIR}, state: directory, mode: "0755" }
+- name: Cortextrace fleet settings
+  ansible.builtin.copy: { dest: ${LINUX_DIR}/managed.json, mode: "0644", content: ${sh(json)} }
+- name: Cortextrace enrolment token (the app empties it after use)
+  ansible.builtin.copy: { dest: ${LINUX_DIR}/enrol-token, mode: "0666", force: false, content: "{{ cortextrace_enrol_token }}" }
+  no_log: true
+` : ''}- name: Install Cortextrace
+  ansible.builtin.apt: { deb: "${url}/cortextrace.deb" }
+`,
+      puppet: `${json ? `file { '${LINUX_DIR}': ensure => directory, mode => '0755' }
+file { '${LINUX_DIR}/managed.json': content => '${json}', mode => '0644' }
+file { '${LINUX_DIR}/enrol-token': content => $cortextrace_enrol_token, mode => '0666', replace => false, show_diff => false }
+` : ''}package { 'cortextrace': ensure => installed, provider => 'dpkg', source => '${url}/cortextrace.deb' }
+` },
     chromeos: 'Extension only: force-install the browser extension through Google Admin console (Devices > Chrome > Apps and extensions).',
-    token_note: 'Enrolment tokens in MDM packages are multi-use with a device cap and an expiry; mint one per deployment wave on the fleet server and rotate it afterwards.',
+    token_note: 'Replace <ENROLMENT_TOKEN> with a multi-use token (device cap and expiry) minted on the fleet server, one per deployment wave. On a computer with several users only the first one enrols with it.',
     approvals_checklist: ['System extension approval', 'Network extension approval', 'Full disk access (privileged mode only)'],
   };
 }

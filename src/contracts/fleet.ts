@@ -396,6 +396,8 @@ export const governanceKeyResult = z.strictObject({ fingerprint: sha256 });
 export const governanceKeyRotate = z.strictObject({ new_public_key_pem: pem('PUBLIC KEY'), signature_by_old_key: b64 });
 /** WSC-32: an escalation as the device raised it (routing already applied); the server keeps it and owns acknowledgement and SLA from then on. */
 export const escalationShip = escalationSchema.extend({ caused_by: z.enum(['user', 'admin', 'system', 'unknown']), flags: z.array(z.string().max(64)).max(16), group_count: z.number().int().positive() });
+/** Setup steps that happen on devices (item 60), read from the audit chains they ship. The console works out the other steps from the lists it already loads. */
+export const onboardingState = z.strictObject({ siem_or_chat: z.boolean(), compliance_report: z.boolean() });
 /** WSC-28: aggregate-only read for the executive view (item 58) and the home screen (item 52). No device names, no event content. */
 export const dashboardSummary = z.strictObject({
   generated_at: ms,
@@ -594,6 +596,7 @@ export const FLEET_ROUTES: FleetRoute[] = [
   { method: 'delete', path: '/v2/roles/{id}', op: 'deleteRole', tag: 'auth', summary: 'Delete a custom role; its bindings go with it', items: [19], auth: ['user'], roles: R.admin, response: null, step_up: true, ...write },
 
   { method: 'get', path: '/v2/dashboard/summary', op: 'getDashboardSummary', tag: 'dashboard', summary: 'Fleet counts, pending approvals and alerts by severity (aggregates only; includes the executive role)', items: [52, 58], auth: human, roles: [...R.read, 'executive'], response: dashboardSummary },
+  { method: 'get', path: '/v2/onboarding', op: 'getOnboarding', tag: 'dashboard', summary: 'Setup steps done on devices: a SIEM export or chat channel exists, a compliance report was made', items: [60], auth: human, roles: R.read, response: onboardingState },
   { method: 'get', path: '/v2/stream', op: 'stream', tag: 'stream', summary: 'Live feed: Server-Sent Events (text/event-stream); each message is a streamServerMessage', items: [3, 53, 56], auth: human, roles: [...new Set([...R.read, ...R.approve])], query: streamQuery, response: null, description: `Topics served: events, alerts (events at MEDIUM and above), approvals; the others in ${STREAM_TOPICS.join(', ')} answer 422 until they have a producer. ?topics=a,b picks topics (default: every served topic the caller may read). Roles: those that may read events or approvals (an executive and a developer get 403); custom roles cannot hold this route and poll instead. Device scoping applies to every message. seq is per connection and gap-free; the connection closes after 10 minutes and the client reconnects (the session is checked again). Clients that cannot stream poll the list routes.` },
 ];
 

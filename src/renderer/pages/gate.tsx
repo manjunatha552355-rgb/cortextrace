@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { PageProps } from '../App.tsx';
 import { invoke, useQuery, fmtDateTime, fmtAgo, agentName } from '../lib.ts';
 import { PolicyBuilder, PolicyTemplates } from './policy-builder.tsx';
-import { Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage, ApprovalInbox, t, queryGate, useConfirm, Skeleton, StateView, supportId, STRINGS_EN, type StringKey, type InboxItem } from '../ui.tsx';
+import { useDialogFocus, Card, Empty, SevBadge, AgentChip, Segmented, mutate, ipcMessage, ApprovalInbox, t, queryGate, useConfirm, Skeleton, StateView, supportId, STRINGS_EN, type StringKey, type InboxItem } from '../ui.tsx';
 import { SecretLifetime } from './secrets.tsx';
 
 export interface ApprovalRow {
@@ -67,7 +67,7 @@ function ActionView({ a }: { a: ApprovalRow }) {
     <>
       <div className="gate-head"><AgentChip type={a.agent_type} /><SevBadge s={a.severity} /><span className="dim">{kindLabel(a.kind)}</span></div>
       <pre className="json gate-target" data-testid="gate-target">{a.request.target}</pre>
-      {a.request.workspace && <div className="dim mono" style={{ fontSize: 12 }}>in {a.request.workspace}</div>}
+      {a.request.workspace && <div className="dim mono" style={{ fontSize: 12 }}>{t('pg.gate.in_workspace', { workspace: a.request.workspace })}</div>}
       {a.kind === 'secret_request' && <SecretLifetime approvalId={a.approval_id} asked={Number(a.request.arguments.ttl_s) || 900} />}
     </>
   );
@@ -107,6 +107,13 @@ function WhyHeld({ a }: { a: ApprovalRow }) {
   );
 }
 
+/** Focus goes to the dialog, not to a button: a key pressed while it pops up must not decide anything. */
+function GateDialog({ id, children }: { id: string; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const trap = useDialogFocus(ref, undefined, id);
+  return <section className="gate-modal" ref={ref} tabIndex={-1} onKeyDown={trap} role="alertdialog" aria-modal="true" aria-labelledby="gate-title" data-testid="gate-modal">{children}</section>;
+}
+
 /**
  * Held-action modal (item 1). Mounted once in App; queues every held action with a counter. Access requests are
  * not time-critical and live on the Approvals page only.
@@ -127,7 +134,7 @@ export function GateModal() {
   const drop = () => setQueue((q) => q.filter((x) => x.approval_id !== a.approval_id));
   return (
     <div className="gate-scrim" role="presentation">
-      <section className="gate-modal" role="alertdialog" aria-modal="true" aria-labelledby="gate-title" data-testid="gate-modal">
+      <GateDialog id={a.approval_id}>
         <div className="gate-title-row">
           <h2 id="gate-title">{t('gate.modal_title')}</h2>
           {queue.length > 1 && <span className="badge" aria-label={t('gate.n_waiting', { count: queue.length })}>{t('gate.one_of', { count: queue.length })}</span>}
@@ -137,7 +144,7 @@ export function GateModal() {
         <Question key={`q-${a.approval_id}`} a={a} onAnswered={(r) => setQueue((q) => q.map((x) => (x.approval_id === r.approval_id ? r : x)))} />
         <WhyHeld a={a} />
         <DecisionControls key={a.approval_id} a={a} onDone={drop} />
-      </section>
+      </GateDialog>
     </div>
   );
 }
@@ -191,11 +198,11 @@ export function DecisionsPage({ nav }: PageProps) {
                     <td title={new Date(d.ts).toISOString()}>{fmtDateTime(d.ts)}</td>
                     <td><AgentChip type={d.agent_type} /></td>
                     <td className="ellipsis mono" style={{ maxWidth: 320 }} title={d.target}>{d.action_kind}: {d.target}</td>
-                    <td className="ellipsis dim" style={{ maxWidth: 200 }}>{[...d.policy_ids, ...d.rule_ids].join(', ') || '—'}</td>
+                    <td className="ellipsis dim" style={{ maxWidth: 200 }} title={[...d.policy_ids, ...d.rule_ids].join(', ') || undefined}>{[...d.policy_ids, ...d.rule_ids].join(', ') || '—'}</td>
                     <td><span className={`badge decision-${d.decision}`}>{d.decision}</span></td>
                     <td className="dim">{d.would_decision !== d.decision ? d.would_decision : ''}</td>
                     <td className="dim">{d.decided_by}</td>
-                    <td className="num dim">{d.latency_ms.toFixed(1)} ms</td>
+                    <td className="num dim">{t('pg.gate.ms', { n: d.latency_ms.toFixed(1) })}</td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -249,7 +256,7 @@ export function GatePoliciesPage({ nav }: PageProps) {
               <tr key={p.policy_id} style={{ opacity: p.deleted ? 0.5 : 1 }}>
                 <td><strong>{p.name}</strong> <span className="mono dim">{p.policy_id}</span>{!p.integrity_ok && <span className="badge sev sev-CRITICAL" style={{ marginLeft: 6 }}>{t('pg.gate.integrity')}</span>}{data.unsigned.includes(p.policy_id) && <span className="badge" style={{ marginLeft: 6 }}>{t('pg.gate.not_used_unsigned')}</span>}</td>
                 <td><span className={`badge mode-${p.mode}`}>{p.deleted ? 'removed' : p.mode}</span></td><td>{p.decision}</td><td className="num">{p.priority}</td>
-                <td className="num">v{p.version}</td><td className="dim">{fmtAgo(p.updated_at)} by {p.updated_by}</td>
+                <td className="num">v{p.version}</td><td className="dim">{t('ui.when_by', { when: fmtAgo(p.updated_at), who: p.updated_by })}</td>
                 <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   <button className="btn sm" onClick={() => void invoke('policy.get', { policy_id: p.policy_id }).then((v: any) => setText(v.yaml))}>{t('pg.gate.edit')}</button>
                   {p.mode === 'dry_run' && !p.deleted && <button className="btn sm" onClick={() => void invoke('policy.dryrun', { policy_id: p.policy_id }).then(setReport)}>{t('pg.gate.dry_run_report')}</button>}
@@ -266,7 +273,7 @@ export function GatePoliciesPage({ nav }: PageProps) {
         <Card title={`Dry-run report: last ${report.days} days`} right={<button className="btn sm ghost" onClick={() => setReport(null)}>{t('pg.gate.close')}</button>}>
           <p>{t('pg.gate.would_have_decided')} <strong>{report.would_decision}</strong> {t('pg.gate.for')} <strong>{report.matched}</strong> {t('pg.gate.of_scanned', { scanned: report.scanned })}</p>
           <div className="mini-bars" aria-label={t('pg.gate.would_be_decisions_per_day')}>{report.by_day.map(([d, n]: [string, number]) => <div key={d} title={`${d}: ${n}`}><span style={{ height: `${Math.min(100, n * 10)}%` }} /><em>{d.slice(5)}</em></div>)}</div>
-          <div className="dim">Affected agents: {report.agents.map(([a, n]: [string, number]) => `${agentName(a)} (${n})`).join(', ') || 'none'}</div>
+          <div className="dim">{t('pg.gate.affected', { agents: report.agents.map(([a, n]: [string, number]) => `${agentName(a)} (${n})`).join(', ') || t('pg.gate.none_l') })}</div>
         </Card>
       )}
       {versions && (
@@ -398,7 +405,7 @@ export function GateSettings({ c, update, managed }: { c: any; update: (p: unkno
           {['claude-code', 'cursor', 'codex'].flatMap((a) => MODES.map((m) => <option key={`${a}|${m.id}`} value={`${a}|${m.id}`}>{agentName(a)}: {m.label}</option>))}
         </select></div>
       <div className="form-row"><div><div>{t('pg.gate.wait_for_an_answer')}</div><div className="desc">{t('pg.gate.held_actions_are_decided_automatically')}</div></div>
-        <select className="input" value={c.gate.timeout_s} onChange={(e) => void update({ gate: { timeout_s: Number(e.target.value) } })} aria-label={t('pg.gate.timeout')}>{[30, 60, 120, 300].map((s) => <option key={s} value={s}>{s} seconds</option>)}</select></div>
+        <select className="input" value={c.gate.timeout_s} onChange={(e) => void update({ gate: { timeout_s: Number(e.target.value) } })} aria-label={t('pg.gate.timeout')}>{[30, 60, 120, 300].map((s) => <option key={s} value={s}>{t('pg.gate.seconds', { n: s })}</option>)}</select></div>
       <div className="form-row"><div><div>{t('pg.gate.when_nobody_answers')}</div><div className="desc">{t('pg.gate.allowing_unanswered_actions_weakens_protection')}</div></div>
         <Segmented label={t('pg.gate.default_on_timeout')} value={c.gate.default_on_timeout} onChange={(v) => void update({ gate: { default_on_timeout: v } })} options={[{ id: 'deny', label: t('pg.gate.deny_2') }, { id: 'allow', label: t('pg.gate.allow') }]} /></div>
       <div className="form-row"><div><div>{t('pg.gate.if_cortextrace_is_not_running')}</div><div className="desc">{t('pg.gate.in_ask_and_enforce_modes_risky')}</div></div>

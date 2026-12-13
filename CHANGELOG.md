@@ -24,18 +24,35 @@ Second public beta. 2.0.0-beta.1 was tagged and built but never published; its r
 - Large compressed telemetry: on a computer with all cores busy, a 32 MB compressed OTLP body could take tens of seconds to be answered or refused. Decompression now uses larger chunks and answers in about a second.
 - Keyboard: table rows that open details (sessions, agents, alerts, identity, MCP servers and others) could only be opened with the mouse. Enter and Space now work, and the end-to-end run fails on a mouse-only row.
 - Accessibility, from a full axe-core run: heading order, contrast of switched-off graph filters, checkbox target size, names of icon buttons and menus, unnamed table columns, and the risk level is now read out and not only shown as a colour.
+- Held actions: the "approve or block" dialog and the side panels did not take the keyboard focus, so Tab moved through the page behind them. Focus now moves in, stays inside and returns.
+- Console: the panel with event details lay under its own dark overlay; a click on one of its buttons closed it. On phones and tablets the closed menu could still be reached with the Tab key.
+- Zoom: at 200 percent the time range, some tabs and wide lists of the desktop app were cut off. The layout now wraps.
+- Fleet server on a real Postgres: lists could not be saved, servers that started together could collide, and the server stopped when its database was not ready yet.
+- Fleet server certificate: a server with its own CA now sends its root certificate and renews its certificate in time; your own certificate can be used instead.
+- Restore drill: it needed about 1 GB of memory and could get the server stopped on Kubernetes. It now uses temporary tables in the server's database and about 140 MB.
+- Helm chart: it could not be installed at all (a template included itself). The Kubernetes admission webhook pointed at a service that did not exist; `cortextrace admission` and `deploy/k8s/webhook.sh` provide it.
+- Incidents: the same attack on two devices stayed two incidents when the address was only in the command text.
+- Vault: a login through AppRole or Kubernetes was not renewed when it ended, so secrets stopped until a restart.
+- Package checks: well-known packages were never checked for advisories, and the answer for one version was used for all versions.
+- Settings sent by device management (MDM) were ignored by the installers. The generated scripts now write them where the app reads them.
 - Release verification accepts cosign's bundle format and the SLSA generator's Sigstore v0.3 bundle, still checking every field.
 
 ### Added
 - Fleet incidents: the server groups alerts of all devices into incidents. The console has a list with the time left to acknowledge, and an incident page with timeline, attack chain, replay, notes, owner, stop session, isolate, merge, split and a report.
+- The desktop app can join a fleet server with the command shown in the console. The command carries the fingerprint of the server's certificate, so the first connection is already checked.
+- Reports show the posture trend over time. The setup checklist of the console also tracks the SIEM or chat channel and the first compliance report.
 - Devices send their tamper-evident audit log to the server; the console shows it on the device page and checks the chain.
 - Approvers can ask a question from the console; it appears on the held action in the desktop app and the answer goes back.
 
 ### Changed
+- Windows: the MSI now installs for all users of the computer, as device management expects. The EXE still installs per user.
+- Helm: one replica by default; more need a volume that several pods can write.
 - Helm: `image.repository` is now required. Compose builds the server image itself.
 - Dependencies updated: Electron 44.12.2, React 19.3.1, Vite 8.4.2 and build tools. `npm audit` reports no high or critical issue; the moderate ones left are in the installer build tools (electron-builder), which have no fixed stable version yet and are not shipped in the app.
 
 ### Tests
+- CI now also runs the fleet tests on Postgres 16 and ClickHouse, the vault connectors against Vault and a simulated AWS, and the Helm chart, engine DaemonSet and webhook on a Kubernetes cluster.
+- Every console screen is checked at phone and tablet width.
 - Fleet kill to 100 devices with per-device status, scheduled reports across time zones and daylight saving changes, and OCSF records against the published schema.
 
 ## [2.0.0-beta.1] - 2026-12-09

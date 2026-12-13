@@ -1,7 +1,7 @@
 // Shared console components: the five screen states, banners, dialogs, tabs and small field helpers.
 // Built on @cortextrace/ui (Card, Empty, SeverityLabel ...) and the console strings catalogue.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Empty } from '../../../src/renderer/ui/components.tsx';
+import { Empty, useDialogFocus } from '../../../src/renderer/ui/components.tsx';
 import type { ScreenState } from '../../../src/renderer/ui/contracts.ts';
 import { ct, type ConsoleKey } from '../strings.ts';
 import { absTime, relTime } from '../vm/format.ts';
@@ -88,20 +88,10 @@ export function Field({ label, children, hint }: { label: string; children: (id:
 export function Modal({ title, onClose, children, footer, wide }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    const first = ref.current?.querySelector<HTMLElement>('textarea, input, select, button:not([data-close])');
-    (first ?? ref.current)?.focus();
-    return () => prev?.focus?.();
-  }, []);
+  const trap = useDialogFocus(ref, 'textarea, input, select, button:not([data-close])');
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); onClose(); return; }
-    if (e.key !== 'Tab' || !ref.current) return;
-    const f = [...ref.current.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)')];
-    if (!f.length) return;
-    const first = f[0]!, last = f[f.length - 1]!;
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    trap(e);
   };
   return (
     <>

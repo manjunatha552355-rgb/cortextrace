@@ -22,10 +22,16 @@ oidc: { issuer: https://idp.example.com, client_id: cortextrace, client_secret_e
 
 First start creates the root and issuing CA (keys sealed with the KEK under `data/ca/`), the first tenant, and prints a 24-hour bootstrap admin API key once. The database user in `postgres_url` owns the schema and runs migrations; requests run as the `ct_app` role with row-level security.
 
+Several server processes may start at the same time: migrations, the CA and the first tenant are made by one of them while the others wait, and a server that starts before its database waits up to 60 seconds for it. Decision WSC-44.
+
+### The server's certificate
+
+Without your own certificate the server makes one from its internal CA and renews it before it ends. The root certificate stays the same; it is in `data/ca/root.crt` (in the container `/data/ca/root.crt`). Browsers show a warning until you trust that root. With your own certificate (`tls.cert_file`, `tls.key_file`) nothing has to be trusted on the devices.
+
 ## Enrol a device
 
 1. Create an enrolment token (`POST /v2/enrolment-tokens`, the response carries install commands per OS). The token is shown once and stored hashed.
-2. On the device: `cortextrace engine --enrol --server https://fleet.example.com:8443 --token <token> [--ca-file root.pem]`. The device makes its key pair, sends a CSR, receives a 30-day certificate and the tenant's public signing keys, which it pins. The token is never stored.
+2. On the device, run the printed command. Desktop app (Windows, macOS, Linux): `Cortextrace --enrol --server=https://fleet.example.com:8443 --token=<token> --ca-sha256=<fingerprint>`. Without a screen: `cortextrace engine --enrol --server … --token … --ca-sha256 …`. The fingerprint names the server's own root certificate, so the first connection is already checked; it is left out when the server has a publicly trusted certificate, and `--ca-file root.crt` works too. The device makes its key pair, sends a CSR, receives a 30-day certificate and the tenant's public signing keys, which it pins. The token is never stored.
 3. The engine now polls the server over mutual TLS 1.3 every 10 seconds: bundles, commands, event shipping; the certificate renews from day 20.
 
 ## What the server guarantees
@@ -86,6 +92,14 @@ signing:
 
 New tenants (and a rotated key) get their key from the provider; the private key is never stored in Postgres. Every signature is verified against the public key before it is used. To move an existing tenant, rotate its signing key; the old public key stays published so endpoints keep verifying older envelopes. Decision WSC-22.
 
+## Kubernetes (Helm)
+
+`deploy/helm/cortextrace` runs the server with one replica by default, because the data volume (CA, keys, objects) is `ReadWriteOnce`. For two or more replicas give it a `ReadWriteMany` volume (`persistence.accessMode`); the chart refuses the combination that cannot work. `image.repository` is required, no image is published. `scripts/k8s-e2e.sh` installs the server and the engine DaemonSet on a kind cluster and checks enrolment, events, the admission webhook and a restart; CI runs it.
+
+## Restore drill
+
+The server restores the latest backup of each tenant once a month, and on `POST /v2/backups/verify`, into temporary tables of its own database, checks the audit chain and row counts, and rolls everything back. It needs no second database. Decision WSC-45.
+
 ## Events in ClickHouse (large installs)
 
 ```yaml
@@ -126,7 +140,7 @@ The server serves the browser console under `/console/` (`console: {enabled, dir
 
 ## Limits of this build
 
-gRPC streaming is not served (the HTTPS channel with long-poll replaces it, WSC-5, WSC-18). AWS credentials for KMS come from environment variables only. Real ClickHouse, KMS, HSM, SAML IdPs and Helm installs are manual checks; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-43) and `docs/V2_MANUAL_CHECKS.md`.
+gRPC streaming is not served (the HTTPS channel with long-poll replaces it, WSC-5, WSC-18). AWS credentials for KMS come from environment variables only. CI runs the fleet tests on Postgres 16 and ClickHouse, the OIDC sign-in on Keycloak and the Helm chart on kind. Real KMS, HSM and SAML IdPs are manual checks; see `docs/V2_DECISIONS.md` (WSC-5 to WSC-48) and `docs/V2_MANUAL_CHECKS.md`.
 
 ## Benchmarks
 

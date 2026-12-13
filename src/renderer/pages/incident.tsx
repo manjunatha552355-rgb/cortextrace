@@ -110,7 +110,7 @@ export function IncidentPage({ route, nav }: PageProps) {
           <div className="grow" />
           <button className="btn sm" onClick={() => nav('threats')}>{t('incident.all')}</button>
         </div>
-        <dl className="kv" style={{ gridTemplateColumns: '110px 1fr 110px 1fr' }}>
+        <dl className="kv kv-4">
           <dt>{t('incident.status')}</dt><dd>{STATUS_LABEL[status]}</dd>
           <dt>{t('incident.owner')}</dt><dd>{t('incident.owner_you')}</dd>
           <dt>{t('incident.sla')}</dt>

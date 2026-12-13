@@ -18,8 +18,17 @@ export interface PackageMeta {
   maintainers: number | null;
   maintainer_changed_at: number | null;
   install_scripts: boolean;
-  advisories: { id: string; summary: string; malicious: boolean }[];
+  /** advisories of the package as a whole, when no version is known */
+  advisories: Advisory[];
+  /** the version an install without a version gets; undefined: not asked yet */
+  latest?: string | null;
+  /** advisories per version: a hijacked release of a good package is listed for that release only */
+  by_version?: Record<string, { at: number; advisories: Advisory[] }>;
 }
+export interface Advisory { id: string; summary: string; malicious: boolean }
+/** "4.17.21", not "^4", "latest" or "2" */
+const exactVersion = (v: string | null | undefined) => (v && /^v?\d+\.\d+[\w.+-]*$/.test(v) ? v : null);
+const VERSIONS_KEPT = 20;
 
 export interface PackageVerdict extends PackageRef {
   verdict: Verdict;
@@ -192,17 +201,23 @@ export class PackageChecker {
   }
 
   /** Registry + OSV metadata from the public APIs; throws when offline. */
-  async fetchMeta(p: PackageRef): Promise<PackageMeta> {
+  async fetchMeta(p: PackageRef, prev?: PackageMeta): Promise<PackageMeta> {
+    const top = this.topList(p.ecosystem).set.has(p.name);
     const get = async (url: string, init?: RequestInit) => this.fetcher(url, { ...init, signal: AbortSignal.timeout(2500) });
     const meta: PackageMeta = { exists: true, created_at: null, weekly_downloads: null, maintainers: null, maintainer_changed_at: null, install_scripts: false, advisories: [] };
-    if (p.ecosystem === 'npm') {
+    if (top) { // well known: only its advisories matter, and for those the version an install would get
+      if (exactVersion(p.version)) meta.latest = prev?.latest;
+      else if (p.ecosystem === 'npm') { const r = await get(`https://registry.npmjs.org/${p.name.replace('/', '%2f')}/latest`); if (r.ok) meta.latest = ((await r.json()) as any).version ?? null; }
+      else if (p.ecosystem === 'pypi') { const r = await get(`https://pypi.org/pypi/${encodeURIComponent(p.name)}/json`); if (r.ok) meta.latest = ((await r.json()) as any).info?.version ?? null; }
+    } else if (p.ecosystem === 'npm') {
       const r = await get(`https://registry.npmjs.org/${p.name.replace('/', '%2f')}`);
       if (r.status === 404) return { ...meta, exists: false };
       if (!r.ok) throw new Error(`registry ${r.status}`);
       const doc = await r.json() as any;
       meta.created_at = Date.parse(doc.time?.created ?? '') || null;
       meta.maintainers = Array.isArray(doc.maintainers) ? doc.maintainers.length : null;
-      const latest = doc.versions?.[doc['dist-tags']?.latest ?? ''];
+      meta.latest = doc['dist-tags']?.latest ?? null;
+      const latest = doc.versions?.[meta.latest ?? ''];
       meta.install_scripts = !!(latest?.scripts && (latest.scripts.preinstall || latest.scripts.install || latest.scripts.postinstall));
       try { const dl = await get(`https://api.npmjs.org/downloads/point/last-week/${p.name}`); if (dl.ok) meta.weekly_downloads = ((await dl.json()) as any).downloads ?? null; } catch { /* optional */ }
     } else if (p.ecosystem === 'pypi') {
@@ -212,11 +227,16 @@ export class PackageChecker {
       const doc = await r.json() as any;
       const uploads = Object.values<any[]>(doc.releases ?? {}).flat().map((f) => Date.parse(f?.upload_time_iso_8601 ?? f?.upload_time ?? '')).filter(Number.isFinite);
       meta.created_at = uploads.length ? Math.min(...uploads) : null;
+      meta.latest = doc.info?.version ?? null;
     } else if (!OSV_ECO[p.ecosystem]) return meta;
     const eco = OSV_ECO[p.ecosystem];
-    if (eco) {
-      const r = await get('https://api.osv.dev/v1/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ package: { name: p.name, ecosystem: eco }, ...(p.version ? { version: p.version } : {}) }) });
-      if (r.ok) meta.advisories = (((await r.json()) as any).vulns ?? []).slice(0, 50).map((v: any) => ({ id: String(v.id), summary: String(v.summary ?? '').slice(0, 300), malicious: String(v.id).startsWith('MAL-') }));
+    const version = exactVersion(p.version) ?? exactVersion(meta.latest);
+    if (eco && (version || !top)) { // without a version OSV answers with every advisory the package ever had: wrong for a well-known one
+      const r = await get('https://api.osv.dev/v1/query', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ package: { name: p.name, ecosystem: eco }, ...(version ? { version } : {}) }) });
+      if (!r.ok) throw new Error(`osv ${r.status}`);
+      const found: Advisory[] = (((await r.json()) as any).vulns ?? []).slice(0, 50).map((v: any) => ({ id: String(v.id), summary: String(v.summary ?? '').slice(0, 300), malicious: String(v.id).startsWith('MAL-') }));
+      if (version) meta.by_version = Object.fromEntries([[version, { at: Date.now(), advisories: found }], ...Object.entries(prev?.by_version ?? {}).filter(([v]) => v !== version)].slice(0, VERSIONS_KEPT));
+      else meta.advisories = found;
     }
     return meta;
   }
@@ -243,11 +263,13 @@ export class PackageChecker {
     if (squat) { signals.push('typosquat'); suggestion = squat.target; reasons.push(`"${p.name}" is ${squat.distance} edit${squat.distance > 1 ? 's' : ''} away from the popular package "${squat.target}"; did you mean "${squat.target}"?`); score += 60; raise('hold'); }
 
     let cached = this.cachedMeta(p);
-    const fresh = cached && Date.now() - cached.fetched_at < CACHE_FRESH_MS;
-    if (!fresh && !opts.offline && cfg.registry_lookups && !top.set.has(p.name)) {
-      try { const meta = await this.fetchMeta(p); this.putMeta(p, meta); cached = { meta, fetched_at: Date.now() }; } catch { /* offline: fall back to the cache */ }
+    const wanted = () => exactVersion(p.version) ?? exactVersion(cached?.meta.latest);
+    const known = () => { const v = wanted(); return v ? cached?.meta.by_version?.[v] : undefined; };
+    const fresh = cached && Date.now() - cached.fetched_at < CACHE_FRESH_MS && (!wanted() ? !top.set.has(p.name) || cached.meta.latest !== undefined : Date.now() - (known()?.at ?? 0) < CACHE_FRESH_MS);
+    if (!fresh && !opts.offline && cfg.registry_lookups && (!top.set.has(p.name) || OSV_ECO[p.ecosystem])) {
+      try { const meta = await this.fetchMeta(p, cached?.meta); this.putMeta(p, meta); cached = { meta, fetched_at: Date.now() }; } catch { /* offline: fall back to the cache */ }
     }
-    if (cached && Date.now() - cached.fetched_at >= CACHE_FRESH_MS) stale = true;
+    if (cached && Date.now() - cached.fetched_at >= CACHE_FRESH_MS && !top.set.has(p.name)) stale = true;
     const m = cached?.meta;
     if (!m) {
       if (!top.set.has(p.name)) { stale = true; signals.push('no_registry_data'); reasons.push('no registry data available offline'); score += 10; raise('warn'); }
@@ -257,9 +279,10 @@ export class PackageChecker {
         reasons.push(`"${p.name}" does not exist in the ${p.ecosystem} registry: likely a name the AI invented (slopsquatting). Installing it would let anyone who registers that name run code here.`);
         score += 90; raise('block');
       }
-      const malicious = m.advisories.filter((a) => a.malicious);
+      const listed = known()?.advisories ?? m.advisories;
+      const malicious = listed.filter((a) => a.malicious);
       if (malicious.length) { signals.push('malicious_advisory'); reasons.push(`known malicious package (${malicious.map((a) => a.id).join(', ')})`); score += 95; raise('block'); }
-      const vulns = m.advisories.filter((a) => !a.malicious);
+      const vulns = listed.filter((a) => !a.malicious);
       if (vulns.length) { signals.push('advisories'); reasons.push(`${vulns.length} known advisor${vulns.length > 1 ? 'ies' : 'y'} (${vulns.slice(0, 3).map((a) => a.id).join(', ')})`); score += 25; raise('warn'); }
       if (m.created_at) {
         const days = (Date.now() - m.created_at) / DAY;
@@ -296,7 +319,7 @@ export class PackageChecker {
   async syncOsv(limit = 300) {
     const rows = this.d.store.db.prepare('SELECT ecosystem, name FROM wsb_package_meta ORDER BY fetched_at LIMIT ?').all(limit) as { ecosystem: Ecosystem; name: string }[];
     let n = 0;
-    for (const r of rows) { try { this.putMeta(r, await this.fetchMeta({ ...r, version: null })); n++; } catch { break; } }
+    for (const r of rows) { try { this.putMeta(r, await this.fetchMeta({ ...r, version: null }, this.cachedMeta({ ...r, version: null })?.meta)); n++; } catch { break; } }
     return n;
   }
 }

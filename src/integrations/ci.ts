@@ -7,6 +7,7 @@
 // No long-lived ingest keys exist anywhere in this flow.
 import { createHmac } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
+import { createServer, type Server } from 'node:https';
 import { gzipSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import type { DatabaseSync } from 'node:sqlite';
@@ -186,4 +187,35 @@ export function admissionReview(review: any, c: AdmissionConfig) {
   } catch (e) {
     return respond(!enforce, enforce ? `Cortextrace could not evaluate this pod: ${(e as Error).message}` : undefined);
   }
+}
+
+const ADMISSION_BODY_MAX = 4 * 1024 * 1024; // etcd refuses objects above 1.5 MB, so a real review is far smaller
+
+/**
+ * The webhook the API server calls (deploy/k8s/daemonset.yaml; `cortextrace admission`). `/label` only adds the agent label
+ * and never refuses a pod. `/admit` is called for namespaces labelled cortextrace/enforce=true: it refuses blocked images and
+ * MCP servers, and everything when the block list cannot be read. `lists` is read for every review, so a changed ConfigMap
+ * needs no restart.
+ */
+export function admissionServer(o: { cert: string; key: string; lists: () => Pick<AdmissionConfig, 'blocked_images' | 'blocked_mcp'> }): Server {
+  return createServer({ cert: o.cert, key: o.key, minVersion: 'TLSv1.2' }, (req, res) => {
+    const send = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (req.method === 'GET' && req.url === '/healthz') return send(200, { ok: true });
+    const path = req.url?.split('?')[0]; // the API server adds ?timeout=
+    if (req.method !== 'POST' || (path !== '/admit' && path !== '/label')) return send(404, { error: 'not found' });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (c: Buffer) => { size += c.length; if (size > ADMISSION_BODY_MAX) { send(413, { error: 'too large' }); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => {
+      if (res.writableEnded) return;
+      let review: any;
+      try { review = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return send(400, { error: 'not an AdmissionReview' }); }
+      if (path === '/label') return send(200, admissionReview(review, { blocked_images: [], blocked_mcp: [], namespaceLabels: {} }));
+      let lists;
+      try { lists = o.lists(); } catch (e) { return send(500, { error: `block list: ${(e as Error).message}` }); } // failurePolicy: Fail refuses the pod
+      const out = admissionReview(review, { ...lists, namespaceLabels: { 'cortextrace/enforce': 'true' } });
+      delete out.response.patch; delete out.response.patchType; // a validating webhook may not change the pod
+      send(200, out);
+    });
+  });
 }

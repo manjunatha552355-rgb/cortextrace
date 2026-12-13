@@ -95,7 +95,7 @@ if (!report.results.some((r) => r.page === 'audit' && r.text >= 20)) failures.pu
 const wantGate = [['allow_once', 'allow'], ['allow_always', 'allow'], ['deny', 'deny'], ['deny_kill', 'deny']];
 for (const [verdict, decision] of wantGate) {
   const g = (report.gate ?? []).find((x) => x.verdict === verdict);
-  if (!g || !g.modal || g.decision !== decision || g.decided_by !== 'user') failures.push(`gate modal ${verdict}: ${JSON.stringify(g)}`);
+  if (!g || !g.modal || !g.focus || g.decision !== decision || g.decided_by !== 'user') failures.push(`gate modal ${verdict}: ${JSON.stringify(g)}`);
 }
 if (!report.bulk?.bar || !report.bulk.approved) failures.push('bulk approve of identical low-risk requests failed: ' + JSON.stringify(report.bulk));
 if (!report.killed) failures.push('"Deny and kill session" did not kill the session');

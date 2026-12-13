@@ -70,9 +70,9 @@ export const INTEGRATION_ROUTES: IntegrationRoute[] = [
     const token = await entraToken(engine.connectors.deps.fetch, b.data.tenant_id, b.data.client_id, () => engine.connectors.deps.credentials(b.data.credential_ref), 'https://graph.microsoft.com/.default').get();
     return engine.connectors.labels.syncPurview(token, cli(b.data.reason ?? null));
   }),
-  r('GET', '/deploy/packages', 'read', { path: '/deploy/packages', summary: 'Deployment templates (MSI properties, macOS profile, Linux, Ansible, Puppet) prefilled with the server URL; no token is embedded', query: ['server_url', 'mode', 'team_id'] }, ({ query }) => {
+  r('GET', '/deploy/packages', 'read', { path: '/deploy/packages', summary: 'Deployment scripts (Windows, macOS with profile, Linux, Ansible, Puppet) prefilled with the server URL; no token is embedded', query: ['server_url', 'mode', 'team_id', 'ca_sha256'] }, ({ query }) => {
     const url = query.get('server_url') ?? '';
-    try { return deployPackages({ server_url: url, mode: query.get('mode') === 'personal' ? 'personal' : 'managed', team_id: query.get('team_id') ?? undefined }); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    try { return deployPackages({ server_url: url, mode: query.get('mode') === 'personal' ? 'personal' : 'managed', team_id: query.get('team_id') ?? undefined, ca_sha256: query.get('ca_sha256') ?? undefined }); } catch (e) { throw new HttpError(400, (e as Error).message); }
   }),
   r('GET', '/inventory/ai', 'read', { path: '/inventory/ai', summary: 'AI app and plugin inventory', query: ['kind', 'approved'] }, ({ engine, query }) => engine.connectors.inventory.list({ kind: query.get('kind') ?? undefined, approved: query.get('approved') ?? undefined })),
   r('GET', '/inventory/shadow', 'read', { path: '/inventory/shadow', summary: 'Shadow AI report: unapproved AI apps by device' }, ({ engine }) => engine.connectors.inventory.shadow()),

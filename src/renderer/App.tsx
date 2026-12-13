@@ -97,7 +97,7 @@ export function App() {
   useEffect(() => {
     if (!openAlerts) return;
     const crit = openAlerts.filter((a) => a.severity === 'CRITICAL');
-    if (seenCritical.current) for (const a of crit) if (!seenCritical.current.has(a.alert_id)) announce(`New critical alert: ${a.title}`);
+    if (seenCritical.current) for (const a of crit) if (!seenCritical.current.has(a.alert_id)) announce(t('shell.new_critical', { title: a.title }));
     seenCritical.current = new Set(crit.map((a) => a.alert_id));
   }, [openAlerts]);
 
@@ -111,7 +111,7 @@ export function App() {
   const from = to - RANGES.find((r) => r.id === range)!.ms;
   const nav_ = DESKTOP_NAV[view];
   const pages = nav_.flatMap((g) => g.items);
-  const titleOf = (page: string) => pages.find((i) => i.id === page)?.label ?? DESKTOP_NAV.admin.flatMap((g) => g.items).find((i) => i.id === page)?.label ?? (page === 'incident' ? 'Incident' : 'Home');
+  const titleOf = (page: string) => pages.find((i) => i.id === page)?.label ?? DESKTOP_NAV.admin.flatMap((g) => g.items).find((i) => i.id === page)?.label ?? (page === 'incident' ? t('shell.incident') : t('shell.home'));
   const GO: Record<string, string> = { home: 'home', feed: 'live', approvals: 'approvals', incidents: 'threats', settings: 'settings' };
   const onboarding = !!cfg && !cfg.config.ui.onboarded;
   useGlobalShortcuts((target) => {
@@ -125,7 +125,7 @@ export function App() {
   const degraded = sys && (sys.collectors.some((c: any) => c.state === 'degraded') || !sys.database.ok || cfg?.startup_errors?.length);
   const props: PageProps = { route, nav, range, from, to };
   const allowed = viewAllows(DESKTOP_NAV, view, PARENT[route.page] ?? route.page) || (route.page === 'overview' && view === 'admin');
-  const pageTitle = route.page === 'sessions' && route.params.id ? 'Session' : titleOf(route.page);
+  const pageTitle = route.page === 'sessions' && route.params.id ? t('shell.session') : titleOf(route.page);
   useEffect(() => { document.title = `${pageTitle} · CorteXtrace`; }, [pageTitle]);
 
   if (onboarding) {
@@ -194,18 +194,18 @@ export function App() {
   }
   const showRange = allowed && !['home', 'incident', 'canaries', 'compliance', 'marketplace', 'sandbox', 'updates', 'browser', 'behaviour', 'reports', 'help', 'settings', 'policies', 'health', 'processes', 'agents', 'audit', 'approvals', 'decisions', 'gate-policies', 'network-control', 'mcp-tools', 'packages', 'classification', 'ai-providers', 'threat-intel', 'secrets', 'consent', 'escalations', 'posture', 'rules', 'identity', 'ai-inventory', 'notifications', 'siem', 'connectors'].includes(route.page) && !(route.page === 'sessions' && route.params.id);
   const palette: PaletteItem[] = [
-    ...pages.map((i) => ({ id: `go-${i.id}`, label: i.label, group: 'Go to', run: () => nav(i.id) })),
-    { id: 'act-pause', label: paused ? 'Resume monitoring' : 'Pause monitoring', group: 'Action', run: () => { void mutate('config.update', { patch: { monitoring: { paused: !paused } } }).then(() => refetchCfg()); } },
-    { id: 'act-help', label: 'Show keyboard shortcuts', group: 'Action', run: () => setHelpOpen(true) },
-    ...VIEWS.filter((v) => v !== view).map((v) => ({ id: `view-${v}`, label: `Switch to the ${VIEW_LABEL[v]} view`, group: 'Action', run: () => { setView(v); nav('home'); } })),
+    ...pages.map((i) => ({ id: `go-${i.id}`, label: i.label, group: t('shell.go_to'), run: () => nav(i.id) })),
+    { id: 'act-pause', label: paused ? t('shell.resume') : t('shell.pause'), group: t('shell.action'), run: () => { void mutate('config.update', { patch: { monitoring: { paused: !paused } } }).then(() => refetchCfg()); } },
+    { id: 'act-help', label: t('shell.show_shortcuts'), group: t('shell.action'), run: () => setHelpOpen(true) },
+    ...VIEWS.filter((v) => v !== view).map((v) => ({ id: `view-${v}`, label: t('shell.switch_view', { view: VIEW_LABEL[v] }), group: t('shell.action'), run: () => { setView(v); nav('home'); } })),
   ];
 
   return (
     <div className="app">
       <SkipLink />
       <LiveRegion />
-      <nav className="sidebar" aria-label="Main">
-        <div className="brand"><Logo /> Cortextrace</div>
+      <nav className="sidebar" aria-label={t('shell.main_nav')}>
+        <div className="brand"><Logo /> {t('shell.name')}</div>
         <div className="view-switch">
           <label className="sr-only" htmlFor="view-select">{t('view.switch')}</label>
           <select id="view-select" className="input" style={{ width: '100%' }} value={view} onChange={(e) => { setView(e.target.value as View); nav('home'); }}>
@@ -228,32 +228,32 @@ export function App() {
         <div className="sidebar-foot">
           <div className="status-line" role="status">
             <span className={`dot ${paused ? 'paused' : degraded ? 'degraded' : ''}`} aria-hidden="true" />
-            {paused ? 'Monitoring paused' : degraded ? 'Running degraded' : 'Monitoring active'}
+            {paused ? t('shell.paused') : degraded ? t('shell.degraded') : t('shell.active')}
           </div>
           <button className="btn sm" onClick={async () => { await mutate('config.update', { patch: { monitoring: { paused: !paused } } }); await refetchCfg(); }}>
-            {paused ? 'Resume monitoring' : 'Pause monitoring'}
+            {paused ? t('shell.resume') : t('shell.pause')}
           </button>
         </div>
       </nav>
       <div className="main">
         <header className="topbar">
-          <h1>{route.page === 'sessions' && route.params.id ? <><a className="crumb" href="#/sessions">Sessions /</a> Session</> : route.page === 'incident' ? <><a className="crumb" href="#/threats">Incidents /</a> Incident</> : pageTitle}</h1>
+          <h1>{route.page === 'sessions' && route.params.id ? <><a className="crumb" href="#/sessions">{t('shell.sessions')} /</a> {t('shell.session')}</> : route.page === 'incident' ? <><a className="crumb" href="#/threats">{t('shell.incidents')} /</a> {t('shell.incident')}</> : pageTitle}</h1>
           <div className="spacer" />
-          {cfg?.config?.mode?.air_gapped && <span className="badge" data-testid="air-gapped-badge"><Icon name="health" size={12} /> Air-gapped</span>}
-          <button className="btn sm" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K Meta+K">Search and actions <kbd>Ctrl K</kbd></button>
-          {showRange && <Segmented label="Time range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={changeRange} />}
+          {cfg?.config?.mode?.air_gapped && <span className="badge" data-testid="air-gapped-badge"><Icon name="health" size={12} /> {t('shell.air_gapped')}</span>}
+          <button className="btn sm" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K Meta+K">{t('shell.search_actions')} <kbd>Ctrl K</kbd></button>
+          {showRange && <Segmented label={t('shell.time_range')} value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={changeRange} />}
         </header>
         {!online && <><StateView state={{ kind: 'offline', last_sync_at: lastOnline.current }}>{null}</StateView><div className="banner" role="status">{t('state.offline.local')}</div></>}
         <ConsentBanner status={consent} nav={nav} />
-        {paused && <div className="banner warn" role="status">Monitoring is paused. Collectors, hooks and OTLP ingestion are discarding events until you resume.</div>}
+        {paused && <div className="banner warn" role="status">{t('shell.paused_banner')}</div>}
         {!paused && cfg?.startup_errors?.map((e: string) => <div key={e} className="banner warn" role="status">{e}</div>)}
-        {sys && !sys.database.ok && <div className="banner warn" role="alert">Database integrity problem detected ({sys.database.detail}). A fresh database is in use; the damaged file was preserved at {sys.database.recovered_from ?? 'its original location'}.</div>}
+        {sys && !sys.database.ok && <div className="banner warn" role="alert">{t('shell.db_problem', { detail: sys.database.detail, place: sys.database.recovered_from ?? t('shell.db_original') })}</div>}
         <main className="content" id="main-content" tabIndex={-1} key={route.page + (route.params.id ?? '')}>{page}</main>
         <ReasonHost />
         <GateModal />
         <RedactionToast />
         <CommandPalette open={paletteOpen} items={palette} onClose={() => setPaletteOpen(false)} />
-        <ShortcutSheet open={helpOpen} onClose={() => setHelpOpen(false)} extra={route.page === 'approvals' ? [{ title: 'Approval inbox', shortcuts: INBOX_SHORTCUTS }] : []} />
+        <ShortcutSheet open={helpOpen} onClose={() => setHelpOpen(false)} extra={route.page === 'approvals' ? [{ title: t('shell.approval_inbox'), shortcuts: INBOX_SHORTCUTS }] : []} />
       </div>
     </div>
   );

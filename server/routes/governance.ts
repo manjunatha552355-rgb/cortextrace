@@ -1,8 +1,8 @@
 // Governance records on the fleet server (items 77, 79, 81; WSC-31, WSC-32): the pinned device governance key,
 // escalations (kept as the device raised them, then owned by the server: acknowledgement, resolution, SLA), backup runs
 // shipped by devices, and legal holds with the retention rules they pause. Every change is audited; nothing is deleted.
-// The server does not restore backups or resolve IdP managers: the restore drill needs an isolated environment (still
-// 503 on POST /v2/backups/verify) and the manager comes from the identity connector on the device (item 25).
+// The restore drill (POST /v2/backups/verify) is in ../backup.ts. The server does not resolve IdP managers: the manager
+// comes from the identity connector on the device (item 25).
 import { createHash, createPublicKey, verify } from 'node:crypto';
 import { ApiError, deviceVisibility, notFound, reply, type Ctx, type Handler, type Principal } from '../app.ts';
 import type { Q } from '../db.ts';

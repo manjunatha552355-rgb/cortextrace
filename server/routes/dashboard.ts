@@ -5,6 +5,16 @@ import { severityCounts } from './ingest.ts';
 const SILENT_MS = 15 * 60_000;
 
 export const dashboardHandlers: Record<string, Handler> = {
+  // ponytail: scans the shipped chains until it finds a match; index entry->>'action' if a large tenant without a SIEM opens this page slowly
+  async getOnboarding(ctx) {
+    const r = (await ctx.q<{ siem_or_chat: boolean; compliance_report: boolean }>(`SELECT
+      EXISTS (SELECT 1 FROM device_audit c WHERE c.entry->>'action' IN ('export.destination_created', 'channel.created') AND NOT EXISTS (
+        SELECT 1 FROM device_audit r WHERE r.device_id = c.device_id AND r.seq > c.seq AND r.entry->>'target' = c.entry->>'target'
+          AND r.entry->>'action' = CASE c.entry->>'action' WHEN 'channel.created' THEN 'channel.removed' ELSE 'export.destination_removed' END)) AS siem_or_chat,
+      EXISTS (SELECT 1 FROM device_audit WHERE entry->>'action' = 'compliance.pack_generated') AS compliance_report`))[0]!;
+    return { siem_or_chat: r.siem_or_chat, compliance_report: r.compliance_report };
+  },
+
   async getDashboardSummary(ctx) {
     const now = ctx.app.now();
     const p: unknown[] = [now - SILENT_MS];

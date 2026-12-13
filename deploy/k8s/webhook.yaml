@@ -1,0 +1,68 @@
+# The admission webhook. Apply it with deploy/k8s/webhook.sh, which makes the certificate and fills in CA_BUNDLE.
+#   /label  every namespace: pods that run a known agent get the label cortextrace/agent. Never refuses a pod (failurePolicy Ignore).
+#   /admit  only namespaces labelled cortextrace/enforce=true: refuses blocked images and MCP servers (failurePolicy Fail).
+apiVersion: v1
+kind: Namespace
+metadata: { name: cortextrace }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: cortextrace-admission, namespace: cortextrace }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: cortextrace-admission } }
+  template:
+    metadata: { labels: { app: cortextrace-admission } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: admission
+          # no image is published: build deploy/docker/Dockerfile and push it to your registry (webhook.sh takes it as IMAGE)
+          image: registry.example.com/cortextrace/engine:2.0.0
+          command: ["node", "/opt/cortextrace/src/cli.ts", "admission", "--tls-cert", "/tls/tls.crt", "--tls-key", "/tls/tls.key", "--block-list", "/config/block-list.json"]
+          ports: [{ name: https, containerPort: 8443 }]
+          securityContext: { readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          readinessProbe: { httpGet: { path: /healthz, port: https, scheme: HTTPS }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: https, scheme: HTTPS }, initialDelaySeconds: 20, periodSeconds: 20 }
+          resources: { requests: { cpu: 50m, memory: 96Mi }, limits: { memory: 256Mi } }
+          volumeMounts:
+            - { name: tls, mountPath: /tls, readOnly: true }
+            - { name: config, mountPath: /config, readOnly: true }
+      volumes:
+        - { name: tls, secret: { secretName: cortextrace-admission-tls } }
+        - { name: config, configMap: { name: cortextrace-admission } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: cortextrace-admission, namespace: cortextrace }
+spec:
+  selector: { app: cortextrace-admission }
+  ports: [{ port: 443, targetPort: https }]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata: { name: cortextrace-label }
+webhooks:
+  - name: pods.label.cortextrace.io
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Ignore
+    timeoutSeconds: 3
+    namespaceSelector: { matchExpressions: [{ key: kubernetes.io/metadata.name, operator: NotIn, values: [cortextrace, kube-system] }] }
+    rules: [{ apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods"] }]
+    clientConfig: { caBundle: CA_BUNDLE, service: { name: cortextrace-admission, namespace: cortextrace, path: /label } }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: { name: cortextrace-enforce }
+webhooks:
+  - name: pods.enforce.cortextrace.io
+    admissionReviewVersions: ["v1"]
+    sideEffects: None
+    failurePolicy: Fail
+    timeoutSeconds: 10
+    # never its own namespace: a webhook that must approve its own pods cannot start again after an outage
+    namespaceSelector: { matchLabels: { cortextrace/enforce: "true" }, matchExpressions: [{ key: kubernetes.io/metadata.name, operator: NotIn, values: [cortextrace] }] }
+    rules: [{ apiGroups: [""], apiVersions: ["v1"], operations: ["CREATE"], resources: ["pods"] }]
+    clientConfig: { caBundle: CA_BUNDLE, service: { name: cortextrace-admission, namespace: cortextrace, path: /admit } }

@@ -150,7 +150,7 @@ const policyEventId = cmdEvent.event_id;
     base, out, tenantA: A, tenantB: B, events: events.length, firstEventId, incidentId: incident.incident_id, policyEventId, device: { id: dev1.device_id, hostname: 'alpha-laptop' },
     browseToken: browse.token,
     owner: { token: flows.token, routes: owned, allow: [...owner503, { status: 409, path: '/v2/' }] },
-    themeRoutes: short, widthRoutes: short,
+    themeRoutes: short, widthRoutes: owned,
     analyst: { token: analyst.token, allow: [{ status: 403, path: '/v2/(audit|approvals)' }], routes: [{ path: '/', expect: 'Posture score', label: 'home' }, { path: '/audit', expect: 'needs the auditor role', label: 'audit-denied' }, { path: '/approvals', expect: 'needs the approver role', label: 'approvals-denied' }] },
     developer: { token: developer.token, allow: [], routes: [{ path: '/', expect: 'My devices', label: 'home' }, { path: '/devices', expect: 'alpha-laptop', label: 'devices' }, { path: '/sessions', expect: 'My sessions', label: 'sessions' }, { path: '/approvals', expect: 'Approvals', label: 'approvals' }] },
     executive: { token: executive.token, allow: [], routes: [{ path: '/', expect: 'executive view shows posture and trends only', label: 'home' }] },

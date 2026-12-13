@@ -94,6 +94,7 @@ a.btn.primary { color: var(--on-accent); }
 .tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; color: var(--text-2); cursor: pointer; white-space: nowrap; min-height: 36px; }
 .tab[aria-selected='true'] { color: var(--accent-text); border-bottom-color: var(--accent-strong); font-weight: 600; }
 .tab-panel { outline: none; }
+.tab-panel:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .kv { grid-template-columns: 1fr; }
 .kv-row { display: grid; grid-template-columns: 180px 1fr; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--border); }
 .kv dt { color: var(--text-3); }
@@ -107,7 +108,7 @@ code.token { display: inline-block; padding: 4px 8px; background: var(--surface-
 .modal-b { padding: 4px 18px 8px; overflow: auto; }
 .modal-f { padding: 12px 18px; border-top: 1px solid var(--border); display: flex; gap: 8px; justify-content: flex-end; }
 .scrim { z-index: 50; }
-.drawer { z-index: 45; }
+.drawer { z-index: 50; } /* the drawer follows its scrim in the document, so it lies on top of it */
 .drawer-h { flex-wrap: wrap; }
 
 /* ---------- home ---------- */
@@ -164,8 +165,8 @@ button.stat { cursor: pointer; }
 @media (max-width: 1100px) { .inbox { grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); } .main { padding: 14px; } }
 @media (max-width: 900px) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: fixed; inset: 0 auto 0 0; width: 260px; transform: translateX(-102%); transition: transform var(--duration-base) var(--ease-standard); background: var(--surface); }
-  .sidebar.open { transform: none; }
+  .sidebar { position: fixed; inset: 0 auto 0 0; width: 260px; transform: translateX(-102%); visibility: hidden; /* closed: not on screen, so not in the Tab order either */ transition: transform var(--duration-base) var(--ease-standard), visibility var(--duration-base); background: var(--surface); }
+  .sidebar.open { transform: none; visibility: visible; }
   .menu-btn { display: inline-flex; }
   .nav-scrim { z-index: 29; }
   .inbox { grid-template-columns: minmax(0, 1fr); }

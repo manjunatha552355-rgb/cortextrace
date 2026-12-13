@@ -51,7 +51,7 @@ function NewToken({ onClose, onCreated }: { onClose: () => void; onCreated: () =
   return (
     <Modal title={ct('enrol.new')} onClose={onClose}
       footer={<><button className="btn" data-close onClick={onClose}>{ct('common.cancel')}</button><button className="btn primary" disabled={busy || !valid} onClick={() => void create()}>{busy ? ct('common.working') : ct('common.create')}</button></>}>
-      <Field label={ct('enrol.f.mode')}>{(id) => <select id={id} className="input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}><option value="managed">managed</option><option value="work_profile">work_profile</option><option value="headless">headless</option></select>}</Field>
+      <Field label={ct('enrol.f.mode')}>{(id) => <select id={id} className="input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>{(['managed', 'work_profile', 'headless'] as const).map((m) => <option key={m} value={m}>{ct(`enrol.mode.${m}`)}</option>)}</select>}</Field>
       <Field label={ct('enrol.f.uses')}>{(id) => <input id={id} className="input" type="number" min={1} max={100000} value={uses} onChange={(e) => setUses(e.target.value)} />}</Field>
       <Field label={ct('enrol.f.hours')}>{(id) => <input id={id} className="input" type="number" min={1} max={8760} value={hours} onChange={(e) => setHours(e.target.value)} />}</Field>
       <Field label={ct('enrol.f.tags')}>{(id) => <input id={id} className="input" value={tags} onChange={(e) => setTags(e.target.value)} />}</Field>

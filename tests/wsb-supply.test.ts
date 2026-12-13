@@ -57,6 +57,28 @@ test('item 12: malicious OSV entry is blocked; hallucinated name is blocked with
   } finally { t.cleanup(); }
 });
 
+test('item 12: a hijacked release of a well-known package is blocked, its other releases are not, and each version is asked once', async () => {
+  const t = tempDir();
+  try {
+    const asked: string[] = [];
+    const { c, store } = checker(t.dir, async (u, i) => {
+      if (u === 'https://registry.npmjs.org/lodash/latest') return json({ version: '4.18.0' });
+      if (!u.includes('api.osv.dev')) throw new Error(`unexpected fetch ${u}`);
+      const v = JSON.parse(String(i!.body)).version; asked.push(v);
+      return json({ vulns: v === '4.18.1' ? [{ id: 'MAL-2026-9', summary: 'malware' }] : v === '4.17.15' ? [{ id: 'GHSA-1', summary: 'old' }] : [] });
+    });
+    const is = async (version: string | null, offline = false) => (await c.check({ ecosystem: 'npm', name: 'lodash', version }, { offline })).verdict;
+    assert.deepEqual([await is('4.18.1'), await is('4.17.15'), await is('4.17.21'), await is(null), await is('^4.17.0')], ['block', 'warn', 'ok', 'ok', 'ok']);
+    assert.deepEqual([await is('4.18.1'), await is('4.17.15', true), await is(null)], ['block', 'warn', 'ok']);
+    assert.deepEqual(asked, ['4.18.1', '4.17.15', '4.17.21', '4.18.0'], 'cached per version');
+    store.close();
+    const off = checker(t.dir, async () => { throw new Error('offline'); }, defaultConfig(), () => null, 'off.db');
+    const v = await off.c.check({ ecosystem: 'npm', name: 'lodash', version: '4.18.1' });
+    assert.deepEqual([v.verdict, v.stale], ['ok', false], 'offline a well-known package is not held up');
+    off.store.close();
+  } finally { t.cleanup(); }
+});
+
 test('item 12: warm-cache check under 300 ms; private registries skip public checks; intel match blocks', async () => {
   const t = tempDir();
   try {

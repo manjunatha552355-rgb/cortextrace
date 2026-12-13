@@ -150,11 +150,11 @@ export function AttackChainView({ events, onOpenEvent, height = 420, mini = fals
       </div>
       {!mini && (
         <div className="chain-foot">
-          <div className="legend" aria-label="Legend">{types.map((ty) => <span key={ty} className="chip"><span className="chain-glyph-l" aria-hidden="true">{GLYPH[ty]}</span>{NODE_LABEL[ty]}</span>)}<span className="chip"><span className="swatch" style={{ background: 'var(--sev-critical)' }} />{t('chain.critical')}</span></div>
+          <div className="legend" aria-label={t('chain.legend')}>{types.map((ty) => <span key={ty} className="chip"><span className="chain-glyph-l" aria-hidden="true">{GLYPH[ty]}</span>{NODE_LABEL[ty]}</span>)}<span className="chip"><span className="swatch" style={{ background: 'var(--sev-critical)' }} />{t('chain.critical')}</span></div>
           {sel && (
             <div className="chain-detail" role="region" aria-label={sel.label}>
-              <strong>{NODE_LABEL[sel.type]}</strong> <span className="mono">{sel.label}</span> · {localTime(sel.t)}{sel.count ? ` · ${sel.count} items` : ''} · {sel.event_ids.length} event{sel.event_ids.length === 1 ? '' : 's'}
-              {onOpenEvent && <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => onOpenEvent(sel.event_ids[0]!)}>Open event</button>}
+              <strong>{NODE_LABEL[sel.type]}</strong> <span className="mono">{sel.label}</span> · {localTime(sel.t)}{sel.count ? ` · ${t('chain.items', { n: sel.count })}` : ''} · {sel.event_ids.length === 1 ? t('chain.event') : t('chain.events', { n: sel.event_ids.length })}
+              {onOpenEvent && <button className="btn sm" style={{ marginLeft: 8 }} onClick={() => onOpenEvent(sel.event_ids[0]!)}>{t('chain.open_event')}</button>}
             </div>
           )}
         </div>

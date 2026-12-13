@@ -106,13 +106,13 @@ export function ApprovalInbox({ items, onDecide, onBulkDecide, loadContext, rend
     <div className="inbox">
       {filterable && (
         <div className="toolbar">
-          <div className="seg" role="group" aria-label="Whose approvals">
+          <div className="seg" role="group" aria-label={t('inbox.whose')}>
             {(['mine', 'groups', 'all'] as const).map((f) => <button key={f} aria-pressed={filter === f} onClick={() => setFilter(f)}>{t(`inbox.filter.${f}`)}</button>)}
           </div>
           <select className="input" aria-label={t('list.filter.severity')} value={sev} onChange={(e) => setSev(e.target.value as Severity | '')}><option value="">{t('list.filter.severity')}: {t('list.filter.any')}</option>{(['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as Severity[]).map((s) => <option key={s} value={s}>{SEVERITY[s].label}+</option>)}</select>
           <select className="input" aria-label={t('list.filter.agent')} value={agent} onChange={(e) => setAgent(e.target.value)}><option value="">{t('list.filter.agent')}: {t('list.filter.any')}</option>{agents.map((a) => <option key={a} value={a}>{a}</option>)}</select>
           <div className="grow" />
-          <span className="muted">{pending.length} waiting · J/K to move, A approve, D deny, I ask{onBulkDecide ? ', X select' : ''}, ? for help</span>
+          <span className="muted">{onBulkDecide ? t('inbox.keys_bulk', { n: pending.length }) : t('inbox.keys', { n: pending.length })}</span>
         </div>
       )}
       {onBulkDecide && selected.length > 0 && (
@@ -131,7 +131,7 @@ export function ApprovalInbox({ items, onDecide, onBulkDecide, loadContext, rend
         <div className="card"><div className="state celebrate" role="status"><div className="celebrate-mark" aria-hidden="true">✓</div><p className="state-title">{t('inbox.empty')}</p><p className="dim">{t('inbox.empty_hint')}</p></div></div>
       ) : (
         <div className="inbox-panes">
-          <ul className="inbox-list" aria-label="Approvals">
+          <ul className="inbox-list" aria-label={t('inbox.list')}>
             {list.map((i) => (
               <li key={i.id} className="inbox-li">
                 {onBulkDecide && i.status === 'pending' && <input type="checkbox" className="inbox-check" aria-label={t('inbox.bulk.select', { target: i.target.slice(0, 80) })} checked={checked.has(i.id)} onChange={() => toggle(i.id)} data-testid="inbox-check" />}
@@ -144,30 +144,30 @@ export function ApprovalInbox({ items, onDecide, onBulkDecide, loadContext, rend
             ))}
           </ul>
           {sel && (
-            <section className={`inbox-detail card ${sheet ? 'sheet-open' : ''}`} ref={detailRef} aria-label="Selected approval" data-testid="inbox-detail">
+            <section className={`inbox-detail card ${sheet ? 'sheet-open' : ''}`} ref={detailRef} aria-label={t('inbox.selected')} data-testid="inbox-detail">
               <div className="card-b">
-                <button className="btn ghost sm sheet-close" onClick={() => setSheet(false)} aria-label="Close details">Close</button>
+                <button className="btn ghost sm sheet-close" onClick={() => setSheet(false)} aria-label={t('inbox.close_details')}>{t('shortcuts.close')}</button>
                 {notice && <div className="banner" role="status" style={{ margin: '0 0 10px' }}>{notice}</div>}
-                <div className="inbox-detail-h"><SeverityLabel s={sel.severity} /><strong>{sel.kind}</strong><span className="dim">{sel.agent_type}</span>{sel.status === 'pending' && <span className="muted" style={{ marginLeft: 'auto' }}>expires <Time ts={sel.expires_at} /></span>}</div>
+                <div className="inbox-detail-h"><SeverityLabel s={sel.severity} /><strong>{sel.kind}</strong><span className="dim">{sel.agent_type}</span>{sel.status === 'pending' && <span className="muted" style={{ marginLeft: 'auto' }}>{t('inbox.expires')} <Time ts={sel.expires_at} /></span>}</div>
                 <pre className="json gate-target" data-testid="inbox-target">{sel.target}</pre>
                 <dl className="kv">
-                  <div className="kv-pair"><dt>User</dt><dd>{sel.user ?? '—'}</dd></div>
-                  <div className="kv-pair"><dt>Device</dt><dd className="mono">{sel.device ?? '—'}</dd></div>
-                  <div className="kv-pair"><dt>Session</dt><dd className="mono">{sel.session_id ?? '—'}</dd></div>
+                  <div className="kv-pair"><dt>{t('inbox.user')}</dt><dd>{sel.user ?? '—'}</dd></div>
+                  <div className="kv-pair"><dt>{t('inbox.device')}</dt><dd className="mono">{sel.device ?? '—'}</dd></div>
+                  <div className="kv-pair"><dt>{t('inbox.session')}</dt><dd className="mono">{sel.session_id ?? '—'}</dd></div>
                   <div className="kv-pair"><dt>{t('inbox.policy')}</dt><dd>{sel.policy_ids.join(', ') || 'built-in risk rules'}</dd></div>
                   <div className="kv-pair"><dt>{t('inbox.risk')}</dt><dd><RiskMeter score={sel.risk_score} width={180} /></dd></div>
-                  <div className="kv-pair"><dt>Why held</dt><dd><ul className="tight">{sel.reasons.length ? sel.reasons.map((r) => <li key={r}>{r}</li>) : <li>Matched a policy that asks for approval.</li>}</ul></dd></div>
+                  <div className="kv-pair"><dt>{t('inbox.why')}</dt><dd><ul className="tight">{sel.reasons.length ? sel.reasons.map((r) => <li key={r}>{r}</li>) : <li>{t('inbox.why_default')}</li>}</ul></dd></div>
                 </dl>
                 {ctx && <>
                   <div className="section-title">{t('inbox.similar')}</div>
-                  {ctx.similar.length ? <ul className="tight">{ctx.similar.slice(0, 5).map((s, k) => <li key={k}>{s.decision} · <Time ts={s.at} />{s.outcome ? ` · ${s.outcome}` : ''}</li>)}</ul> : <div className="muted">None</div>}
+                  {ctx.similar.length ? <ul className="tight">{ctx.similar.slice(0, 5).map((s, k) => <li key={k}>{s.decision} · <Time ts={s.at} />{s.outcome ? ` · ${s.outcome}` : ''}</li>)}</ul> : <div className="muted">{t('inbox.none')}</div>}
                   <div className="section-title">{t('inbox.recent')}</div>
-                  {ctx.recent.length ? <ul className="tight mono">{ctx.recent.slice(0, 8).map((r, k) => <li key={k}><Time ts={r.at} /> {r.summary}</li>)}</ul> : <div className="muted">None</div>}
+                  {ctx.recent.length ? <ul className="tight mono">{ctx.recent.slice(0, 8).map((r, k) => <li key={k}><Time ts={r.at} /> {r.summary}</li>)}</ul> : <div className="muted">{t('inbox.none')}</div>}
                 </>}
                 {sel.status === 'pending'
                   ? (renderActions ? renderActions(sel, () => setNotice(t('inbox.continued'))) : <DefaultActions item={sel} onDecide={onDecide} onDone={(v) => setNotice(v === 'approve' ? t('inbox.continued') : null)} />)
                   : <div className="banner" role="status">{sel.status === 'expired' ? t('inbox.expired', { outcome: sel.timeout_outcome ?? 'denied' }) : `${sel.status} by ${sel.approver ?? 'unknown'}${sel.channel ? ` in ${sel.channel}` : ''}`}
-                    {sel.status === 'approved' && onOpenEvents && <button className="btn sm" onClick={() => onOpenEvents(sel)}>Show resulting events</button>}</div>}
+                    {sel.status === 'approved' && onOpenEvents && <button className="btn sm" onClick={() => onOpenEvents(sel)}>{t('inbox.resulting')}</button>}</div>}
               </div>
             </section>
           )}
@@ -189,13 +189,13 @@ function DefaultActions({ item, onDecide, onDone }: { item: InboxItem; onDecide?
   };
   return (
     <div className="gate-controls">
-      <label htmlFor={`inbox-reason-${item.id}`} className="dim">Reason {reasonRequired(item, 'approve') ? '(required)' : '(required to deny)'}</label>
+      <label htmlFor={`inbox-reason-${item.id}`} className="dim">{reasonRequired(item, 'approve') ? t('inbox.reason_req') : t('inbox.reason_deny')}</label>
       <textarea id={`inbox-reason-${item.id}`} data-inbox-reason className="input" rows={2} maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
       {err && <div className="banner warn" role="alert" style={{ margin: 0 }}>{err}</div>}
       <div className="gate-buttons inbox-buttons">
         <button className="btn primary lg" data-inbox-action="approve" disabled={busy} onClick={() => void go('approve')}>{t('inbox.approve')}</button>
         <button className="btn danger lg" data-inbox-action="deny" disabled={busy} onClick={() => void go('deny')}>{t('inbox.deny')}</button>
-        <button className="btn lg" data-inbox-action="ask" disabled={busy || !reason.trim()} title="Type your question in the reason box" onClick={() => void go('ask')}>{t('inbox.ask')}</button>
+        <button className="btn lg" data-inbox-action="ask" disabled={busy || !reason.trim()} title={t('inbox.ask_hint')} onClick={() => void go('ask')}>{t('inbox.ask')}</button>
       </div>
     </div>
   );

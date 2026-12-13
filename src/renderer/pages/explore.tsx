@@ -55,7 +55,7 @@ export function TimelinePage({ route, nav, from, to }: PageProps) {
         </select>
         {active.map(([k, v]) => (
           <span key={k} className="badge" style={{ gap: 6 }}>{k === 'from' ? `${fmtDateTime(Number(v))} window` : `${k.replace('_', ' ')}: ${k === 'agent_type' ? agentName(v) : k === 'types' ? v.split(',').map((t) => TYPE_LABEL[t] ?? t).join(', ') : v}`}
-            <button className="btn ghost sm" style={{ height: 16, padding: '0 3px' }} aria-label={`Remove ${k} filter`} onClick={() => { const n = { ...p }; delete n[k]; if (k === 'from') delete n.to; nav('timeline', n); }}>×</button>
+            <button className="btn ghost sm" style={{ height: 16, padding: '0 3px' }} aria-label={t('pg.explore.remove_filter', { name: k })} onClick={() => { const n = { ...p }; delete n[k]; if (k === 'from') delete n.to; nav('timeline', n); }}>×</button>
           </span>
         ))}
         <div className="grow" />
@@ -114,7 +114,7 @@ export function ExplorerPage({ kind, route, nav, from, to }: PageProps & { kind:
         <Card title={`${def.title} activity`} sub={`${fmtNum(events.length)} events${events.length >= 5000 ? ' (latest 5,000)' : ''} · ${risky} with risk`} className="span-2">
           <StackedColumns data={series.data} from={from} to={to} bucketMs={series.bucket} height={150} color={seriesColor} label={agentName} />
         </Card>
-        <Card title={`Top ${kind === 'files' ? 'directories' : kind === 'commands' ? 'binaries' : kind === 'network' ? 'destinations' : kind === 'mcp' ? 'servers' : 'tools'}`} right={focus && <button className="btn sm" onClick={() => setFocus(null)}>{t('pg.explore.clear')}</button>}>
+        <Card title={kind === 'files' ? t('pg.explore.top_files') : kind === 'commands' ? t('pg.explore.top_commands') : kind === 'network' ? t('pg.explore.top_network') : kind === 'mcp' ? t('pg.explore.top_mcp') : t('pg.explore.top_tools')} right={focus && <button className="btn sm" onClick={() => setFocus(null)}>{t('pg.explore.clear')}</button>}>
           <BarList items={top} onClick={(k) => setFocus(focus === k ? null : k)} />
         </Card>
       </div>
@@ -122,7 +122,7 @@ export function ExplorerPage({ kind, route, nav, from, to }: PageProps & { kind:
       {kind === 'network' && <NetworkInventory />}
       <div>
         <div className="toolbar">
-          <SearchInput value={search} onChange={setSearch} placeholder={`Search ${kind}`} />
+          <SearchInput value={search} onChange={setSearch} placeholder={t('pg.explore.search', { kind })} />
           {focus && <span className="badge">{focus}</span>}
           <div className="grow" />
           <button className="btn" onClick={() => void invoke('export.events', { query: { ...q, limit: undefined }, format: 'csv' })}>{t('pg.explore.export_csv')}</button>
@@ -218,18 +218,18 @@ export function ProcessesPage({ nav }: PageProps) {
         for (const c of r.children) { const arr = byParent.get(c.ppid); if (arr) arr.push(c); else byParent.set(c.ppid, [c]); }
         const renderNode = (pid: number, depth: number): React.ReactNode => (byParent.get(pid) ?? []).map((c) => (
           <div key={c.pid}>
-            <div style={{ display: 'grid', gridTemplateColumns: '80px 160px 1fr 90px', gap: 10, padding: '4px 0', paddingLeft: depth * 18, borderTop: '1px solid var(--border)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '80px 160px minmax(200px, 1fr) 90px', gap: 10, padding: '4px 0', paddingLeft: depth * 18, borderTop: '1px solid var(--border)' }}>
               <span className="mono muted">{c.pid}</span><span className="ellipsis">{c.name}</span><span className="mono dim ellipsis" title={c.cmd}>{c.cmd}</span><span className="muted">{c.started_at ? fmtAgo(c.started_at) : ''}</span>
             </div>
             {renderNode(c.pid, depth + 1)}
           </div>
         ));
         return (
-          <Card key={r.pid} title={<AgentChip type={r.adapter_id} />} sub={<span className="mono">pid {r.pid} · {r.name}{r.cwd ? ` · ${r.cwd}` : ''}</span>}
+          <Card key={r.pid} title={<AgentChip type={r.adapter_id} />} sub={<span className="mono">{t('ui.pid', { pid: r.pid })} · {r.name}{r.cwd ? ` · ${r.cwd}` : ''}</span>}
             right={<button className="btn sm" onClick={() => nav('sessions', { id: r.session_id })}>{t('pg.explore.session')}</button>}>
             {view === 'tree' && !f ? (r.children.length ? renderNode(r.pid, 0) : <div className="muted">{t('pg.explore.no_child_processes')}</div>) : (
               kids.map((c: any) => (
-                <div key={c.pid} style={{ display: 'grid', gridTemplateColumns: '80px 80px 160px 1fr', gap: 10, padding: '4px 0', borderTop: '1px solid var(--border)' }}>
+                <div key={c.pid} style={{ display: 'grid', gridTemplateColumns: '80px 80px 160px minmax(200px, 1fr)', gap: 10, padding: '4px 0', borderTop: '1px solid var(--border)' }}>
                   <span className="mono muted">{c.pid}</span><span className="mono muted">↑{c.ppid}</span><span>{c.name}</span><span className="mono dim ellipsis" title={c.cmd}>{c.cmd}</span>
                 </div>
               ))

@@ -49,7 +49,7 @@ export function AgentsPage({ nav }: PageProps) {
                   <td className="dim">{a.last_seen ? fmtAgo(a.last_seen) : '—'}</td>
                   <td><RiskMeter score={a.risk_score} /></td>
                   <td onClick={(e) => e.stopPropagation()}>
-                    <select className="input" value={a.trust} aria-label={`Trust for ${a.display_name}`} onChange={async (e) => { await mutate('agent.trust', { agent_id: a.agent_id, trust: e.target.value }); await refetch(); }}>
+                    <select className="input" value={a.trust} aria-label={t('pg.agents.trust_for', { name: a.display_name })} onChange={async (e) => { await mutate('agent.trust', { agent_id: a.agent_id, trust: e.target.value }); await refetch(); }}>
                       <option value="unknown">{t('pg.agents.unreviewed')}</option><option value="trusted">{t('pg.agents.trusted')}</option><option value="untrusted">{t('pg.agents.untrusted')}</option>
                     </select>
                   </td>
@@ -91,13 +91,13 @@ function IdentityPanel({ agent, ident }: { agent: any; ident: any | null }) {
         <dt>{t('pg.agents.detail')}</dt><dd>{ident?.detail ?? '—'}</dd>
         <dt>{t('pg.agents.first_seen_on')}</dt><dd className="mono">{history?.at(-1)?.first_seen_device ?? '—'}</dd>
       </dl>
-      {history && history.length > 1 && <details><summary>Version history ({history.length})</summary>
+      {history && history.length > 1 && <details><summary>{t('pg.agents.version_history', { n: history.length })}</summary>
         <table className="table"><tbody>{history.map((h) => <tr key={h.binary_sha256}><td className="mono">{h.version ?? '—'}</td><td>{h.signature_status}</td><td className="mono ellipsis" style={{ maxWidth: 160 }}>{h.binary_sha256.slice(0, 16)}</td><td className="dim">{fmtAgo(h.last_verified)}</td></tr>)}</tbody></table></details>}
       {ident && ident.signature_status !== 'valid' && (
         <div className="grid" style={{ gap: 6, marginTop: 8 }}>
           <div className="dim">{t('pg.agents.exceptions_let_this_agent_run_while')}</div>
           <input className="input" aria-label={t('pg.agents.exception_reason')} placeholder={t('pg.agents.reason_required')} value={reason} onChange={(e) => setReason(e.target.value)} />
-          <div className="toolbar"><select className="input" aria-label={t('pg.agents.expiry')} value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d} day{d > 1 ? 's' : ''}</option>)}</select>
+          <div className="toolbar"><select className="input" aria-label={t('pg.agents.expiry')} value={days} onChange={(e) => setDays(Number(e.target.value))}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d === 1 ? t('pg.agents.day') : t('pg.agents.days', { n: d })}</option>)}</select>
             <button className="btn sm" disabled={!reason.trim()} onClick={() => void act(async () => { await invoke('identity.exception_request', { agent_type: agent.agent_type, reason, days }); setReason(''); })}>{t('pg.agents.request_exception')}</button></div>
           {msg && <div className="banner warn" role="alert" style={{ margin: 0 }}>{msg}</div>}
         </div>
@@ -126,7 +126,7 @@ function AgentDrawer({ agent, ident, roots, onClose, nav }: { agent: any; ident:
       <IdentityPanel agent={agent} ident={ident} />
       <div className="section-title">{t('pg.agents.live_processes')}</div>
       {roots.length ? roots.map((r) => (
-        <div key={r.pid} className="dim" style={{ marginBottom: 4 }}><span className="mono">pid {r.pid}</span> · {r.name} · {t('pg.agents.child_processes', { n: r.descendants })} {r.cwd && <>· <span className="mono">{r.cwd}</span></>}</div>
+        <div key={r.pid} className="dim" style={{ marginBottom: 4 }}><span className="mono">{t('ui.pid', { pid: r.pid })}</span> · {r.name} · {t('pg.agents.child_processes', { n: r.descendants })} {r.cwd && <>· <span className="mono">{r.cwd}</span></>}</div>
       )) : <div className="muted">{t('pg.agents.not_running')}</div>}
       <div className="section-title">{t('pg.agents.recent_sessions')}</div>
       <table className="table">
@@ -270,7 +270,7 @@ export function DetectionDrawer({ d, onClose, extra }: { d: Detection; onClose: 
   return (
     <Drawer title={d.rule_name} onClose={onClose}>
       <dl className="kv">
-        <dt>{t('pg.agents.severity')}</dt><dd><SevBadge s={d.severity} /> <span className="muted">confidence {Math.round(d.confidence * 100)}%</span></dd>
+        <dt>{t('pg.agents.severity')}</dt><dd><SevBadge s={d.severity} /> <span className="muted">{t('pg.agents.confidence', { n: Math.round(d.confidence * 100) })}</span></dd>
         <dt>{t('pg.agents.classification')}</dt><dd>{d.classification === 'observation' ? t('pg.agents.observation_fact_not_a_finding') : d.classification === 'policy_violation' ? t('pg.agents.confirmed_policy_violation') : t('pg.agents.suspicious_indicator_requires_review')}</dd>
         <dt>{t('pg.agents.reason')}</dt><dd>{d.reason}</dd>
         <dt>{t('pg.agents.recommended_action')}</dt><dd>{d.recommended_action}</dd>
@@ -353,7 +353,7 @@ export function Timeline({ events, nav }: { events: EventRow[]; nav: PageProps['
                     <span className="type">{TYPE_LABEL[e.event_type] ?? e.event_type}</span>
                     {e.severity !== 'INFO' && <SevBadge s={e.severity} />}
                     {e.security_labels?.includes('untrusted_input') && <span className="badge untrusted"><span aria-hidden="true">!</span> {t('pg.agents.untrusted_input')}</span>}
-                    {e.security_labels?.filter((l) => l.startsWith('package:')).map((l) => <span key={l} className={`badge pkg-${l.slice(8)}`}><span aria-hidden="true">{l === 'package:block' ? '×' : '!'}</span> Package {l.slice(8)}</span>)}
+                    {e.security_labels?.filter((l) => l.startsWith('package:')).map((l) => <span key={l} className={`badge pkg-${l.slice(8)}`}><span aria-hidden="true">{l === 'package:block' ? '×' : '!'}</span> {t('pg.agents.package', { state: l.slice(8) })}</span>)}
                     <span className="sum mono ellipsis">{e.summary}</span>
                     <span className="muted" style={{ marginLeft: 'auto', whiteSpace: 'nowrap', fontSize: 11.5 }}>{e.duration_ms != null ? `${fmtDuration(e.duration_ms)} · ` : ''}{e.source}{e.fidelity === 'inferred' ? ' (inferred)' : ''}</span>
                   </div>

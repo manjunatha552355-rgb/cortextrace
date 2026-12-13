@@ -12,7 +12,9 @@ serverSecretName: ""
 postgresSecretName: ""
 
 server:
-  replicaCount: 2    # stateless API pods; the CA and tenant keys live in the volume or your own certificate, see tls
+  # One pod with the default volume. More than one needs a volume every pod can write (persistence.accessMode ReadWriteMany):
+  # the device CA and the retention archive live in it, and pods with different CAs would refuse each other's devices.
+  replicaCount: 1
   publicUrl: ""      # https://fleet.example.com:8443 (required)
   hostnames: []      # names in the server certificate (required)
   config: {}         # merged into config.yaml (tenancy, oidc, bootstrap, retention, break_glass ...); no secrets
@@ -26,7 +28,7 @@ server:
     requests: { cpu: 250m, memory: 384Mi }
     limits: { memory: 1Gi }
   persistence:
-    enabled: true    # CA keys, object store (retention archive); with several replicas use ReadWriteMany or an external CA and object store
+    enabled: true    # CA keys, object store (retention archive); false loses the CA, and with it every device, when the pod is replaced
     size: 10Gi
     storageClassName: ""
     accessMode: ReadWriteOnce
@@ -44,5 +46,5 @@ networkPolicy:
   # who may reach the server port (CIDRs of your device networks and load balancer); empty = anything in the cluster
   ingressFrom: []
 
-podDisruptionBudget: { enabled: true, minAvailable: 1 }
+podDisruptionBudget: { enabled: true, minAvailable: 1 } # only with two or more replicas: with one it would block every node drain
 serviceAccount: { create: true, annotations: {} }

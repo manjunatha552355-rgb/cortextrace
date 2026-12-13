@@ -46,6 +46,11 @@ const { values, positionals } = parseArgs({
     server: { type: 'string' },
     token: { type: 'string' },
     'ca-file': { type: 'string' },
+    'ca-sha256': { type: 'string' },
+    'tls-cert': { type: 'string' },
+    'tls-key': { type: 'string' },
+    'block-list': { type: 'string' },
+    listen: { type: 'string' },
     'publisher-key': { type: 'string' },
     'current-sequence': { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
@@ -58,7 +63,7 @@ const HELP = `cortextrace (headless)
   cortextrace audit verify [--json]    recompute the audit chain; check local and signed remote anchors
                                        exit code 0 = verified, 2 = verification failed
   cortextrace audit export --out FILE  write the audit chain as JSONL
-  cortextrace engine --enrol --server https://fleet.example --token TOKEN [--ca-file ca.pem]
+  cortextrace engine --enrol --server https://fleet.example --token TOKEN [--ca-sha256 HEX | --ca-file ca.pem]
                                        enrol this device with a fleet server (token is used once, never stored)
   cortextrace verify <file> --publisher-key key.pub.pem
                                        verify a release artefact against its signed provenance
@@ -110,6 +115,9 @@ const HELP = `cortextrace (headless)
                                        place or remove canary tokens and decoy files
   cortextrace offline import <bundle.ctbundle> --reason TEXT
                                        import a signed offline bundle (rules, intel, OSV, price table)
+  cortextrace admission --tls-cert FILE --tls-key FILE --block-list FILE [--listen 0.0.0.0:8443]
+                                       Kubernetes admission webhook (deploy/k8s/daemonset.yaml). The block list is JSON:
+                                       { "blocked_images": ["docker.io/evil/*"], "blocked_mcp": ["evil-mcp"] }
   cortextrace native-host              browser extension native messaging host (stdin and stdout frames)
 
   --data-dir <dir>    data directory (default ${defaultDataDir()})
@@ -124,16 +132,10 @@ if (values.help) {
 }
 
 if (values.enrol) {
-  if (!values.server || !values.token) throw new Error('usage: cortextrace engine --enrol --server https://fleet.example --token TOKEN [--ca-file ca.pem]');
-  const { FleetClient } = await import('./fleet/client.ts');
-  const { fleetDir } = await import('./fleet/link.ts');
-  const os = await import('node:os');
+  if (!values.server || !values.token) throw new Error('usage: cortextrace engine --enrol --server https://fleet.example --token TOKEN [--ca-sha256 HEX | --ca-file ca.pem]');
+  const { enrolDevice } = await import('./fleet/link.ts');
   const { VERSION } = await import('./core/engine.ts');
-  const plat = os.platform();
-  const c = await FleetClient.enrol(fleetDir(dataDir), {
-    server_url: values.server, token: values.token, ca_pem: values['ca-file'] ? readFileSync(values['ca-file'], 'utf8') : undefined,
-    device: { hostname: os.hostname(), os: plat === 'win32' ? 'windows' : plat === 'darwin' ? 'macos' : 'linux', os_version: os.release(), arch: os.arch(), hardware_serial_sha256: null, engine_version: VERSION, sensor_version: null },
-  });
+  const c = await enrolDevice(dataDir, { server_url: values.server, token: values.token, ca_pem: values['ca-file'] ? readFileSync(values['ca-file'], 'utf8') : undefined, ca_sha256: values['ca-sha256'] }, VERSION);
   new ConfigStore(dataDir).update({ fleet: { server_url: values.server } });
   console.log(`enrolled as device ${c.state.device_id} in tenant ${c.state.tenant_id}; certificate valid until ${new Date(c.state.not_after).toISOString()}`);
 } else if (cmd === 'engine') {
@@ -155,6 +157,19 @@ if (values.enrol) {
       process.exit(0);
     });
   }
+} else if (cmd === 'admission') {
+  const { 'tls-cert': cert, 'tls-key': key, 'block-list': list } = values;
+  if (!cert || !key || !list) { console.error('usage: cortextrace admission --tls-cert FILE --tls-key FILE --block-list FILE [--listen 0.0.0.0:8443]'); process.exit(1); }
+  const { z } = await import('zod');
+  const { admissionServer } = await import('./integrations/ci.ts');
+  const schema = z.strictObject({ blocked_images: z.array(z.string().min(1)).default([]), blocked_mcp: z.array(z.string().min(1)).default([]) });
+  const lists = () => schema.parse(JSON.parse(readFileSync(list, 'utf8')));
+  lists(); // a wrong file is reported at start, not at the first pod
+  const [host, port] = /^(.*):(\d+)$/.exec(values.listen ?? '0.0.0.0:8443')?.slice(1) ?? [];
+  if (!port) { console.error('--listen expects HOST:PORT'); process.exit(1); }
+  const srv = admissionServer({ cert: readFileSync(cert, 'utf8'), key: readFileSync(key, 'utf8'), lists });
+  srv.listen(Number(port), host, () => console.log(`admission webhook listening on ${host}:${port}`));
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { srv.close(() => process.exit(0)); srv.closeIdleConnections(); });
 } else if (cmd === 'verify') {
   // cortextrace verify <file> --publisher-key key.pub.pem [--current-sequence N]; reads <file>.provenance.json
   const file = sub;

@@ -1,8 +1,8 @@
 // WS-C: Postgres storage (items 20, 21) on PGlite: migrations, row-level security, ConfigStore and EventStore contracts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PGlite } from '@electric-sql/pglite';
-import { Db, pgliteDriver, MIGRATIONS, DOWN_MIGRATIONS, TENANT_TABLES } from '../server/db.ts';
+import { Db, pgDriver, pgParams, startAlone, MIGRATIONS, DOWN_MIGRATIONS, TENANT_TABLES } from '../server/db.ts';
+import { testDriver } from './wsc-fixture.ts';
 import { pgConfigStore } from '../server/storage/pg-config-store.ts';
 import { pgEventStore } from '../server/storage/pg-event-store.ts';
 import { makeEvent } from '../src/core/schema.ts';
@@ -10,17 +10,41 @@ import { parsePolicies } from '../src/gate/policy.ts';
 import type { ConfigStore, EventStore } from '../src/contracts/storage.ts';
 
 export async function testDb() {
-  const db = new Db(pgliteDriver(new PGlite({ parsers: { 20: Number } } as never) as never));
+  const db = new Db(await testDriver());
   await db.migrate();
   for (const t of ['t_a', 't_b']) await db.tx('', (q) => q('SELECT ct_create_tenant($1, $2, $3, NULL, $4, $5)', [t, t, 'eu', {}, Date.now()]));
   return db;
 }
+
+test('start: servers that start together take turns, and a database that is not up is waited for, not a wrong password', async () => {
+  const url = process.env.CORTEXTRACE_TEST_POSTGRES;
+  let calls = 0;
+  const conn = { query: async () => ({ rows: [] }), exec: async () => {}, release: () => {} };
+  const late = { acquire: async () => { if (++calls < 2) throw Object.assign(new Error('x'), { code: 'ECONNREFUSED' }); return conn; }, close: async () => {} };
+  assert.equal(await startAlone(late, async () => 'up'), 'up');
+  await assert.rejects(startAlone({ ...late, acquire: async () => { throw Object.assign(new Error('password'), { code: '28P01' }); } }, async () => 'x'), /password/);
+  await assert.rejects(startAlone({ ...late, acquire: async () => { throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }); } }, async () => 'x', 0), /refused/);
+  if (!url) return; // the lock itself needs two connections: CI job fleet-postgres
+  const a = await pgDriver(url, 2), b = await pgDriver(url, 2);
+  const seen: string[] = [];
+  const work = (n: string) => async () => { seen.push(`${n} in`); await new Promise((r) => setTimeout(r, 200)); seen.push(`${n} out`); };
+  await Promise.all([startAlone(a, work('a')), startAlone(b, work('b'))]);
+  assert.equal(seen[0]!.replace('in', 'out'), seen[1], 'the second one waited');
+  await a.close(); await b.close();
+});
 
 const YAML = `apiVersion: cortextrace.io/v2
 kind: Policy
 metadata: { id: p1, name: P1 }
 spec: { mode: dry_run, decision: deny, match: { action: [command] } }
 `;
+
+test('storage: the pg driver sends an array as JSON, and as a Postgres array only where the statement asks for one', () => {
+  const a = ['x', 'y'];
+  assert.deepEqual(pgParams('INSERT INTO t (tags, n) VALUES ($1, $2)', [a, 3]), ['["x","y"]', 3]);
+  assert.deepEqual(pgParams('SELECT 1 WHERE a = ANY($1) AND b <> ALL( $2 ) AND tags ?| $3::text[] AND g ?| $4 AND j = $10', [a, a, a, a, 0, 0, 0, 0, 0, a]), [a, a, a, a, 0, 0, 0, 0, 0,'["x","y"]']);
+  assert.equal(pgParams('SELECT 1'), undefined);
+});
 
 test('storage: every tenant table has RLS forced, and tenant A cannot read, write or update tenant B rows', async () => {
   const db = await testDb();
@@ -35,7 +59,7 @@ test('storage: every tenant table has RLS forced, and tenant A cannot read, writ
     await assert.rejects(db.tx('t_b', (q) => q(`INSERT INTO kv (tenant_id, key, value) VALUES ('t_a', 'k2', 'forged')`)), /row-level security/);
     // the application role cannot switch RLS off
     await assert.rejects(db.tx('t_b', (q) => q('ALTER TABLE kv DISABLE ROW LEVEL SECURITY')), /must be owner|permission/);
-    await assert.rejects(db.tx('t_b', (q) => q(`SELECT set_config('row_security', 'off', true); SELECT 1`)));
+    await assert.rejects(db.tx('t_b', async (q) => { await q(`SELECT set_config('row_security', 'off', true)`); return q('SELECT * FROM kv'); }), /row-level security/);
     // audit log is append-only for the app role
     await assert.rejects(db.tx('t_a', (q) => q('DELETE FROM audit_log')), /permission denied/);
   } finally { await db.close(); }

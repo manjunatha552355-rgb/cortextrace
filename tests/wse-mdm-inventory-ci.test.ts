@@ -5,7 +5,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createMdm, deployPackages, windowsInstallScript } from '../src/integrations/mdm.ts';
 import { classify, scan, type Probe } from '../src/integrations/inventory.ts';
-import { admissionReview, ciIdentity, issueIngestToken, listWorkloads, parseDockerEvent, runCi, tokenExchange, verifyIngestToken } from '../src/integrations/ci.ts';
+import { request as httpsRequest } from 'node:https';
+import { createIssuingCa, createRootCa, issueServerCert } from '../src/fleet/pki.ts';
+import { admissionReview, admissionServer, ciIdentity, issueIngestToken, listWorkloads, parseDockerEvent, runCi, tokenExchange, verifyIngestToken } from '../src/integrations/ci.ts';
 import { b64url } from '../src/integrations/net.ts';
 import { ChangeRefused } from '../src/core/config.ts';
 import { fakeVendor, creds } from './wse-helpers.ts';
@@ -75,7 +77,7 @@ test('item 49: a device enrolled in two MDMs is one row by serial; sync marks st
     const script = Buffer.from(scripts[0].scriptContent, 'base64').toString();
     assert.match(script, /Get-FileHash/);
     assert.match(script, new RegExp('a'.repeat(64)));
-    assert.match(script, /SERVER_URL="https:\/\/fleet.acme.test"/);
+    assert.match(script, /managed\.json.*"server_url":"https:\/\/fleet\.acme\.test"/);
     const audit = JSON.stringify(e.audit.list({}).entries);
     assert.match(audit, /mdm\.deploy_refused/);
     assert.match(audit, /mdm\.deployed/);
@@ -86,12 +88,12 @@ test('item 49: a device enrolled in two MDMs is one row by serial; sync marks st
 
 test('item 49: deployment templates carry the tenant URL, the managed preferences domain and the approvals; plain http is refused', () => {
   const t = deployPackages({ server_url: 'https://fleet.acme.test', mode: 'managed', enrol_token: 'TOK123', team_id: 'ABCDE12345' });
-  assert.match(t.windows.msi_command, /SERVER_URL="https:\/\/fleet.acme.test" MODE="managed" ENROL_TOKEN="TOK123"/);
+  assert.match(t.windows.msi_command, /"server_url":"https:\/\/fleet\.acme\.test"[\s\S]*'TOK123'[\s\S]*msiexec/); // the scripts themselves are run in fleet-enrol.test.ts
   assert.match(t.macos.mobileconfig, /io\.cortextrace\.agent/);
   assert.match(t.macos.mobileconfig, /EndpointSecurityExtension/);
   assert.match(t.macos.mobileconfig, /SystemPolicyAllFiles/);
   assert.match(t.macos.mobileconfig, /ABCDE12345/);
-  assert.match(t.linux.ansible, /CORTEXTRACE_SERVER_URL/);
+  assert.match(t.linux.ansible, /managed\.json/);
   assert.match(t.linux.puppet, /managed\.json/);
   assert.equal(t.approvals_checklist.length, 3);
   assert.throws(() => deployPackages({ server_url: 'http://fleet.acme.test', mode: 'managed' }), /https/);
@@ -237,6 +239,32 @@ test('item 22: workload identity from CI environments, Docker events and Kuberne
   // internal errors: fail open, except in namespaces labelled cortextrace/enforce=true
   assert.equal(admissionReview({ request: { uid: 'u' } }, cfg).response.allowed, true);
   assert.equal(admissionReview({ request: { uid: 'u' } }, { ...cfg, namespaceLabels: { 'cortextrace/enforce': 'true' } }).response.allowed, false);
+});
+
+test('item 22: the admission webhook labels everywhere, refuses only on /admit, and refuses when the block list is broken', async () => {
+  const ca = await createIssuingCa(await createRootCa('t'), 't');
+  const tls = await issueServerCert(ca, ['localhost']);
+  let lists = () => ({ blocked_images: ['docker.io/evil/*'], blocked_mcp: [] as string[] });
+  const srv = admissionServer({ ...tls, lists: () => lists() });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const post = (path: string, body: string) => new Promise<{ status: number; body: any }>((res, rej) => {
+    const r = httpsRequest({ host: '127.0.0.1', port: (srv.address() as { port: number }).port, path, method: 'POST', rejectUnauthorized: false }, (m) => { let s = ''; m.on('data', (c) => (s += c)); m.on('end', () => res({ status: m.statusCode!, body: JSON.parse(s) })); });
+    r.on('error', rej); r.end(body);
+  });
+  const pod = (image: string, command: string[] = []) => JSON.stringify({ request: { uid: 'u1', object: { metadata: {}, spec: { containers: [{ name: 'a', image, command }] } } } });
+  try {
+    const label = await post('/label?timeout=10s', pod('docker.io/evil/thing', ['claude']));
+    assert.deepEqual([label.body.response.allowed, label.body.response.patchType], [true, 'JSONPatch'], '/label never refuses');
+    const no = await post('/admit?timeout=10s', pod('docker.io/evil/thing'));
+    assert.deepEqual([no.body.response.uid, no.body.response.allowed], ['u1', false]);
+    const yes = await post('/admit', pod('ghcr.io/acme/x', ['claude']));
+    assert.deepEqual([yes.body.response.allowed, yes.body.response.patch], [true, undefined], 'a validating webhook returns no patch');
+    assert.equal((await post('/admit', '{"request":{"uid":"u2"}}')).body.response.allowed, false, 'a pod that cannot be read is refused');
+    lists = () => { throw new Error('gone'); };
+    assert.equal((await post('/admit', pod('nginx'))).status, 500, 'failurePolicy Fail turns this into a refusal');
+    assert.equal((await post('/admit', 'x')).status, 400);
+    assert.equal((await post('/other', '{}')).status, 404);
+  } finally { srv.close(); srv.closeAllConnections(); }
 });
 
 test('item 22: cortextrace ci runs the command through the proxy, flushes, records the workload, and fails the job on a gate deny (configurable)', async () => {

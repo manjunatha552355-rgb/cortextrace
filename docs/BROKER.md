@@ -46,6 +46,8 @@ Every 6 hours (and on **Scan now**) the engine scans the environment and the con
 
 Connector configs never hold credentials: they name one (`credential_ref`: `keychain:NAME`, `env:NAME`, or `kms:ID` for the fleet server). Credentials entered in Secrets > Vaults are write-only and stored with Electron `safeStorage` on desktop. A headless engine, and Linux with the `basic_text` backend, use a user-only file (0600 / explicit ACL on Windows) and the UI shows a warning.
 
+HashiCorp Vault logins through AppRole or Kubernetes are kept and reused; when Vault refuses one because it ended, the connector logs in again once and repeats the request.
+
 Every 5 minutes each vault is tested; the first failure of an outage raises a MEDIUM integration alert and shows a banner. Connectors back off exponentially, coalesce identical in-flight reads and time out, and a failing connector never blocks unrelated gate decisions.
 
 ### Least-privilege templates

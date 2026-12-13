@@ -115,14 +115,14 @@ test('navigation per role (item 58): analyst, developer and executive see differ
   for (const n of NAV) for (const o of n.ops) assert.ok(ops.has(o), o);
 });
 
-test('onboarding checklist: computed from server state, with unknown (no role), skipped and unavailable steps', () => {
-  const base = { signIns: 3, bindingSubjects: ['user:a', 'user:b', 'group:x'], enrolmentTokens: 2, devices: 5, devicesWithBundle: 4, policies: 2, policiesPromoted: 1, skipped: [] as string[] };
+test('onboarding checklist: computed from server state, with unknown (no role), and skipped steps', () => {
+  const base = { signIns: 3, bindingSubjects: ['user:a', 'user:b', 'group:x'], enrolmentTokens: 2, devices: 5, devicesWithBundle: 4, policies: 2, policiesPromoted: 1, siemOrChat: true, complianceReport: true, skipped: [] as string[] };
   const all = onboardingSteps(base);
-  assert.deepEqual(all.map((s) => s.state), ['done', 'done', 'done', 'done', 'done', 'done', 'unavailable', 'unavailable']);
-  assert.deepEqual(progress(all), { done: 6, total: 6 });
-  const fresh = onboardingSteps({ signIns: 0, bindingSubjects: ['user:a'], enrolmentTokens: 0, devices: 0, devicesWithBundle: 0, policies: 0, policiesPromoted: 0, skipped: ['team'] });
-  assert.deepEqual(fresh.map((s) => s.state), ['pending', 'skipped', 'pending', 'pending', 'pending', 'pending', 'unavailable', 'unavailable']);
-  assert.deepEqual(progress(fresh), { done: 1, total: 6 });
+  assert.deepEqual(all.map((s) => s.state), ['done', 'done', 'done', 'done', 'done', 'done', 'done', 'done']);
+  assert.deepEqual(progress(all), { done: 8, total: 8 });
+  const fresh = onboardingSteps({ signIns: 0, bindingSubjects: ['user:a'], enrolmentTokens: 0, devices: 0, devicesWithBundle: 0, policies: 0, policiesPromoted: 0, siemOrChat: false, complianceReport: false, skipped: ['team'] });
+  assert.deepEqual(fresh.map((s) => s.state), ['pending', 'skipped', 'pending', 'pending', 'pending', 'pending', 'pending', 'pending']);
+  assert.deepEqual(progress(fresh), { done: 1, total: 8 });
   const blind = onboardingSteps({ ...base, signIns: null, bindingSubjects: null, enrolmentTokens: null });
   assert.deepEqual(blind.filter((s) => s.state === 'unknown').map((s) => [s.id, s.needs]), [['idp', 'auditor'], ['team', 'admin'], ['deploy', 'admin']]);
 });

@@ -52,7 +52,7 @@ export function SettingsPage({ route, nav }: PageProps) {
   return (
     <div style={{ maxWidth: 980 }}>
       <div className="toolbar"><Segmented label={t('pg.settings.settings_section')} value={tab} onChange={(t) => nav('settings', { tab: t })} options={TABS} /></div>
-      {error && <div className="banner warn" style={{ margin: '0 0 12px' }}>Could not save: {error}</div>}
+      {error && <div className="banner warn" style={{ margin: '0 0 12px' }}>{t('pg.settings.could_not_save', { error: error })}</div>}
       {data.error && <div className="banner warn" style={{ margin: '0 0 12px' }}>{data.error}</div>}
       {tab === 'general' && (
         <Card title={t('pg.settings.general')}>
@@ -173,7 +173,7 @@ function SecurityTab({ data, update, nav }: { data: any; update: (p: unknown) =>
         <Row label={t('pg.settings.control_api')} desc={t('pg.settings.approving_acknowledging_and_changing_settings')}>
           <span className="dim">{t('pg.settings.desktop_app_only')}</span>
         </Row>
-        <Row label={t('pg.settings.tokens')} desc={t('pg.settings.rotated_on_every_launch')}><span className="dim" title={new Date(sec.token_issued_at).toISOString()}>Issued {fmtAgo(sec.token_issued_at)}</span></Row>
+        <Row label={t('pg.settings.tokens')} desc={t('pg.settings.rotated_on_every_launch')}><span className="dim" title={new Date(sec.token_issued_at).toISOString()}>{t('pg.settings.issued', { when: fmtAgo(sec.token_issued_at) })}</span></Row>
       </Card>
       <div style={{ height: 14 }} />
       <Card title={t('pg.settings.audit_log')} right={<button className="btn sm" onClick={() => nav('audit')}>{t('pg.settings.open_audit_log')}</button>}>
@@ -237,7 +237,7 @@ function IntegrationsTab({ data, update }: { data: any; update: (p: unknown) => 
       {confirm.dialog}
       <Card title={t('pg.settings.agent_integrations')} sub={t('pg.settings.hooks_and_opentelemetry_give_full')}>
         <div className="dim" style={{ fontSize: 12.5, marginBottom: 8 }}>
-          Enabling an integration edits that agent's own configuration file, after saving a backup next to it. Hooks call the local API with a write-only token and time out after 3 seconds; if Cortextrace is not running the agent continues normally. Restart the agent after changing integrations.
+          {t('pg.settings.integration_note')}
         </div>
         {msg && <div className="banner" style={{ margin: '0 0 10px' }}>{msg}</div>}
         {!data.api_port && <div className="banner warn" style={{ margin: '0 0 10px' }}>{t('pg.settings.the_local_api_is_not')}</div>}
@@ -338,7 +338,7 @@ export function Onboarding({ cfg, done }: { cfg: any; done: () => Promise<void> 
                   <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
                     {relevant.filter((i) => i.adapter_id === a.agent_type).map((i) => (
                       <button key={i.id} className={`btn sm ${i.installed ? '' : 'primary'}`} onClick={async () => { const reason = i.installed ? await confirm.ask({ title: t('confirm.integration_remove_title', { name: i.adapter }), impact: [t('confirm.integration_remove_impact')], typedConfirmation: 'REMOVE', reasonRequired: true, destructive: true, confirmLabel: t('confirm.remove') }) : undefined; if (reason === null) return; await mutate('integration.set', { adapter_id: i.adapter_id, integration_id: i.id, install: !i.installed, ...(reason ? { reason } : {}) }); await refetch(); }}>
-                        {i.installed ? `✓ ${i.kind === 'hooks' ? t('pg.settings.hooks') : t('pg.settings.telemetry')} connected` : `Connect ${i.kind === 'hooks' ? 'hooks' : 'telemetry'}`}
+                        {i.installed ? i.kind === 'hooks' ? t('pg.settings.hooks_on') : t('pg.settings.telemetry_on') : i.kind === 'hooks' ? t('pg.settings.hooks_connect') : t('pg.settings.telemetry_connect')}
                       </button>
                     ))}
                   </div>

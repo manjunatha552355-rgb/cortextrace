@@ -21,15 +21,15 @@ function StepDetail({ e, contentLevel, loadContent }: { e: ReplayEvent; contentL
   const p = e.payload as Record<string, any>;
   const rows: [string, unknown][] = [];
   switch (e.event_type) {
-    case 'command_execution': rows.push(['Command', p.command ?? e.summary], ['Exit code', p.exit_code], ['Working directory', p.cwd]); break;
-    case 'file_read': case 'file_modified': case 'file_created': case 'file_deleted': rows.push(['Path', p.path], ['Size', p.size != null ? `${p.size} bytes` : null]); break;
-    case 'network_connection_metadata': case 'egress_blocked': rows.push(['Destination', p.host ?? p.remote_ip], ['Port', p.port ?? p.remote_port], ['Method', p.method]); break;
-    case 'tool_call': case 'tool_result': case 'mcp_call': rows.push(['Tool', p.tool_name ?? p.mcp_tool], ['MCP server', p.mcp_server], ['Arguments (redacted)', p.arguments_summary ?? p.input_summary]); break;
-    case 'gate_decision': rows.push(['Decision', p.decision], ['Policy', p.policy_id ?? p.rule_ids], ['Target', p.target]); break;
-    case 'approval_requested': case 'approval_granted': case 'approval_denied': rows.push(['Approval', e.event_type.replace('approval_', '')], ['Approver', p.approver], ['Reason', p.reason]); break;
-    case 'redaction_applied': rows.push(['Redacted', p.kind ?? p.labels], ['Count', p.count]); break;
-    case 'security_detection': case 'policy_violation': rows.push(['Rule', p.rule_name ?? p.rule_id], ['Reason', p.reason], ['Recommended action', p.recommended_action]); break;
-    default: rows.push(['Summary', e.summary]);
+    case 'command_execution': rows.push([t('replay.f.command'), p.command ?? e.summary], [t('replay.f.exit'), p.exit_code], [t('replay.f.cwd'), p.cwd]); break;
+    case 'file_read': case 'file_modified': case 'file_created': case 'file_deleted': rows.push([t('replay.f.path'), p.path], [t('replay.f.size'), p.size != null ? t('replay.bytes', { n: p.size }) : null]); break;
+    case 'network_connection_metadata': case 'egress_blocked': rows.push([t('replay.f.dest'), p.host ?? p.remote_ip], [t('replay.f.port'), p.port ?? p.remote_port], [t('replay.f.method'), p.method]); break;
+    case 'tool_call': case 'tool_result': case 'mcp_call': rows.push([t('replay.f.tool'), p.tool_name ?? p.mcp_tool], [t('replay.f.mcp'), p.mcp_server], [t('replay.f.args'), p.arguments_summary ?? p.input_summary]); break;
+    case 'gate_decision': rows.push([t('replay.f.decision'), p.decision], [t('replay.f.policy'), p.policy_id ?? p.rule_ids], [t('replay.f.target'), p.target]); break;
+    case 'approval_requested': case 'approval_granted': case 'approval_denied': rows.push([t('replay.f.approval'), e.event_type.replace('approval_', '')], [t('replay.f.approver'), p.approver], [t('gate.reason'), p.reason]); break;
+    case 'redaction_applied': rows.push([t('replay.f.redacted'), p.kind ?? p.labels], [t('replay.f.count'), p.count]); break;
+    case 'security_detection': case 'policy_violation': rows.push([t('replay.f.rule'), p.rule_name ?? p.rule_id], [t('gate.reason'), p.reason], [t('replay.f.recommended'), p.recommended_action]); break;
+    default: rows.push([t('replay.f.summary'), e.summary]);
   }
   return (
     <div className="replay-detail">
@@ -54,7 +54,7 @@ export function ReplayPlayer({ events, contentLevel = 'metadata', loadContent, o
     return () => clearInterval(h);
   }, [playing, speed, evs.length]);
   useEffect(() => { document.querySelector(`[data-step="${i}"]`)?.scrollIntoView({ block: 'nearest' }); }, [i]);
-  if (!evs.length) return <div className="state" role="status"><p className="state-title">No events recorded for this session.</p></div>;
+  if (!evs.length) return <div className="state" role="status"><p className="state-title">{t('replay.empty')}</p></div>;
   const cur = evs[Math.min(i, evs.length - 1)]!;
   const next = (pred: (e: ReplayEvent) => boolean) => { const j = evs.findIndex((e, k) => k > i && pred(e)); if (j >= 0) setI(j); };
   const dets = evs.map((e, k) => (isDetection(e) ? k : -1)).filter((k) => k >= 0);
@@ -66,20 +66,20 @@ export function ReplayPlayer({ events, contentLevel = 'metadata', loadContent, o
         <button className="btn sm" onClick={() => next(isTool)}>{t('replay.next_tool')}</button>
         <button className="btn sm" disabled={!dets.length} onClick={() => next(isDetection)}>{t('replay.next_detection')}</button>
         <div className="scrubber">
-          <input type="range" min={0} max={evs.length - 1} value={i} aria-label="Replay position" aria-valuetext={`Step ${i + 1} of ${evs.length}, ${cur.event_type.replace(/_/g, ' ')}`} onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
-          <div className="scrub-marks" aria-hidden="true">{dets.map((k) => <span key={k} style={{ left: `${(k / Math.max(1, evs.length - 1)) * 100}%` }} title="Detection" />)}</div>
+          <input type="range" min={0} max={evs.length - 1} value={i} aria-label={t('replay.position')} aria-valuetext={t('replay.step_of', { n: i + 1, total: evs.length, type: cur.event_type.replace(/_/g, ' ') })} onChange={(e) => { setPlaying(false); setI(Number(e.target.value)); }} />
+          <div className="scrub-marks" aria-hidden="true">{dets.map((k) => <span key={k} style={{ left: `${(k / Math.max(1, evs.length - 1)) * 100}%` }} title={t('replay.detection')} />)}</div>
         </div>
         <span className="muted num">{i + 1} / {evs.length}</span>
       </div>
       <div className="replay-grid">
-        <ol className="replay-steps" aria-label="Steps">
+        <ol className="replay-steps" aria-label={t('replay.steps')}>
           {steps.map((s, k) => s.kind === 'gap'
             ? <li key={`g${k}`} className="replay-gap" role="note">{t('replay.gap', { time: waitTime(s.ms) })}</li>
             : <li key={s.e.event_id} data-step={s.index}><button className={`replay-step ${s.index === i ? 'on' : ''} ${isDetection(s.e) ? 'det' : ''}`} aria-current={s.index === i ? 'step' : undefined} onClick={() => { setPlaying(false); setI(s.index); }}>
               <span className="mono muted">{new Date(s.e.timestamp).toLocaleTimeString()}</span> {s.e.event_type.replace(/_/g, ' ')} <span className="ellipsis dim">{s.e.summary}</span></button></li>)}
         </ol>
         <StepDetail e={cur} contentLevel={contentLevel} loadContent={loadContent} />
-        <div className="replay-mini"><AttackChainView events={evs.slice(0, i + 1)} mini height={300} onOpenEvent={onOpenEvent} title="Attack chain so far" /></div>
+        <div className="replay-mini"><AttackChainView events={evs.slice(0, i + 1)} mini height={300} onOpenEvent={onOpenEvent} title={t('replay.chain')} /></div>
       </div>
     </div>
   );

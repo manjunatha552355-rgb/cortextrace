@@ -71,7 +71,7 @@ export function ThreatsPage({ nav, from, route }: PageProps) {
               <div className="card" key={inc.id} style={{ marginBottom: 10 }}>
                 <div className="card-h">
                   <SevBadge s={inc.top.severity} />
-                  <h2>{inc.top.title}{inc.alerts.length > 1 && <span className="muted"> + {inc.alerts.length - 1} related</span>}</h2>
+                  <h2>{inc.top.title}{inc.alerts.length > 1 && <span className="muted"> {t('pg.threats.related', { n: inc.alerts.length - 1 })}</span>}</h2>
                   <span className="sub">{fmtAgo(inc.last)}</span>
                   <div className="right">
                     <AgentChip type={inc.top.agent_type} />
@@ -191,7 +191,7 @@ export function PoliciesPage(_: PageProps) {
     <div className="grid" style={{ gap: 14 }}>
       <Card title={t('pg.threats.policies')} sub={t('pg.threats.your_rules_for_what_should')} right={<button className="btn primary sm" onClick={() => setEditing({ index: null, text: JSON.stringify(EMPTY_POLICY, null, 2) })}>{t('pg.threats.new_policy')}</button>}>
         <div className="dim" style={{ marginBottom: 10, fontSize: 12.5 }}>
-          <strong>{t('pg.threats.observe')}</strong> {t('pg.threats.records_matches_without_alerting')} <strong>{t('pg.threats.alert')}</strong> {t('pg.threats.raises_a_confirmed_policy_violation')} <strong>{t('pg.threats.require_approval')}</strong> additionally asks the agent to get human approval before acting; this works where the runtime supports blocking hooks (Claude Code PreToolUse, Codex, Cursor before-hooks). Elsewhere it behaves like Alert.
+          <strong>{t('pg.threats.observe')}</strong> {t('pg.threats.records_matches_without_alerting')} <strong>{t('pg.threats.alert')}</strong> {t('pg.threats.raises_a_confirmed_policy_violation')} <strong>{t('pg.threats.require_approval')}</strong> {t('pg.threats.approval_note')}
         </div>
         {policies.length === 0 ? <Empty title={t('pg.threats.no_policies')}><p><button className="btn sm primary" onClick={() => setEditing({ index: null, text: JSON.stringify(EMPTY_POLICY, null, 2) })}>{t('cta.new_policy')}</button></p></Empty> : (
           <table className="table">
@@ -199,7 +199,7 @@ export function PoliciesPage(_: PageProps) {
             <tbody>
               {policies.map((p, i) => (
                 <tr key={p.id}>
-                  <td><Switch checked={p.enabled} label={`Enable ${p.name}`} onChange={(v) => void save(policies.map((x, j) => (j === i ? { ...x, enabled: v } : x)))} /></td>
+                  <td><Switch checked={p.enabled} label={t('pg.threats.enable', { name: p.name })} onChange={(v) => void save(policies.map((x, j) => (j === i ? { ...x, enabled: v } : x)))} /></td>
                   <td><div>{p.name}</div><div className="muted" style={{ fontSize: 12 }}>{p.description}</div></td>
                   <td>
                     <select className="input" value={p.mode} aria-label={t('pg.threats.mode')} onChange={(e) => void save(policies.map((x, j) => (j === i ? { ...x, mode: e.target.value } : x)))}>
@@ -224,7 +224,7 @@ export function PoliciesPage(_: PageProps) {
           <tbody>
             {rules.rules.filter((r: any) => !q || r.name.toLowerCase().includes(q) || r.id.includes(q) || r.description.toLowerCase().includes(q)).map((r: any) => (
               <tr key={r.id}>
-                <td><Switch checked={!disabled.includes(r.id)} label={`Enable ${r.name}`} onChange={() => void toggleRule(r.id)} /></td>
+                <td><Switch checked={!disabled.includes(r.id)} label={t('pg.threats.enable', { name: r.name })} onChange={() => void toggleRule(r.id)} /></td>
                 <td><div>{r.name}</div><div className="muted" style={{ fontSize: 12 }}>{r.description}</div><div className="mono muted" style={{ fontSize: 11 }}>{r.id}{r.references?.length ? ` · ${r.references.join(', ')}` : ''}</div></td>
                 <td><SevBadge s={r.severity} /></td>
                 <td className="dim">{DIM_LABEL[r.dimension]}</td>
@@ -238,7 +238,7 @@ export function PoliciesPage(_: PageProps) {
       {editing && (
         <Drawer title={editing.index == null ? t('pg.threats.new_policy_2') : t('pg.threats.edit_policy')} onClose={() => setEditing(null)} actions={<button className="btn primary sm" onClick={() => void commit()}>{t('pg.threats.save')}</button>}>
           <div className="dim" style={{ fontSize: 12.5, marginBottom: 8 }}>
-            Condition fields use dotted paths into the event (for example <span className="mono">{t('pg.threats.payload_command')}</span>, <span className="mono">{t('pg.threats.payload_path')}</span>, <span className="mono">{t('pg.threats.payload_host')}</span>, <span className="mono">{t('pg.threats.payload_mcp_server')}</span>, <span className="mono">{t('pg.threats.agent_type')}</span>, <span className="mono">{t('pg.threats.workspace')}</span>). Operators: equals, contains, matches (regex), glob, in, not_in, gt, lt, exists. All conditions must match.
+            {t('pg.threats.fields_note')} <span className="mono">{t('pg.threats.payload_command')}</span>, <span className="mono">{t('pg.threats.payload_path')}</span>, <span className="mono">{t('pg.threats.payload_host')}</span>, <span className="mono">{t('pg.threats.payload_mcp_server')}</span>, <span className="mono">{t('pg.threats.agent_type')}</span>, <span className="mono">{t('pg.threats.workspace')}</span>{t('pg.threats.operators')}
           </div>
           <textarea className="input" style={{ width: '100%', minHeight: 420 }} value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value, error: undefined })} spellCheck={false} aria-label={t('pg.threats.policy_json')} />
           {editing.error && <div className="banner warn" style={{ margin: '8px 0 0' }}>{editing.error}</div>}

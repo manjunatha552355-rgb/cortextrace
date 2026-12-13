@@ -159,6 +159,7 @@ async function ownerRun() {
   check('column header sorts (aria-sort set)', await waitFor(wc, `document.querySelector('th[aria-sort=ascending]')`));
   await js(wc, `document.querySelector('.datalist tbody .link-btn').click()`);
   check('row opens the three-line event drawer', await waitFor(wc, `document.querySelector('.drawer') && /What happened/.test(document.querySelector('.drawer').innerText) && /Why it is risky/.test(document.querySelector('.drawer').innerText) && /What to do next/.test(document.querySelector('.drawer').innerText)`));
+  check('the drawer holds the keyboard focus and lies above its scrim', await js(wc, `(() => { const d = document.querySelector('.drawer'), r = __t.btn('Close', d).getBoundingClientRect(); return d.contains(document.activeElement) && d.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`));
   await audit(run, wc, '/events?id=' + plan.firstEventId, 'What happened', 'event-drawer');
 
   // item 53: the filters are the page URL. A deep link restores them all, typing rewrites the URL (replaceState, no history entry), and a reload keeps them.

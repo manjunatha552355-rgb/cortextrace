@@ -46,14 +46,17 @@ export class Tenancy {
 
   async create(db: Db, t: { name: string; region: string; parent_tenant_id: string | null; quotas: Record<string, number> }, by: string, tenantId = randomId('t_')) {
     const now = Date.now();
-    await db.tx('', (q) => q('SELECT ct_create_tenant($1, $2, $3, $4, $5, $6)', [tenantId, t.name, t.region, t.parent_tenant_id, t.quotas, now]));
-    await db.tx(tenantId, async (q) => {
-      const dek = randomBytes(32);
-      await q('INSERT INTO tenant_keys (dek_sealed, created_at) VALUES ($1, $2)', [seal(this.kek, dek, `dek:${tenantId}`), now]);
-      await this.rotateSigningKey(q, tenantId, dek);
-      const store = pgConfigStore(q, tenantId);
-      await store.updateSettings(MANAGED_DEFAULTS, { actor: { type: 'system', id: 'fleet', role: null, via: 'tenant.create' } });
-      await store.appendAudit({ actor: { type: 'user', id: by, role: 'owner', via: 'fleet' }, action: 'tenant.created', category: 'identity', target: tenantId, subject: tenantId, after: { name: t.name, region: t.region, parent: t.parent_tenant_id }, tenant_id: tenantId });
+    // one transaction: a tenant without its keys could never be used or created again
+    await db.tx('', async (sys) => {
+      await sys('SELECT ct_create_tenant($1, $2, $3, $4, $5, $6)', [tenantId, t.name, t.region, t.parent_tenant_id, t.quotas, now]);
+      await db.tx(tenantId, async (q) => {
+        const dek = randomBytes(32);
+        await q('INSERT INTO tenant_keys (dek_sealed, created_at) VALUES ($1, $2)', [seal(this.kek, dek, `dek:${tenantId}`), now]);
+        await this.rotateSigningKey(q, tenantId, dek);
+        const store = pgConfigStore(q, tenantId);
+        await store.updateSettings(MANAGED_DEFAULTS, { actor: { type: 'system', id: 'fleet', role: null, via: 'tenant.create' } });
+        await store.appendAudit({ actor: { type: 'user', id: by, role: 'owner', via: 'fleet' }, action: 'tenant.created', category: 'identity', target: tenantId, subject: tenantId, after: { name: t.name, region: t.region, parent: t.parent_tenant_id }, tenant_id: tenantId });
+      });
     });
     return tenantId;
   }

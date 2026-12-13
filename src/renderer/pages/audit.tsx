@@ -25,7 +25,7 @@ export function VerifyBadge({ v }: { v: VerifyResult | null }) {
   return (
     <span className="verify-badge fail" role="alert" title={exact}>
       <span className="sym" aria-hidden="true">✕</span>
-      Verification failed{v.first_bad_seq != null ? ` at entry ${v.first_bad_seq}` : ''} · CRITICAL
+      {v.first_bad_seq != null ? t('pg.audit.failed_at', { seq: v.first_bad_seq }) : t('pg.audit.failed')}
     </span>
   );
 }
@@ -74,7 +74,7 @@ export function AuditPage({ route, nav }: PageProps) {
         <VerifyBadge v={verify} />
         <button className="btn sm" onClick={() => void runVerify()} disabled={busy === 'verify'}>{busy === 'verify' ? t('pg.audit.verifying') : t('pg.audit.verify_now')}</button>
         <span className="dim" style={{ fontSize: 12 }}>
-          {remote ? `Remote anchors: ${remote.status ? `${remote.status.status} ${fmtAgo(remote.status.at)}` : 'not sent yet'}` : t('pg.audit.remote_anchors_off_tamper_evident')}
+          {remote ? t('pg.audit.remote', { state: remote.status ? `${remote.status.status} ${fmtAgo(remote.status.at)}` : t('pg.audit.not_sent') }) : t('pg.audit.remote_anchors_off_tamper_evident')}
           {' '}<button className="btn ghost sm" onClick={() => nav('settings', { tab: 'security' })}>{t('pg.audit.security_settings')}</button>
         </span>
         <div className="grow" />
@@ -124,10 +124,10 @@ export function AuditPage({ route, nav }: PageProps) {
         {cursor != null && <div style={{ padding: 10, textAlign: 'center' }}><button className="btn sm" onClick={() => void more()}>{t('pg.audit.load_older_entries')}</button></div>}
       </Card>
       {selected && (
-        <Drawer title={`Audit entry ${selected.seq}`} onClose={() => setSelected(null)}>
+        <Drawer title={t('pg.audit.entry', { seq: selected.seq })} onClose={() => setSelected(null)}>
           <dl className="kv">
             <dt>{t('pg.audit.time')}</dt><dd>{new Date(selected.ts).toLocaleString()} <span className="dim">({new Date(selected.ts).toISOString()} UTC)</span></dd>
-            <dt>{t('pg.audit.actor')}</dt><dd>{selected.actor.id} <span className="dim">({selected.actor.type}{selected.actor.role ? `, ${selected.actor.role}` : ''}, via {selected.actor.via})</span></dd>
+            <dt>{t('pg.audit.actor')}</dt><dd>{selected.actor.id} <span className="dim">({selected.actor.type}{selected.actor.role ? `, ${selected.actor.role}` : ''}, {t('pg.audit.via', { via: selected.actor.via })})</span></dd>
             <dt>{t('pg.audit.action')}</dt><dd className="mono">{selected.action}</dd>
             <dt>{t('pg.audit.category')}</dt><dd>{CATEGORY_LABEL[selected.category] ?? selected.category}</dd>
             <dt>{t('pg.audit.target')}</dt><dd>{selected.target}</dd>

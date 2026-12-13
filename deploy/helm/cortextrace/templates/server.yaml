@@ -31,14 +31,18 @@ spec:
     matchLabels:
       {{- include "cortextrace.selector" . | nindent 6 }}
   strategy:
+    {{- if and .Values.server.persistence.enabled (ne .Values.server.persistence.accessMode "ReadWriteMany") }}
+    type: Recreate # the volume belongs to one node at a time: a second pod on another node would wait for it forever
+    {{- else }}
     type: RollingUpdate
     rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+    {{- end }}
   template:
     metadata:
       labels:
         {{- include "cortextrace.selector" . | nindent 8 }}
       annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/server.yaml") . | sha256sum | trunc 16 | quote }}
+        checksum/config: {{ .Values.server | toJson | sha256sum | trunc 16 | quote }}
     spec:
       serviceAccountName: {{ include "cortextrace.name" . }}
       automountServiceAccountToken: false
@@ -134,7 +138,7 @@ spec:
   storageClassName: {{ .Values.server.persistence.storageClassName | quote }}
   {{- end }}
 {{- end }}
-{{- if .Values.podDisruptionBudget.enabled }}
+{{- if and .Values.podDisruptionBudget.enabled (gt (int .Values.server.replicaCount) 1) }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

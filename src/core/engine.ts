@@ -11,7 +11,7 @@ import { ComplianceService } from '../compliance/service.ts';
 import { MarketplaceService } from '../marketplace/service.ts';
 import { PolicyStore } from '../gate/policy-store.ts';
 import { killTree } from '../gate/kill.ts';
-import { startFleetLink, fleetDir } from '../fleet/link.ts';
+import { startFleetLink, fleetDir, enrolDevice, type EnrolRequest } from '../fleet/link.ts';
 import { IntegrityMonitor, verifyManifest, type IntegrityResult } from '../fleet/integrity.ts';
 import { heartbeat, readRestarts } from '../fleet/watchdog.ts';
 import { createPublicKey } from 'node:crypto';
@@ -48,7 +48,7 @@ import { AlertManager } from '../detection/alerts.ts';
 import { DEFAULT_POLICIES, evaluatePolicies } from '../detection/policy.ts';
 import type { AlertRow } from '../storage/db.ts';
 import { buildReport, incidentStats, resolveBranding } from '../renderer/ui/report.ts';
-import { localPostureFactors, localPostureInput, scorePosture } from '../renderer/ui/posture.ts';
+import { localPostureFactors, localPostureInput, recordSnapshot, scorePosture, type Posture, type PostureSnapshot } from '../renderer/ui/posture.ts';
 import { dueSchedules, deliverReport, periodDays, readState, writeState, lastSlot } from './report-schedule.ts';
 import { Supervisor, type AgentHint, type Collector } from '../collectors/supervisor.ts';
 import { createOsProbe, type OsProbe } from '../collectors/os.ts';
@@ -173,6 +173,8 @@ export interface StreamBatch {
 }
 
 const FALLBACK_NAMES: Record<string, string> = { 'llm-client': 'Unidentified LLM client', unknown: 'Unknown agent' };
+
+const dayOf = (ts: number) => new Date(ts).toISOString().slice(0, 10);
 
 export class Engine extends EventEmitter {
   readonly config: ConfigStore;
@@ -469,6 +471,8 @@ export class Engine extends EventEmitter {
     every(30_000, () => this.recomputeAgentRisk());
     this.supply.start(every);
     this.fleetLink = startFleetLink(this, { dir: fleetDir(this.opts.dataDir), version: VERSION });
+    void this.managedEnrol();
+    every(60_000, () => void this.managedEnrol());
     this.startIntegrity();
     this.connectors.start();
     this.refreshSensor();
@@ -508,6 +512,35 @@ export class Engine extends EventEmitter {
   /** true from the start of stop(): work deferred from engine events must check it before touching the store */
   stopped = false;
   fleetLink: ReturnType<typeof startFleetLink> = null;
+
+  /** Joins a fleet while running (items 17, 49) and starts the link. A device belongs to one fleet: leaving one is a separate, deliberate step. */
+  async enrol(o: EnrolRequest, ctx: ChangeContext): Promise<{ device_id: string; tenant_id: string }> {
+    if (this.fleetLink) throw new Error('this computer is already connected to a fleet server');
+    const set = (this.config.managed as { fleet?: { server_url?: string } }).fleet?.server_url;
+    if (set && set !== o.server_url) throw new Error('managed_setting_locked: the fleet server is set by your organisation');
+    const c = await enrolDevice(this.opts.dataDir, o, VERSION);
+    if (this.stopped) return c.state;
+    this.config.update({ fleet: { server_url: o.server_url } }, ctx);
+    this.fleetLink = startFleetLink(this, { dir: fleetDir(this.opts.dataDir), version: VERSION });
+    this.refreshSensor();
+    this.log.info('fleet', 'enrolled', { device_id: c.state.device_id, server: o.server_url });
+    return { device_id: c.state.device_id, tenant_id: c.state.tenant_id };
+  }
+
+  private enrolling = false;
+  /** Item 49: device management left a server address and a token file. Tried again every minute until the server answers. */
+  private async managedEnrol() {
+    const f = this.cfg().fleet;
+    if (this.fleetLink || this.enrolling || this.stopped || !f.server_url || !f.enrolment_token_file || !existsSync(f.enrolment_token_file)) return;
+    this.enrolling = true;
+    try {
+      const token = readFileSync(f.enrolment_token_file, 'utf8').trim();
+      if (!token) return;
+      await this.enrol({ server_url: f.server_url, token, ...(f.ca_sha256 ? { ca_sha256: f.ca_sha256 } : {}) }, { actor: { type: 'system', id: 'mdm', role: null, via: 'managed.json' }, reason: 'enrolled by device management' });
+      // the folder belongs to the administrator: when the file cannot be deleted it is emptied
+      try { rmSync(f.enrolment_token_file); } catch { try { writeFileSync(f.enrolment_token_file, ''); } catch (e) { this.log.warn('fleet', 'the used enrolment token could not be removed', { error: (e as Error).message }); } }
+    } catch (e) { if (!this.stopped) this.log.warn('fleet', 'enrolment failed, next try in a minute', { error: (e as Error).message }); } finally { this.enrolling = false; }
+  }
   selfIntegrity: IntegrityMonitor | null = null;
 
   /**
@@ -1357,16 +1390,28 @@ export class Engine extends EventEmitter {
     if (status === 'acknowledged') this.connectors.notify.onAlertAcknowledged(before);
   }
 
-  /** Executive report input from this device's data (same sources as the Reports screen; no posture history on the engine side). */
-  reportInput(type: ReportSchedule['type'], now: number) {
-    const from = now - periodDays(type) * 86400_000;
-    const posture = scorePosture(localPostureFactors(localPostureInput({
+  private posture(now: number): Posture {
+    return scorePosture(localPostureFactors(localPostureInput({
       alerts: this.store.listAlerts({ status: 'open', from: now - 90 * 86400_000, limit: 2000 }), suppressed: this.store.listAlerts({ status: 'suppressed', from: now - 30 * 86400_000, limit: 2000 }),
       pending: this.gate.pending(), agents: this.store.listAgents(), sys: this.systemHealth(), cfg: { config: this.cfg() }, integ: this.integrations(),
     })), now);
+  }
+
+  postureHistory(): PostureSnapshot[] { try { return JSON.parse(this.audit.kvGet('posture.history') ?? '[]') as PostureSnapshot[]; } catch { return []; } }
+  /** One score a day for 90 days, so a scheduled report can say whether things got better (item 61). */
+  recordPosture(now = Date.now()) {
+    const h = this.postureHistory();
+    if (h.length && dayOf(h.at(-1)!.at) === dayOf(now)) return;
+    this.audit.kvSet('posture.history', JSON.stringify(recordSnapshot(h, this.posture(now).score, now)));
+  }
+
+  /** Executive report input from this device's data (same sources as the Reports screen). */
+  reportInput(type: ReportSchedule['type'], now: number) {
+    const from = now - periodDays(type) * 86400_000;
+    const posture = this.posture(now);
     const agents = this.store.listAgents();
     return {
-      type, period: { from, to: now }, generated_at: now, posture, posture_trend: [], scope: 'This device',
+      type, period: { from, to: now }, generated_at: now, posture, posture_trend: this.postureHistory().filter((h) => h.at >= from && dayOf(h.at) < dayOf(now)), scope: 'This device',
       incidents: incidentStats(this.store.listAlerts({ from, limit: 2000 })),
       adoption: { agents: agents.length, sessions: this.overview(from, now + 1000).kpis.sessions, users: null as number | null },
       shadow_ai: agents.filter((a: any) => a.trust !== 'trusted').length,
@@ -1376,6 +1421,7 @@ export class Engine extends EventEmitter {
 
   /** Runs every due report schedule (config reports.schedules). Each delivery, and each failure, is audited; one bad folder never stops the others. */
   runReportSchedules(now = Date.now()) {
+    this.recordPosture(now);
     const stateFile = join(this.opts.dataDir, 'report-schedules.json');
     const state = readState(stateFile);
     const { due, seen } = dueSchedules(this.cfg().reports.schedules, state, now);

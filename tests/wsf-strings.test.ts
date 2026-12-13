@@ -79,3 +79,13 @@ for (const p of OWNED_PAGES) {
     assert.deepEqual(bad, [], `move these to src/renderer/ui/strings-pages.ts (or strings.ts): ${bad.join(' | ')}`);
   });
 }
+
+// The frame around the pages and the shared components follow the same rule. Names of keys are not copy, and neither is a parameter list.
+const KEY_OR_CODE = /literal '(Arrow\w+|Home|End|Ctrl\/⌘)'|text "(Ctrl K|\(p: \w+)"/;
+const SHARED = ['App', 'ui', 'charts', 'ui/replay', 'ui/inbox', 'ui/components', 'ui/chain-view', 'ui/screens'];
+for (const p of SHARED) {
+  test(`shared ${p}.tsx has no inline user-visible English`, () => {
+    const bad = inlineLiterals(readFileSync(join(PAGES, '..', `${p}.tsx`), 'utf8')).filter((b) => !KEY_OR_CODE.test(b));
+    assert.deepEqual(bad, [], `move these to src/renderer/ui/strings-pages.ts (or strings.ts): ${bad.join(' | ')}`);
+  });
+}

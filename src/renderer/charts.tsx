@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { fmtNum } from './lib.ts';
+import { t } from './ui/strings.ts';
 
 function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
@@ -66,7 +67,7 @@ export function StackedColumns({ data, from, to, bucketMs, height = 190, color, 
 
   return (
     <div className="chart" ref={ref}>
-      <svg width={width} height={height} role="img" aria-label="Activity over time"
+      <svg width={width} height={height} role="img" aria-label={t('chart.over_time')}
         onMouseLeave={() => setHover(null)}
         onMouseMove={(e) => {
           const x = e.clientX - e.currentTarget.getBoundingClientRect().left - padL;
@@ -132,7 +133,7 @@ function roundedTop(x: number, y: number, w: number, h: number, r: number) {
 }
 
 export function BarList({ items, onClick, render, color }: { items: { key: string; n: number; extra?: ReactNode }[]; onClick?: (key: string) => void; render?: (key: string) => ReactNode; color?: (key: string) => string }) {
-  if (!items.length) return <div className="muted" style={{ padding: '8px 8px' }}>No data in range</div>;
+  if (!items.length) return <div className="muted" style={{ padding: '8px 8px' }}>{t('chart.empty')}</div>;
   const max = Math.max(...items.map((i) => i.n));
   return (
     <div className="barlist">
@@ -164,7 +165,7 @@ export function Heatmap({ cells, rows, cols, rowLabel, colLabel, valueLabel = 'e
   const steps = ['#cde2fb', '#9ec5f4', '#6da7ec', '#3987e5', '#256abf', '#184f95', '#0d366b'];
   return (
     <div className="chart" ref={ref}>
-      <svg width={width} height={padT + rows * ch + 4} role="img" aria-label="Activity heatmap" onMouseLeave={() => setHover(null)}>
+      <svg width={width} height={padT + rows * ch + 4} role="img" aria-label={t('chart.heatmap')} onMouseLeave={() => setHover(null)}>
         {Array.from({ length: cols }, (_, c) => c % 3 === 0 && <text key={c} className="axis-label" x={padL + c * cw + cw / 2} y={11} textAnchor="middle">{colLabel(c)}</text>)}
         {Array.from({ length: rows }, (_, r) => (
           <g key={r}>
@@ -191,7 +192,7 @@ export function Heatmap({ cells, rows, cols, rowLabel, colLabel, valueLabel = 'e
 export function Histogram({ values, bins = 12, height = 150, fmt = String, color = 'var(--s1)' }: { values: number[]; bins?: number; height?: number; fmt?: (v: number) => string; color?: string }) {
   const [ref, width] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
-  if (!values.length) return <div className="muted">No data in range</div>;
+  if (!values.length) return <div className="muted">{t('chart.empty')}</div>;
   // log-spaced bins: durations span ms to hours
   const lo = Math.max(1, Math.min(...values));
   const hi = Math.max(lo * 2, Math.max(...values));
@@ -204,7 +205,7 @@ export function Histogram({ values, bins = 12, height = 150, fmt = String, color
   const plotH = height - padB - 4;
   return (
     <div className="chart" ref={ref}>
-      <svg width={width} height={height} role="img" aria-label="Distribution" onMouseLeave={() => setHover(null)}>
+      <svg width={width} height={height} role="img" aria-label={t('chart.distribution')} onMouseLeave={() => setHover(null)}>
         <line className="gridline" x1={padL} x2={width} y1={4} y2={4} />
         <text className="axis-label" x={padL - 5} y={8} textAnchor="end">{maxY}</text>
         {counts.map((c, i) => {
@@ -220,7 +221,7 @@ export function Histogram({ values, bins = 12, height = 150, fmt = String, color
       {hover != null && (
         <div className="tooltip" style={{ left: Math.min(width - 160, padL + hover * colW + colW), top: 0 }}>
           <div className="t-title">{fmt(edges[hover]!)} – {fmt(edges[hover + 1]!)}</div>
-          <div className="t-row">sessions<span className="v">{counts[hover]}</span></div>
+          <div className="t-row">{t('chart.sessions')}<span className="v">{counts[hover]}</span></div>
         </div>
       )}
     </div>

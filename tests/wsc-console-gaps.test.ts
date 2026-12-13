@@ -68,6 +68,27 @@ test('summary: counts silent devices, pending approvals and event severities for
   } finally { await fx.close(); }
 });
 
+test('onboarding: the SIEM and compliance steps follow the audit chains the devices ship', async () => {
+  const fx = await fixture();
+  try {
+    const a = fx.tenants.a;
+    const analyst = await fx.user(a, ['analyst']);
+    const d = await fx.device(a), state = async (t = analyst.token) => (await fx.api('GET', '/v2/onboarding', { token: t })).body;
+    let seq = 0;
+    const shipped = (action: string, target: string) => fx.db.tx(a, (q) => q('INSERT INTO device_audit (device_id, seq, ts, entry, hash, received_at) VALUES ($1,$2,$3,$4,$5,$3)', [d.device_id, ++seq, fx.clock.now, { action, target }, `h${seq}`]));
+    assert.deepEqual(await state(), { siem_or_chat: false, compliance_report: false });
+    await shipped('export.destination_created', 'splunk');
+    await shipped('compliance.pack_generated', 'pack-1');
+    assert.deepEqual(await state(), { siem_or_chat: true, compliance_report: true });
+    await shipped('export.destination_removed', 'splunk');
+    assert.deepEqual(await state(), { siem_or_chat: false, compliance_report: true }, 'a removed destination no longer counts');
+    await shipped('channel.created', 'slack:ops');
+    assert.equal((await state()).siem_or_chat, true);
+    assert.deepEqual(await state((await fx.user(fx.tenants.b, ['analyst'])).token), { siem_or_chat: false, compliance_report: false }, 'tenant scoped');
+    assert.equal((await fx.api('GET', '/v2/onboarding', { token: (await fx.user(a, ['developer'])).token })).status, 403);
+  } finally { await fx.close(); }
+});
+
 // ---------- WSC-28: live feed ----------
 const open = (fx: Fixture, token: string | null, qs = '') => fx.srv.app.handle({ method: 'GET', url: `/v2/stream${qs}`, headers: token ? { authorization: `Bearer ${token}` } : {}, body: Buffer.alloc(0), client_cert_fingerprint: null, client_cert_authorized: false, remote: '127.0.0.1' });
 function listen(r: Awaited<ReturnType<typeof open>>) {

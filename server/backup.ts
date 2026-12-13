@@ -1,14 +1,13 @@
 // Server-side backup of the tenant's audit chain and governance records, and the restore drill that proves it (item 81).
 // A backup is the tenant's audit_log, consents, escalations, legal holds and backup runs as NDJSON, gzipped and sealed with the
 // tenant data key, written to the object store (the WORM target in a deployment) with a manifest of row counts and the audit head.
-// The drill restores the latest backup into an isolated in-process database (PGlite: a real Postgres in WASM, with this server's
-// own migrations and row-level security), verifies the audit chain and the row counts against the manifest, records the result and
-// never touches the live database. Postgres WAL archiving and object-lock replication of the hosting infrastructure are not
+// The drill restores the latest backup into temporary tables with the live structure, verifies the audit chain and the row counts
+// against the manifest, records the result and never touches the live rows. Postgres WAL archiving and object-lock replication of the hosting infrastructure are not
 // done here; they are deployment tooling (docs/V2_MANUAL_CHECKS.md).
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { BlobStore } from '../src/contracts/storage.ts';
 import { randomId } from './crypto.ts';
-import { Db, pgliteDriver, type Q } from './db.ts';
+import type { Db, Q } from './db.ts';
 import { verifyChain } from './routes/audit-approvals.ts';
 import { pgConfigStore } from './storage/pg-config-store.ts';
 import type { Tenancy } from './tenancy.ts';
@@ -74,33 +73,30 @@ export async function restoreDrill(o: { db: Db; tenancy: Tenancy; blobs: BlobSto
     const [head, ...rest] = gunzipSync(plain).toString('utf8').split('\n').filter(Boolean);
     const manifest = JSON.parse(head!) as Manifest;
     if (manifest.t !== 'manifest' || manifest.tenant_id !== o.tenantId) throw new Error('the backup does not belong to this tenant');
-    // an isolated database: nothing it does can reach the live one
-    let PGlite: any;
-    try { PGlite = (await import('@electric-sql/pglite')).PGlite; } catch { throw new Error('the restore drill needs @electric-sql/pglite, which is not installed on this server'); }
-    const pg = new PGlite({ parsers: { 20: Number } });
-    const iso = new Db(pgliteDriver(pg));
-    try {
-      await iso.migrate();
-      await iso.tx(o.tenantId, async (q: Q) => {
+    // Temporary copies of the tables, seen by this transaction only, hide the live ones (pg_temp is searched first); the
+    // rollback drops them whether the drill passed or not. A second Postgres in this process would need 1 GB for a moment.
+    const verified = await o.db.tx(o.tenantId, async (q: Q) => {
+      await q('SAVEPOINT restore_drill');
+      try {
+        for (const t of BACKUP_TABLES) await q(`CREATE TEMP TABLE ${t} (LIKE public.${t} INCLUDING ALL)`);
         for (const line of rest) {
           const { t, row } = JSON.parse(line) as { t: string; row: Record<string, unknown> };
           if (!(BACKUP_TABLES as readonly string[]).includes(t)) throw new Error(`unexpected table in the backup: ${t}`);
           const cols = Object.keys(row).filter((c) => c !== 'tenant_id');
-          await q(`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`, cols.map((c) => (row[c] !== null && typeof row[c] === 'object' ? JSON.stringify(row[c]) : row[c])));
+          if (!cols.every((c) => /^[a-z_]+$/.test(c))) throw new Error(`unexpected column in the backup of ${t}`);
+          await q(`INSERT INTO pg_temp.${t} (${cols.join(', ')}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(', ')})`, cols.map((c) => (row[c] !== null && typeof row[c] === 'object' ? JSON.stringify(row[c]) : row[c])));
         }
-      });
-      const verified = await iso.tx(o.tenantId, async (q: Q) => {
         const restored: Record<string, number> = {};
-        for (const t of BACKUP_TABLES) restored[t] = Number((await q<{ n: number }>(`SELECT count(*)::int AS n FROM ${t}`))[0]!.n);
+        for (const t of BACKUP_TABLES) restored[t] = Number((await q<{ n: number }>(`SELECT count(*)::int AS n FROM pg_temp.${t}`))[0]!.n);
         return { chain: await verifyChain(q), restored };
-      });
-      const problems: string[] = [];
-      if (!verified.chain.ok) problems.push(`audit chain failed: ${verified.chain.problems.map((p) => p.message).join('; ').slice(0, 200)}`);
-      for (const t of BACKUP_TABLES) if (verified.restored[t] !== manifest.counts[t]) problems.push(`${t}: restored ${verified.restored[t]} rows, the backup holds ${manifest.counts[t]}`);
-      if (verified.chain.head_hash !== manifest.head_hash || verified.chain.head_seq !== manifest.head_seq) problems.push('the restored audit head differs from the manifest');
-      result = { backup_id: run.backup_id, ok: problems.length === 0, checked_entries: verified.chain.checked, head_seq: verified.chain.head_seq, head_hash: verified.chain.head_hash, restored: verified.restored,
-        detail: problems.length ? problems.join('; ') : `restored ${key}; audit chain verified (${verified.chain.checked} entries), row counts match the manifest` };
-    } finally { await pg.close().catch(() => {}); }
+      } finally { await q('ROLLBACK TO SAVEPOINT restore_drill'); }
+    });
+    const problems: string[] = [];
+    if (!verified.chain.ok) problems.push(`audit chain failed: ${verified.chain.problems.map((p) => p.message).join('; ').slice(0, 200)}`);
+    for (const t of BACKUP_TABLES) if (verified.restored[t] !== manifest.counts[t]) problems.push(`${t}: restored ${verified.restored[t]} rows, the backup holds ${manifest.counts[t]}`);
+    if (verified.chain.head_hash !== manifest.head_hash || verified.chain.head_seq !== manifest.head_seq) problems.push('the restored audit head differs from the manifest');
+    result = { backup_id: run.backup_id, ok: problems.length === 0, checked_entries: verified.chain.checked, head_seq: verified.chain.head_seq, head_hash: verified.chain.head_hash, restored: verified.restored,
+      detail: problems.length ? problems.join('; ') : `restored ${key}; audit chain verified (${verified.chain.checked} entries), row counts match the manifest` };
   } catch (e) {
     result = { ...result, ok: false, detail: `restore failed: ${String((e as Error).message).slice(0, 300)}` };
   }

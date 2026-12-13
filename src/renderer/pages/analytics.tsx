@@ -88,7 +88,7 @@ export function AnalyticsPage({ from, to, nav }: PageProps) {
       <div className="grid cols-3">
         <Card title={t('pg.analytics.session_duration')} sub={t('pg.analytics.log_scale')}><Histogram values={durations} fmt={(v) => fmtDuration(v)} /></Card>
         <Card title={t('pg.analytics.workspace_activity')}>
-          <BarList items={a.workspaces.map((w: any) => ({ key: w.key, n: w.n, extra: <span className="muted" style={{ fontSize: 11.5 }}>{w.sessions} sessions</span> }))} />
+          <BarList items={a.workspaces.map((w: any) => ({ key: w.key, n: w.n, extra: <span className="muted" style={{ fontSize: 11.5 }}>{t('pg.analytics.n_sessions', { n: w.sessions })}</span> }))} />
         </Card>
         <Card title={t('pg.analytics.behavioral_baselines')} sub={t('pg.analytics.events_per_active_minute')}>
           {a.baselines.length === 0 ? <div className="muted">{t('pg.analytics.baselines_build_after_30_active')}</div> : (
@@ -191,7 +191,7 @@ export function HealthPage({ nav }: PageProps) {
             <dt>{t('pg.analytics.rows')}</dt><dd className="num">{t('pg.analytics.rows_line', { events: fmtNum(s.database.events), sessions: fmtNum(s.database.sessions), detections: fmtNum(s.database.detections), alerts: fmtNum(s.database.alerts) })}</dd>
             <dt>{t('pg.analytics.data_directory')}</dt><dd className="mono">{s.data_dir} <button className="btn sm" onClick={() => void invoke('open.dataDir')}>{t('pg.analytics.open')}</button></dd>
             <dt>{t('pg.analytics.platform')}</dt><dd>{t('pg.analytics.platform_line', { platform: s.platform, node: s.node, electron: s.electron ? ` · Electron ${s.electron}` : '', cpus: s.host.cpus, memory: s.host.memory_gb })}</dd>
-            <dt>{t('pg.analytics.api_requests')}</dt><dd className="num">{fmtNum(c['api.requests'] ?? 0)} ({c['api.status_401'] ?? 0} unauthorized, {c['api.status_429'] ?? 0} rate limited)</dd>
+            <dt>{t('pg.analytics.api_requests')}</dt><dd className="num">{fmtNum(c['api.requests'] ?? 0)} {t('pg.analytics.api_errors', { a: c['api.status_401'] ?? 0, b: c['api.status_429'] ?? 0 })}</dd>
           </dl>
         </Card>
       </div>

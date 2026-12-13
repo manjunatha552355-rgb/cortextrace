@@ -64,7 +64,7 @@ export const SCREEN_STRINGS = {
   'enrol.title': 'Enrolment tokens', 'enrol.new': 'New enrolment token',
   'enrol.empty.title': 'No enrolment tokens', 'enrol.empty.cta': 'Create the first token',
   'enrol.col.id': 'Token', 'enrol.col.mode': 'Mode', 'enrol.col.used': 'Used', 'enrol.col.expires': 'Expires', 'enrol.col.by': 'Created by', 'enrol.col.tags': 'Tags',
-  'enrol.f.mode': 'Mode', 'enrol.f.uses': 'Maximum uses', 'enrol.f.hours': 'Valid for (hours)', 'enrol.f.tags': 'Tags (comma separated)', 'enrol.f.note': 'Note',
+  'enrol.f.mode': 'Mode', 'enrol.mode.managed': 'Managed computer', 'enrol.mode.work_profile': 'Work profile on a personal computer', 'enrol.mode.headless': 'Server without a screen', 'enrol.f.uses': 'Maximum uses', 'enrol.f.hours': 'Valid for (hours)', 'enrol.f.tags': 'Tags (comma separated)', 'enrol.f.note': 'Note',
   'enrol.created': 'Token created', 'enrol.install': 'Install commands', 'enrol.token': 'Enrolment token',
   // policies
   'policies.title': 'Policies', 'policies.new': 'New policy from YAML',
@@ -187,7 +187,7 @@ export const SCREEN_STRINGS = {
   'audit.entry': 'Audit entry',
   // onboarding
   'onb.title': 'Setup checklist', 'onb.progress': '{done} of {total} done',
-  'onb.state.done': 'Done', 'onb.state.pending': 'To do', 'onb.state.skipped': 'Skipped', 'onb.state.unavailable': 'Not available on this server yet', 'onb.state.unknown': 'Unknown: needs the {role} role',
+  'onb.state.done': 'Done', 'onb.state.pending': 'To do', 'onb.state.skipped': 'Skipped', 'onb.state.unknown': 'Unknown: needs the {role} role',
   'onb.skip': 'Skip', 'onb.unskip': 'Undo skip', 'onb.go': 'Go',
   'onb.idp': 'Connect your identity provider', 'onb.idp.d': 'Someone has signed in through OIDC or SAML.',
   'onb.team': 'Invite your team', 'onb.team.d': 'More than one person holds a role.',
@@ -195,8 +195,8 @@ export const SCREEN_STRINGS = {
   'onb.devices': 'Enrol the first devices', 'onb.devices.d': 'At least one device is enrolled.',
   'onb.policies': 'Review starter policies in dry run', 'onb.policies.d': 'A policy exists; promote it once its dry-run hits look right.',
   'onb.bundle': 'Roll out a signed bundle', 'onb.bundle.d': 'A device reports a policy bundle.',
-  'onb.siem': 'Connect a SIEM or chat channel', 'onb.siem.d': 'Set up in the desktop app under Integrations. The server does not track this step.',
-  'onb.compliance': 'Enable compliance frameworks', 'onb.compliance.d': 'Compliance reports are made in the desktop app under Compliance. The server does not track this step.',
+  'onb.siem': 'Connect a SIEM or chat channel', 'onb.siem.d': 'A device has a SIEM export or a chat channel. Set it up in the desktop app under Integrations.',
+  'onb.compliance': 'Enable compliance frameworks', 'onb.compliance.d': 'A device has made a compliance report. Make one in the desktop app under Compliance.',
   // developer sessions
   'sessions.title': 'My sessions', 'sessions.empty.title': 'No sessions recorded for you', 'sessions.empty.cta': 'Open my devices',
   'sessions.col.id': 'Session', 'sessions.col.agent': 'Agent', 'sessions.col.events': 'Events', 'sessions.col.blocked': 'Blocked', 'sessions.col.last': 'Last activity', 'sessions.col.max': 'Highest severity',

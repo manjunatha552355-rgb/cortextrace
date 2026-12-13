@@ -35,10 +35,13 @@ import type { BlobStore } from '../src/contracts/storage.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { clickhouseEventStore, type ClickHouseEvents } from './storage/clickhouse-event-store.ts';
 
-/** Root + issuing CA, keys sealed with the KEK on disk (ponytail: KMS/HSM-held keys replace the sealed files where available). */
-export async function loadOrCreatePki(dir: string | null, kek: Buffer): Promise<{ root: Ca; issuing: Ca }> {
-  const f = (n: string) => (dir ? join(dir, n) : '');
-  if (dir && existsSync(f('issuing.crt'))) {
+/**
+ * Root + issuing CA, keys sealed with the KEK on disk (ponytail: KMS/HSM-held keys replace the sealed files where available).
+ * Devices get their certificates from it even when the server itself presents the organisation's own certificate (tls.cert_file).
+ */
+export async function loadOrCreatePki(dir: string, kek: Buffer): Promise<{ root: Ca; issuing: Ca }> {
+  const f = (n: string) => join(dir, n);
+  if (existsSync(f('issuing.crt'))) {
     return {
       root: await caFromPem(readFileSync(f('root.crt'), 'utf8'), unseal(kek, readFileSync(f('root.key.sealed'), 'utf8'), 'ca:root').toString()),
       issuing: await caFromPem(readFileSync(f('issuing.crt'), 'utf8'), unseal(kek, readFileSync(f('issuing.key.sealed'), 'utf8'), 'ca:issuing').toString()),
@@ -46,13 +49,11 @@ export async function loadOrCreatePki(dir: string | null, kek: Buffer): Promise<
   }
   const root = await createRootCa('CorteXtrace Fleet');
   const issuing = await createIssuingCa(root, 'CorteXtrace Fleet');
-  if (dir) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    writeFileSync(f('root.crt'), root.pem);
-    writeFileSync(f('issuing.crt'), issuing.pem);
-    writeFileSync(f('root.key.sealed'), seal(kek, await exportPrivatePem(root.keys.privateKey), 'ca:root'), { mode: 0o600 });
-    writeFileSync(f('issuing.key.sealed'), seal(kek, await exportPrivatePem(issuing.keys.privateKey), 'ca:issuing'), { mode: 0o600 });
-  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(f('root.crt'), root.pem);
+  writeFileSync(f('issuing.crt'), issuing.pem);
+  writeFileSync(f('root.key.sealed'), seal(kek, await exportPrivatePem(root.keys.privateKey), 'ca:root'), { mode: 0o600 });
+  writeFileSync(f('issuing.key.sealed'), seal(kek, await exportPrivatePem(issuing.keys.privateKey), 'ca:issuing'), { mode: 0o600 });
   return { root, issuing };
 }
 
@@ -65,7 +66,7 @@ export interface FleetServer {
   stop(): Promise<void>;
 }
 
-export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: Buffer; now?: () => number; log?: ConstructorParameters<typeof FleetApp>[0]['log']; pki?: { root: Ca; issuing: Ca }; blobs?: BlobStore; /** test seam for the ClickHouse HTTP calls */ fetch?: typeof fetch }): Promise<FleetServer> {
+export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: Buffer; now?: () => number; log?: ConstructorParameters<typeof FleetApp>[0]['log']; pki?: { root: Ca; issuing: Ca }; blobs?: BlobStore; /** test seam for the ClickHouse HTTP calls */ fetch?: typeof fetch; /** test seam: how often the TLS certificate is replaced */ tlsRenewMs?: number }): Promise<FleetServer> {
   // created lazily: a server that never archives does not need the directory
   let blobStore: BlobStore | undefined = o.blobs;
   const blobs = () => (blobStore ??= new FileBlobStore(o.config.storage.object_store.path));
@@ -76,7 +77,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
     url: chCfg.clickhouse_url!, tenantId, database: chCfg.clickhouse_database, user: env(chCfg.clickhouse_user_env), password: env(chCfg.clickhouse_password_env), ttlDays: o.config.retention.events_days, fetch: o.fetch,
   });
   if (chCfg) await chFor('_schema')!.ensureSchema(); // fail at start, not on the first batch
-  const pki = o.pki ?? await loadOrCreatePki(o.config.tls.cert_file ? null : join(o.config.data_dir, 'ca'), o.kek);
+  const pki = o.pki ?? await loadOrCreatePki(join(o.config.data_dir, 'ca'), o.kek);
   const tenancy = new Tenancy(o.kek, { signing: o.config.signing, fetch: o.fetch, now: o.now });
   const app = new FleetApp({ db: o.db, config: o.config, now: o.now, log: o.log });
   app.services.tenancy = tenancy;
@@ -84,7 +85,7 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
   app.services.ciSecret = createHmac('sha256', o.kek).update('cortextrace/ci_ingest_token/v1').digest();
   app.services.callbackSecret = createHmac('sha256', o.kek).update('cortextrace/callback_url/v1').digest();
   app.services.clickhouse = chFor;
-  const pkiInfo: Pki = { ca: pki.issuing, chain_pem: `${pki.issuing.pem}${pki.root.pem}` };
+  const pkiInfo: Pki = { ca: pki.issuing, chain_pem: `${pki.issuing.pem}${pki.root.pem}`, server_root_sha256: o.config.tls.cert_file ? null : certFingerprint(pki.root.pem) };
   app.register({
     ...deviceHandlers({ tenancy, pki: () => pkiInfo }),
     ...identityHandlers({ tenancy, ready: async () => {
@@ -187,7 +188,8 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
 
   const self: FleetServer = {
     app, db: o.db, tenancy, pki,
-    async bootstrap() {
+    // one transaction: a first start that is interrupted leaves nothing behind, so the next one creates the tenant and shows its key
+    bootstrap: () => o.db.tx('', async () => {
       const existing = await o.db.tx('', (q) => q('SELECT ct_active_tenants()'));
       if (existing.length) return { tenant_id: existing[0]!.ct_active_tenants as string, api_key: null };
       const b = o.config.bootstrap;
@@ -204,14 +206,18 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
           [randomId('ak_'), 'bootstrap (24 h)', `ctk_${secretId}`, await argon2idHash(secret), JSON.stringify(['admin']), 'bootstrap', now, now + 86_400_000]);
       });
       return { tenant_id: id, api_key: secret };
-    },
+    }),
     async listen() {
-      const srv = o.config.tls.cert_file && o.config.tls.key_file
-        ? { cert: readFileSync(o.config.tls.cert_file), key: readFileSync(o.config.tls.key_file) }
-        : await issueServerCert(pki.issuing, o.config.hostnames).then((s) => ({ cert: s.cert + pki.issuing.pem, key: s.key }));
+      const tls = async () => ({
+        ...(o.config.tls.cert_file && o.config.tls.key_file
+          ? { cert: readFileSync(o.config.tls.cert_file), key: readFileSync(o.config.tls.key_file) }
+          // the root is sent too: a device that only knows its fingerprint can then pin it (--ca-sha256)
+          : await issueServerCert(pki.issuing, o.config.hostnames).then((s) => ({ cert: s.cert + pki.issuing.pem + pki.root.pem, key: s.key }))),
+        ca: pkiInfo.chain_pem, minVersion: 'TLSv1.3' as const,
+      });
       // TLS 1.3 only, no plaintext listener. Client certificates are requested, not required: enrolment and sign-in have no certificate yet;
       // every other route refuses an unauthenticated caller in FleetApp.authenticate.
-      const server = createServer({ ...srv, ca: pkiInfo.chain_pem, requestCert: true, rejectUnauthorized: false, minVersion: 'TLSv1.3' }, (req, res) => {
+      const server = createServer({ ...(await tls()), requestCert: true, rejectUnauthorized: false }, (req, res) => {
         const chunks: Buffer[] = [];
         let size = 0;
         let dead = false;
@@ -240,6 +246,10 @@ export async function createFleetServer(o: { config: ServerConfig; db: Db; kek: 
       server.requestTimeout = 30_000;
       await new Promise<void>((r) => server.listen(o.config.listen.port, o.config.listen.host, r));
       startTimer();
+      // a certificate issued here lasts 90 days and a file may have been renewed: a server that runs for months takes the new one every day
+      const renew = setInterval(() => void tls().then((c) => server.setSecureContext(c)).catch((e) => app.log('error', 'TLS certificate not renewed, the old one stays in use', { error: String(e.message).slice(0, 200) })), o.tlsRenewMs ?? 86_400_000);
+      renew.unref();
+      server.once('close', () => clearInterval(renew));
       return { server, port: (server.address() as { port: number }).port, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
     },
     tick: (now) => maintain(now ?? app.now()),

@@ -18,7 +18,7 @@ The **Release** workflow tests, builds installers on Windows, macOS and Linux ru
 npm ci
 npx electron scripts/icons.cjs
 npm run licenses
-npm run dist:win     # release/*.exe (NSIS, x64+arm64), *.msi (x64)
+npm run dist:win     # release/*.exe (NSIS, x64+arm64, per user), *.msi (x64, per computer, for MDM)
 npm run dist:mac     # release/*.dmg (arm64, x64), *.pkg (universal)   — must run on macOS
 npm run dist:linux   # release/*.AppImage, *.deb, *.rpm                — rpm needs rpmbuild
 ```

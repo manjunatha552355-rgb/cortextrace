@@ -105,6 +105,88 @@ jobs:
       - run: npm run build
       - run: npm audit --audit-level=high
 
+  # The fleet tests again on a real Postgres and ClickHouse. In `test` they run on PGlite, which sends parameters differently
+  # and has one connection: what only fails on a real server is found here.
+  fleet-postgres:
+    name: Fleet server on Postgres and ClickHouse
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env: { CLICKHOUSE_USER: ct, CLICKHOUSE_PASSWORD: test }
+        ports: ['8123:8123']
+    env:
+      CORTEXTRACE_TEST_POSTGRES: postgres://postgres:test@127.0.0.1:5432/postgres
+      CLICKHOUSE_URL: http://127.0.0.1:8123
+      CLICKHOUSE_USER: ct
+      CLICKHOUSE_PASSWORD: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Wait for ClickHouse
+        run: for i in $(seq 1 30); do curl -sf http://127.0.0.1:8123/ping && exit 0; sleep 2; done; exit 1
+      # every test file that uses the fleet fixture, one after the other: they create databases on the same server
+      - run: node --test --test-concurrency=1 $(grep -lE "wsc-fixture|testDriver|CLICKHOUSE_URL" tests/*.test.ts)
+
+  # The vault connectors against HashiCorp Vault and LocalStack (item 6).
+  broker-live:
+    name: Vault connectors
+    runs-on: ubuntu-latest
+    services:
+      vault:
+        image: hashicorp/vault:1.20
+        env: { VAULT_DEV_ROOT_TOKEN_ID: root, SKIP_SETCAP: '1' }
+        ports: ['8200:8200']
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test }
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+      localstack:
+        image: localstack/localstack:4.12 # the last free release, see anchor-receiver
+        env: { SERVICES: 'secretsmanager,sts' }
+        ports: ['4566:4566']
+    env:
+      CORTEXTRACE_TEST_VAULT: http://localhost:8200
+      CORTEXTRACE_TEST_VAULT_PG: postgresql://postgres:test@postgres:5432/postgres?sslmode=disable
+      CORTEXTRACE_TEST_AWS_ENDPOINT: http://localhost:4566
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Wait for both
+        run: for i in $(seq 1 45); do curl -sf http://localhost:8200/v1/sys/health && curl -sf http://localhost:4566/_localstack/health && exit 0; sleep 2; done; exit 1
+      - run: node --test tests/broker-live.test.ts
+
+  # Items 17 and 22: the Helm chart, the DaemonSet and the admission webhook on a kind cluster, with images built here.
+  kubernetes:
+    name: Kubernetes (kind)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f deploy/Dockerfile.server -t ci/server:test .
+      - run: docker build -f deploy/docker/Dockerfile -t ci/engine:test .
+      - name: Cluster with both images
+        run: |
+          kind create cluster --name ci
+          kind load docker-image ci/server:test ci/engine:test --name ci
+      - run: bash scripts/k8s-e2e.sh
+        env:
+          SERVER_IMAGE: ci/server:test
+          ENGINE_IMAGE: ci/engine:test
+          NODE: ci-control-plane
+
   e2e:
     name: Desktop E2E (${{ matrix.os }})
     needs: test

@@ -9,7 +9,7 @@ import type { Q } from '../db.ts';
 const DAY = 86_400_000;
 export const STALE_MS = 15 * 60_000;
 
-export interface Pki { ca: Ca; chain_pem: string }
+export interface Pki { ca: Ca; chain_pem: string; /** fingerprint of the root behind the server's own certificate; null when the organisation brought its certificate */ server_root_sha256: string | null }
 
 export function deviceView(r: Record<string, any>, now: number) {
   const lastSeen = r.last_seen == null ? null : Number(r.last_seen);
@@ -34,11 +34,19 @@ export async function loadDevice(ctx: Ctx, id: string) {
   return r;
 }
 
-const installCommands = (url: string, token: string) => ({
-  windows: `powershell -NoProfile -Command "& 'C:\\Program Files\\Cortextrace\\Cortextrace.exe' --enrol --server ${url} --token ${token}"`,
-  macos: `/Applications/Cortextrace.app/Contents/MacOS/Cortextrace --enrol --server ${url} --token ${token}`,
-  linux: `cortextrace engine --enrol --server ${url} --token ${token}`,
-});
+/**
+ * One command per system, for an installed app. Values are written --key=value: Electron reorders separate words when the app is
+ * already running, and on Windows refuses to start when a plain URL is followed by another option. The Windows one is PowerShell
+ * and finds the app whether it was installed for one person (setup) or for the computer (MSI).
+ */
+const installCommands = (url: string, token: string, rootSha256: string | null) => {
+  const args = `--enrol --server=${url} --token=${token}${rootSha256 ? ` --ca-sha256=${rootSha256}` : ''}`;
+  return {
+    windows: `& (Get-Item "$env:LOCALAPPDATA\\Programs\\Cortextrace\\Cortextrace.exe","$env:ProgramFiles\\Cortextrace\\Cortextrace.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName ${args}`,
+    macos: `/Applications/Cortextrace.app/Contents/MacOS/Cortextrace ${args}`,
+    linux: `cortextrace ${args}`,
+  };
+};
 
 const tokenView = (r: Record<string, any>) => ({
   token_id: r.token_id, tags: r.tags, mode: r.mode, max_uses: r.max_uses, used: r.used, expires_at: Number(r.expires_at), created_by: r.created_by, created_at: Number(r.created_at),
@@ -54,7 +62,7 @@ export function deviceHandlers(d: { tenancy: Tenancy; pki: () => Pki }): Record<
       await ctx.q('INSERT INTO enrolment_tokens (token_id, token_hash, tags, mode, max_uses, expires_at, note, created_by, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
         [row.token_id, sha256(token), row.tags, row.mode, row.max_uses, row.expires_at, b.note ?? null, row.created_by, row.created_at]);
       await ctx.audit({ action: 'enrolment_token.created', category: 'identity', target: row.token_id, after: { tags: row.tags, mode: row.mode, max_uses: row.max_uses, expires_at: row.expires_at } });
-      return { ...row, token, install_commands: installCommands(ctx.app.config.public_url, token) };
+      return { ...row, token, install_commands: installCommands(ctx.app.config.public_url, token, d.pki().server_root_sha256) };
     },
     async listEnrolmentTokens(ctx) {
       const after = ctx.query.cursor ?? '';

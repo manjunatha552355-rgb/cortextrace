@@ -72,7 +72,7 @@ export type AgentEvent = z.infer<typeof eventSchema>;
 
 export type EventInput = Partial<AgentEvent> & Pick<AgentEvent, 'event_type' | 'source'>;
 
-export const HOST_ID = createHash('sha256').update(hostname()).digest('hex').slice(0, 16);
+export const HOST_ID = createHash('sha256').update(process.env.CORTEXTRACE_HOSTNAME || hostname()).digest('hex').slice(0, 16);
 
 export function makeEvent(input: EventInput): AgentEvent {
   return {

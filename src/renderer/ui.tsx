@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TYPE_LABEL, fmtDateTime, fmtDuration, agentName, seriesColor, invoke, type EventRow } from './lib.ts';
 import { Drawer, SevBadge } from './ui/components.tsx';
+import { t } from './ui/strings.ts';
 
 export * from './ui/index.ts';
 
@@ -13,24 +14,24 @@ export function AgentChip({ type }: { type: string }) {
 export function EventInspector({ event, onClose, onOpenSession, onFilterCorrelation, extra }: { event: EventRow; onClose: () => void; onOpenSession?: (id: string) => void; onFilterCorrelation?: (id: string) => void; extra?: ReactNode }) {
   return (
     <Drawer title={TYPE_LABEL[event.event_type] ?? event.event_type} onClose={onClose}
-      actions={<button className="btn sm" onClick={() => void navigator.clipboard.writeText(JSON.stringify(event, null, 2))}>Copy JSON</button>}>
+      actions={<button className="btn sm" onClick={() => void navigator.clipboard.writeText(JSON.stringify(event, null, 2))}>{t('evt.copy')}</button>}>
       {extra}
       <dl className="kv">
-        <dt>Summary</dt><dd className="mono">{event.summary ?? '—'}</dd>
-        <dt>Time</dt><dd>{fmtDateTime(event.timestamp)} <span className="muted num">({event.timestamp})</span></dd>
-        <dt>Severity</dt><dd><SevBadge s={event.severity} /> <span className="muted">risk {Math.round(event.risk_score)}</span></dd>
-        <dt>Agent</dt><dd><AgentChip type={event.agent_type} /> {event.agent_version && <span className="muted">v{event.agent_version}</span>}</dd>
-        <dt>Session</dt><dd>{event.session_id ? <button className="btn sm" onClick={() => onOpenSession?.(event.session_id!)}>{event.session_id}</button> : '—'}</dd>
-        <dt>Source / fidelity</dt><dd>{event.source} · {event.fidelity === 'inferred' ? <span title="Attributed by correlation, not reported by the runtime">inferred</span> : 'observed'}</dd>
-        <dt>Process</dt><dd className="num">{event.process_id ?? '—'}{event.parent_process_id ? ` ← ${event.parent_process_id}` : ''}</dd>
-        <dt>Workspace</dt><dd className="mono">{event.workspace ?? '—'}</dd>
-        <dt>Duration</dt><dd>{fmtDuration(event.duration_ms)}</dd>
-        <dt>Correlation</dt><dd>{event.correlation_id ? <button className="btn sm" onClick={() => onFilterCorrelation?.(event.correlation_id!)}>{event.correlation_id}</button> : '—'}</dd>
-        <dt>Trace / span</dt><dd className="mono">{event.trace_id ?? '—'} {event.span_id ? `/ ${event.span_id}` : ''}{event.parent_span_id ? ` ← ${event.parent_span_id}` : ''}</dd>
-        <dt>Labels</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{event.security_labels.length ? event.security_labels.map((l) => <span key={l} className={`badge${l === 'untrusted_input' ? ' untrusted' : ''}`}>{l === 'untrusted_input' ? 'untrusted input' : l}</span>) : '—'}</dd>
-        <dt>Event id</dt><dd className="mono">{event.event_id} <span className="muted">schema v{event.event_version}</span></dd>
+        <dt>{t('evt.summary')}</dt><dd className="mono">{event.summary ?? '—'}</dd>
+        <dt>{t('evt.time')}</dt><dd>{fmtDateTime(event.timestamp)} <span className="muted num">({event.timestamp})</span></dd>
+        <dt>{t('evt.severity')}</dt><dd><SevBadge s={event.severity} /> <span className="muted">{t('evt.risk', { n: Math.round(event.risk_score) })}</span></dd>
+        <dt>{t('evt.agent')}</dt><dd><AgentChip type={event.agent_type} /> {event.agent_version && <span className="muted">v{event.agent_version}</span>}</dd>
+        <dt>{t('evt.session')}</dt><dd>{event.session_id ? <button className="btn sm" onClick={() => onOpenSession?.(event.session_id!)}>{event.session_id}</button> : '—'}</dd>
+        <dt>{t('evt.source')}</dt><dd>{event.source} · {event.fidelity === 'inferred' ? <span title={t('evt.inferred_why')}>{t('evt.inferred')}</span> : t('evt.observed')}</dd>
+        <dt>{t('evt.process')}</dt><dd className="num">{event.process_id ?? '—'}{event.parent_process_id ? ` ← ${event.parent_process_id}` : ''}</dd>
+        <dt>{t('evt.workspace')}</dt><dd className="mono">{event.workspace ?? '—'}</dd>
+        <dt>{t('evt.duration')}</dt><dd>{fmtDuration(event.duration_ms)}</dd>
+        <dt>{t('evt.correlation')}</dt><dd>{event.correlation_id ? <button className="btn sm" onClick={() => onFilterCorrelation?.(event.correlation_id!)}>{event.correlation_id}</button> : '—'}</dd>
+        <dt>{t('evt.trace')}</dt><dd className="mono">{event.trace_id ?? '—'} {event.span_id ? `/ ${event.span_id}` : ''}{event.parent_span_id ? ` ← ${event.parent_span_id}` : ''}</dd>
+        <dt>{t('evt.labels')}</dt><dd style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{event.security_labels.length ? event.security_labels.map((l) => <span key={l} className={`badge${l === 'untrusted_input' ? ' untrusted' : ''}`}>{l === 'untrusted_input' ? t('evt.untrusted') : l}</span>) : '—'}</dd>
+        <dt>{t('evt.id')}</dt><dd className="mono">{event.event_id} <span className="muted">{t('evt.schema', { n: event.event_version })}</span></dd>
       </dl>
-      <div className="section-title">Payload (redacted)</div>
+      <div className="section-title">{t('evt.payload')}</div>
       <pre className="json">{JSON.stringify(event.payload, null, 2)}</pre>
     </Drawer>
   );
@@ -55,16 +56,16 @@ export function ReasonHost() {
     <dialog ref={ref} className="reason-dialog" aria-labelledby="reason-title" aria-describedby="reason-desc" onCancel={(e) => { e.preventDefault(); close(null); }}>
       {req && (
         <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) close(text.trim()); }}>
-          <h2 id="reason-title"><span className="sev-icon" aria-hidden="true">!</span>This change weakens protection</h2>
+          <h2 id="reason-title"><span className="sev-icon" aria-hidden="true">!</span>{t('weaken.title')}</h2>
           <div id="reason-desc">
             <ul>{req.items.map((i) => <li key={i}>{i[0]!.toUpperCase() + i.slice(1)}</li>)}</ul>
-            <p className="dim">It is recorded in the tamper-evident audit log together with your reason.</p>
+            <p className="dim">{t('weaken.audit')}</p>
           </div>
-          <label htmlFor="reason-input">Reason <span className="dim">(required)</span></label>
-          <textarea id="reason-input" className="input" autoFocus required maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: debugging a false positive, ticket SEC-123" />
+          <label htmlFor="reason-input">{t('gate.reason')} <span className="dim">{t('weaken.required')}</span></label>
+          <textarea id="reason-input" className="input" autoFocus required maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder={t('weaken.example')} />
           <div className="reason-actions">
-            <button type="button" className="btn" onClick={() => close(null)}>Cancel</button>
-            <button type="submit" className="btn primary" disabled={!text.trim()}>Confirm change</button>
+            <button type="button" className="btn" onClick={() => close(null)}>{t('confirm.cancel')}</button>
+            <button type="submit" className="btn primary" disabled={!text.trim()}>{t('weaken.confirm')}</button>
           </div>
         </form>
       )}

@@ -1,6 +1,7 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { app, safeStorage, powerMonitor, BrowserWindow, Tray, Menu, Notification, ipcMain, dialog, shell, nativeImage, nativeTheme, session, type IpcMainInvokeEvent } from 'electron';
 import { deployPackages } from '../integrations/mdm.ts';
+import { enrolArgs } from './enrol-args.ts';
 import { listWorkloads } from '../integrations/ci.ts';
 import { join } from 'node:path';
 import { writeFileSync, appendFileSync, readFileSync, statSync } from 'node:fs';
@@ -58,7 +59,13 @@ const QUIT_ARG = '--quit';
 if (!app.requestSingleInstanceLock() || process.argv.includes(QUIT_ARG)) {
   app.quit();
 } else {
-  app.on('second-instance', (_e, argv) => (argv.includes(QUIT_ARG) ? app.quit() : showWindow()));
+  app.on('second-instance', (_e, argv, cwd) => {
+    if (argv.includes(QUIT_ARG)) return app.quit();
+    // started again at login (a managed installation starts it for everyone): already running, nothing to show
+    if (argv.includes('--hidden')) return;
+    showWindow();
+    void enrolFromArgs(argv, cwd);
+  });
   app.whenReady().then(boot).catch((e) => {
     dialog.showErrorBox('Cortextrace failed to start', String(e?.stack ?? e));
     app.exit(1);
@@ -150,6 +157,27 @@ async function boot() {
   const startHidden = process.argv.includes('--hidden');
   if (!startHidden) createWindow();
   for (const err of rt.errors) rt.engine.log.warn('startup', err);
+  void enrolFromArgs(process.argv, process.cwd());
+}
+
+/**
+ * Item 17: joins a fleet from the command the console shows. Any program of this user can start the app with arguments, and the
+ * fleet decides what agents may do here, so a person confirms it. Device management uses managed.json instead (item 49).
+ */
+async function enrolFromArgs(argv: string[], cwd: string) {
+  try {
+    const req = enrolArgs(argv, cwd);
+    if (!req || !rt) return;
+    const host = new URL(req.server_url).host;
+    const { response } = await dialog.showMessageBox({
+      type: 'question', title: 'Cortextrace', buttons: ['Connect', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+      message: `Connect this computer to ${host}?`,
+      detail: 'Your organisation will see what AI agents do on this computer. It can set the rules agents must follow and stop them. Connect only if your organisation gave you this command.',
+    });
+    if (response !== 0) return;
+    await rt.engine.enrol(req, asUser('joined from the install command'));
+    await dialog.showMessageBox({ type: 'info', title: 'Cortextrace', message: `Connected to ${host}`, detail: 'This computer now follows the rules of your organisation.' });
+  } catch (e) { dialog.showErrorBox('Cortextrace could not connect to the fleet server', (e as Error).message); }
 }
 
 function createWindow() {
@@ -407,22 +435,23 @@ async function runE2E(w: BrowserWindow, outDir: string) {
   for (let i = 0; i < 30 && bulkBar && !bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved'); i++) await wait(100);
   const bulk = { bar: bulkBar, approved: bulkIds.every((id) => engine.gate.approvals.get(id)?.status === 'approved') };
   progress(`bulk approve: ${JSON.stringify(bulk)}`);
-  const gate: { verdict: string; decision: string; decided_by: string; modal: boolean }[] = [];
+  const gate: { verdict: string; decision: string; decided_by: string; modal: boolean; focus: boolean }[] = [];
   const typeReason = `(() => { const t = document.querySelector('[data-testid=gate-modal] [data-testid=gate-reason]'); if (!t) return false; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, 'e2e reason'); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`;
   for (const [verdict, testid] of [['allow_once', 'gate-allow-once'], ['allow_always', 'gate-allow-always'], ['deny', 'gate-deny'], ['deny_kill', 'gate-deny-kill']] as const) {
     const held = engine.decideAction({ kind: 'command', target: `git push --force origin e2e-${verdict}`, agent_type: 'sdk-agent', session_id: verdict === 'deny_kill' ? 'e2e-kill' : 'e2e-gate' });
-    let modal = false;
+    let modal = false, focus = false;
     // wait for the modal showing THIS action (every modal has the same buttons; the previous one may still be on screen)
     for (let i = 0; i < 40 && !modal; i++) { await wait(100); modal = await w.webContents.executeJavaScript(`(document.querySelector('[data-testid=gate-modal] [data-testid=gate-target]')?.textContent ?? '').endsWith('e2e-${verdict}') && !!document.querySelector('[data-testid=gate-modal] [data-testid=${testid}]')`); }
     if (modal) {
       // capture the settled dialog, not its 140 ms entry fade
       if (verdict === 'allow_once') { await w.webContents.executeJavaScript("Promise.all(document.querySelector('[data-testid=gate-modal]').getAnimations({ subtree: true }).map((a) => a.finished)).then(() => true)"); await shot('98-gate-modal'); }
+      focus = await w.webContents.executeJavaScript(`document.querySelector('[data-testid=gate-modal]').contains(document.activeElement)`); // keyboard users land in the dialog
       await w.webContents.executeJavaScript(typeReason);
       await wait(100);
       await w.webContents.executeJavaScript(`document.querySelector('[data-testid=gate-modal] [data-testid=${testid}]').click()`);
     }
     const r = await Promise.race([held, wait(10_000).then(() => ({ decision: 'timeout', decided_by: 'e2e' }))]) as { decision: string; decided_by: string };
-    gate.push({ verdict, decision: r.decision, decided_by: r.decided_by, modal });
+    gate.push({ verdict, decision: r.decision, decided_by: r.decided_by, modal, focus });
     progress(`gate ${verdict}: modal=${modal} decision=${r.decision}`);
   }
   const ejsq = (js: string) => ejs(js, 'incident response');
@@ -744,7 +773,7 @@ const IPC_SCHEMAS: Record<Channel, z.ZodType> = {
   'labels.list': none, 'labels.save': z.object({ source: z.string().min(1).max(32), external_label_id: z.string().min(1).max(200), external_name: z.string().min(1).max(200), classification: z.enum(['public', 'internal', 'confidential', 'restricted']), reason }),
   'labels.remove': z.object({ source: z.string().min(1).max(32), id: s, reason }),
   'mdm.devices': none, 'mdm.deploy': z.object({ connector_id: s, package: z.record(z.string(), z.unknown()), reason: z.string().min(1).max(2000), confirm: z.literal(true) }),
-  'deploy.packages': z.object({ server_url: z.string().max(500), mode: z.enum(['personal', 'managed']).optional(), team_id: z.string().max(20).optional() }),
+  'deploy.packages': z.object({ server_url: z.string().max(500), mode: z.enum(['personal', 'managed']).optional(), team_id: z.string().max(20).optional(), ca_sha256: z.string().max(64).optional() }),
   'ai.list': z.object({ kind: z.string().max(40).optional(), approved: z.string().max(20).optional() }), 'ai.scan': none, 'ai.shadow': none, workloads: none, 'accounts.sessions': none,
   'ai.approve': z.object({ device_id: s, kind: z.string().max(40), name: z.string().max(300), approval: z.enum(['approved', 'blocked', 'unreviewed']), reason }),
 };
@@ -1026,7 +1055,7 @@ function registerIpc() {
     'labels.list': () => e().connectors.labels.mappings(), 'labels.save': ({ reason: r, ...m }) => { e().connectors.labels.saveMapping(m, asUser(r)); return true; },
     'labels.remove': ({ source, id, reason: r }) => { e().connectors.labels.removeMapping(source, id, asUser(r)); return true; },
     'mdm.devices': () => e().connectors.mdm.devices(), 'mdm.deploy': ({ connector_id, package: p, reason: r }) => e().connectors.deployViaMdm(connector_id, p as any, { ...asUser(r), stepUp: true }),
-    'deploy.packages': ({ server_url, mode, team_id }) => deployPackages({ server_url, mode: mode ?? 'managed', team_id }),
+    'deploy.packages': ({ server_url, mode, team_id, ca_sha256 }) => deployPackages({ server_url, mode: mode ?? 'managed', team_id, ca_sha256 }),
     'ai.list': (q) => e().connectors.inventory.list(q), 'ai.scan': () => e().connectors.inventory.scanDevice(), 'ai.shadow': () => e().connectors.inventory.shadow(),
     'ai.approve': ({ device_id, kind, name, approval, reason: r }) => e().connectors.inventory.setApproval(device_id, kind as any, name, approval, asUser(r)),
     workloads: () => listWorkloads(e().store.db), 'accounts.sessions': () => e().connectors.accounts.sessions(),

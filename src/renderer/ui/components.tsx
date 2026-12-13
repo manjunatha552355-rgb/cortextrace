@@ -1,8 +1,9 @@
 // Shared component library of @cortextrace/ui (contract 7): no IPC, no Electron, no desktop-only helpers, so the web
 // console (console/) imports it unchanged. Desktop-only components stay in src/renderer/ui.tsx.
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type CSSProperties, type RefObject } from 'react';
 import type { Severity } from '../../core/schema.ts';
 import { SEVERITY, riskLevel } from './tokens.ts';
+import { t } from './strings.ts';
 
 /** Props for a table row that opens something: the mouse, Enter and Space all work. Keys pressed on a control inside the row stay with that control. */
 export const openRow = (open: () => unknown) => ({
@@ -42,7 +43,7 @@ export function RiskMeter({ score, width }: { score: number; width?: number }) {
   const level = riskLevel(score);
   const color = level === 'INFO' ? 'var(--axis)' : `var(--sev-${level.toLowerCase()})`;
   return (
-    <span className="risk-meter" style={{ width }} title={`Risk ${Math.round(score)} / 100 (${level})`}>
+    <span className="risk-meter" style={{ width }} title={t('ui.risk', { n: Math.round(score), level })}>
       <span className="track"><span className="bar" style={{ width: `${Math.max(2, score)}%`, background: color }} /></span>
       <span className="num dim" style={{ minWidth: 22, textAlign: 'right' }}>{Math.round(score)}</span>
       <span className="sr-only">{level.toLowerCase()}</span>
@@ -58,7 +59,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   );
 }
 
-export function SearchInput({ value, onChange, placeholder = 'Search' }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
+export function SearchInput({ value, onChange, placeholder = t('list.search') }: { value: string; onChange: (v: string) => void; placeholder?: string }) {
   return (
     <label className="search">
       <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="m11 11 3.5 3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
@@ -75,17 +76,43 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
   return <div className="empty"><p className="state-title">{title}</p>{children}</div>;
 }
 
-export function Drawer({ title, onClose, children, actions }: { title: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+/**
+ * Keyboard focus of a dialog that is not a native <dialog>: it moves in when the dialog opens (to the first match of `first`, else to the
+ * dialog itself, which needs tabIndex -1), Tab stays inside, and it returns to where it was. Put the returned handler on the dialog's onKeyDown.
+ * `content` names what the dialog shows: when it changes and the focused control is gone, focus moves in again.
+ */
+export function useDialogFocus(ref: RefObject<HTMLElement | null>, first?: string, content?: string) {
+  const [prev] = useState(() => document.activeElement as HTMLElement | null);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const el = ref.current;
+    if (el && !el.contains(document.activeElement)) ((first && el.querySelector<HTMLElement>(first)) || el).focus();
+  }, [content]);
+  useEffect(() => () => prev?.focus?.(), []);
+  return (e: ReactKeyboardEvent) => {
+    const el = ref.current;
+    if (e.key !== 'Tab' || !el) return;
+    const f = [...el.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea, summary, [tabindex="0"]')].filter((x) => !x.matches(':disabled') && x.tabIndex >= 0 && x.checkVisibility());
+    const from = document.activeElement, edge = e.shiftKey ? f[0] : f[f.length - 1];
+    if (f.length && from !== edge && !(e.shiftKey && from === el)) return;
+    e.preventDefault();
+    (e.shiftKey ? f[f.length - 1] : f[0])?.focus();
+  };
+}
+
+export function Drawer({ title, onClose, children, actions }: { title: ReactNode; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const trap = useDialogFocus(ref);
+  useEffect(() => {
+    // Escape belongs to a confirmation that is open on top of the drawer
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onClose(); };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
   }, [onClose]);
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <div className="drawer" role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : 'Details'}>
-        <div className="drawer-h"><h2>{title}</h2><div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>{actions}<button className="btn ghost sm" onClick={onClose} aria-label="Close">Close</button></div></div>
+      <div className="drawer" ref={ref} tabIndex={-1} onKeyDown={trap} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : t('ui.details')}>
+        <div className="drawer-h"><h2>{title}</h2><div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>{actions}<button className="btn ghost sm" onClick={onClose} aria-label={t('shortcuts.close')}>{t('shortcuts.close')}</button></div></div>
         <div className="drawer-b">{children}</div>
       </div>
     </>
@@ -122,9 +149,9 @@ export function VirtualList<T>({ items, rowHeight = 34, height, columns, header,
   const end = Math.min(items.length, Math.ceil((scroll + viewH) / rowHeight) + 8);
   const style: CSSProperties = { gridTemplateColumns: columns };
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height, minHeight: 0 }}>
+    <div className="vwrap" style={{ height }}>
       <div className="vhead" style={style}>{header}</div>
-      <div className="vlist" ref={ref} style={{ flex: 1 }} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="listbox" aria-label="rows" tabIndex={0} onKeyDown={key}
+      <div className="vlist" ref={ref} style={{ flex: 1 }} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="listbox" aria-label={t('ui.rows')} tabIndex={0} onKeyDown={key}
         aria-activedescendant={items[active] ? `vrow-${getKey(items[active]!)}` : undefined}>
         <div style={{ height: items.length * rowHeight }} />
         {items.slice(start, end).map((it, i) => {

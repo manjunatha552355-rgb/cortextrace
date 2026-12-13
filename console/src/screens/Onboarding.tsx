@@ -1,5 +1,5 @@
 // Admin onboarding checklist (item 60), computed from server state: each step is done, to do, skipped, unknown (the
-// role cannot read the data) or not available on this server yet.
+// role cannot read the data).
 import { useState } from 'react';
 import { ct } from '../strings.ts';
 import { allPages, get, pageOf } from '../api.ts';
@@ -23,16 +23,18 @@ export function Onboarding() {
   const key = `ct_console_onb_skip:${me.tenant_id}`;
   const [skipped, setSkipped] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(key) ?? '[]') as string[]; } catch { return []; } });
   const q = useAsync(async () => {
-    const [signIns, bindings, tokens, devices, policies] = await Promise.all([
+    const [signIns, bindings, tokens, devices, policies, onDevices] = await Promise.all([
       soft(() => get<Page<AuditEntry>>('/v2/audit', { action: 'auth.signed_in', limit: 1 })),
       soft(() => allPages(pageOf<RoleBinding>('/v2/role-bindings'), 20)),
       soft(() => allPages(pageOf<EnrolmentToken>('/v2/enrolment-tokens'), 20)),
       soft(() => loadDevices()),
       soft(() => allPages(pageOf<PolicySummary>('/v2/policies'), 20)),
+      soft(() => get<{ siem_or_chat: boolean; compliance_report: boolean }>('/v2/onboarding')),
     ]);
     return { signIns: signIns ? signIns.items.length : null, bindingSubjects: bindings ? bindings.map((b) => b.subject) : null, enrolmentTokens: tokens ? tokens.length : null,
       devices: devices ? devices.length : null, devicesWithBundle: devices ? devices.filter((d) => d.bundle_sha256).length : null,
-      policies: policies ? policies.length : null, policiesPromoted: policies ? policies.filter((p) => p.mode !== 'dry_run').length : null };
+      policies: policies ? policies.length : null, policiesPromoted: policies ? policies.filter((p) => p.mode !== 'dry_run').length : null,
+      siemOrChat: onDevices ? onDevices.siem_or_chat : null, complianceReport: onDevices ? onDevices.compliance_report : null };
   }, [me.tenant_id]);
   const toggle = (id: string) => setSkipped((s) => { const n = s.includes(id) ? s.filter((x) => x !== id) : [...s, id]; try { localStorage.setItem(key, JSON.stringify(n)); } catch { /* not persisted */ } return n; });
   if (q.loading && !q.data) return <><PageHeader title={ct('onb.title')} /><Skeleton rows={6} /></>;
@@ -51,11 +53,11 @@ export function Onboarding() {
         {steps.map((s) => (
           <li key={s.id} className={`step step-${s.state}`} data-state={s.state}>
             <div>
-              <strong>{ct(s.title)}</strong> <Pill tone={tone(s.state)}>{s.state === 'unknown' ? ct('onb.state.unknown', { role: s.needs ?? '' }) : ct(`onb.state.${s.state}`)}</Pill>
+              <strong>{ct(s.title)}</strong> <Pill tone={tone(s.state)}>{s.state === 'unknown' ? ct('onb.state.unknown', { role: s.needs }) : ct(`onb.state.${s.state}`)}</Pill>
               <div className="muted">{ct(s.detail)}</div>
             </div>
             <div className="row-actions">
-              {s.state !== 'unavailable' && s.state !== 'done' && <button className="btn sm" onClick={() => navigate(s.route)}>{ct('onb.go')}</button>}
+              {s.route && s.state !== 'done' && <button className="btn sm" onClick={() => navigate(s.route!)}>{ct('onb.go')}</button>}
               {(s.state === 'pending' || s.state === 'skipped') && <button className="btn sm ghost" onClick={() => toggle(s.id)}>{s.state === 'skipped' ? ct('onb.unskip') : ct('onb.skip')}</button>}
             </div>
           </li>

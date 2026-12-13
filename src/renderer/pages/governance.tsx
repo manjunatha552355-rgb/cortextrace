@@ -42,7 +42,7 @@ export function ConsentScreen({ status, onAnswered }: { status: any; onAnswered:
         <h2 style={{ fontSize: 14 }}>{tg('consent.summary', {}, l)}</h2>
         <p>{st.notice.summary}</p>
         <div className="check-list">
-          {st.notice.categories.map((c: any) => <div key={c.id} className="check-item"><span className="dot" style={{ marginTop: 5 }} /><div><strong>{c.collected}</strong><div className="dim">Why: {c.purpose} Kept: {c.retention}.</div></div></div>)}
+          {st.notice.categories.map((c: any) => <div key={c.id} className="check-item"><span className="dot" style={{ marginTop: 5 }} /><div><strong>{c.collected}</strong><div className="dim">{t('pg.governance.why_kept', { purpose: c.purpose, retention: c.retention })}</div></div></div>)}
         </div>
         <button className="btn sm" aria-expanded={full} onClick={() => setFull(!full)}>{tg(full ? 'consent.hide_full' : 'consent.read_full', {}, l)}</button>
         {full && <div style={{ whiteSpace: 'pre-wrap', margin: '10px 0' }} data-testid="consent-full">{st.notice.text}</div>}
@@ -124,7 +124,7 @@ export function PrivacyConsent({ cfg }: { cfg: any }) {
               </div>
             ))}
             {s.withdraw_available_at && <div className="dim" role="note">{tg('withdraw.rate', { time: fmtDateTime(s.withdraw_available_at) })}</div>}
-            <h3 style={{ margin: '16px 0 6px', fontSize: 13 }}>Notice {s.notice.version}</h3>
+            <h3 style={{ margin: '16px 0 6px', fontSize: 13 }}>{t('pg.governance.notice_v', { version: s.notice.version })}</h3>
             {s.notice.languages.length > 1 && <div className="toolbar"><Segmented label={t('pg.governance.notice_language')} value={lang} onChange={setLang} options={s.notice.languages.map((x: string) => ({ id: x, label: x }))} /></div>}
             <p>{s.notice.summary}</p>
             <details><summary>{tg('consent.read_full')}</summary><div style={{ whiteSpace: 'pre-wrap' }}>{s.notice.text}</div></details>
@@ -222,7 +222,7 @@ export function ConsentAdminPage({ nav }: PageProps) {
       <Card title={t('pg.governance.coverage')} sub={t('pg.governance.users_with_current_consent_on_this')} right={<><button className="btn sm" onClick={() => nav('audit', { category: 'consent' })}>{t('pg.governance.consent_audit_trail')}</button> <button className="btn sm" onClick={() => void invoke('consent.export')}>{t('pg.governance.export')}</button></>}>
         <State error={q.error} loading={q.loading && !q.data} retry={() => void q.refetch()}>
           <div className="num" style={{ fontSize: 22 }}>{cur.length ? Math.round((given / cur.length) * 100) : 0}%</div>
-          <div className="dim">{given} of {cur.length} {t('pg.governance.user_and_device_pairs_fleet_wide')}</div>
+          <div className="dim">{t('pg.governance.n_of', { n: given, total: cur.length })} {t('pg.governance.user_and_device_pairs_fleet_wide')}</div>
           <div className="toolbar"><Segmented label={t('pg.governance.status_filter')} value={status} onChange={setStatus} options={[{ id: '', label: t('pg.governance.all') }, { id: 'given', label: t('pg.governance.given') }, { id: 'withdrawn', label: t('pg.governance.withdrawn_2') }, { id: 'superseded', label: t('pg.governance.superseded') }]} /></div>
           {!q.data?.items.length ? <Empty title={t('pg.governance.no_consent_records_yet')}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
             <table className="table"><thead><tr><th>{t('pg.governance.when')}</th><th>{t('pg.governance.user')}</th><th>{t('pg.governance.device')}</th><th>{t('pg.governance.status')}</th><th>{t('pg.governance.notice')}</th><th>{t('pg.governance.method')}</th></tr></thead>
@@ -237,7 +237,7 @@ export function ConsentAdminPage({ nav }: PageProps) {
               <span className="badge">{tg(v.legal_review === 'pending' ? 'consent.badge.template' : 'consent.badge.org')}</span></div>
             {Object.entries(v.texts as Record<string, string>).map(([lang, text]) => (
               <details key={lang} open={lang === 'en'}><summary>{lang}</summary>
-                {(v.diff[lang] ?? []).length > 0 && <pre className="mono" aria-label={`Changes since the previous version (${lang})`}>{v.diff[lang].join('\n')}</pre>}
+                {(v.diff[lang] ?? []).length > 0 && <pre className="mono" aria-label={t('pg.governance.changes', { lang })}>{v.diff[lang].join('\n')}</pre>}
                 <div style={{ whiteSpace: 'pre-wrap' }}>{text}</div></details>
             ))}
           </>)}
@@ -265,15 +265,15 @@ export function BackupsTab() {
   return (
     <>
       {msg && <div className="banner" role="status" style={{ margin: '0 0 12px' }}>{msg}</div>}
-      {s?.last_backup?.status === 'failed' && <div className="banner warn" role="alert">The last backup failed: {s.last_backup.detail}{t('pg.governance.nothing_was_deleted_free_disk_space')}</div>}
+      {s?.last_backup?.status === 'failed' && <div className="banner warn" role="alert">{t('pg.governance.backup_failed', { detail: s.last_backup.detail })}{t('pg.governance.nothing_was_deleted_free_disk_space')}</div>}
       <Card title={t('pg.governance.backups')} sub={t('pg.governance.encrypted_copies_of_cortextrace_s_own')} right={<><button className="btn sm" disabled={!!busy} onClick={() => void act('run', () => invoke('backup.run'), (r) => r.status === 'ok' ? t('pg.governance.backup_completed') : t('pg.governance.backup_failed_see_the_alert_for'))}>{t('pg.governance.back_up_now')}</button> <button className="btn sm" disabled={!!busy} onClick={() => void act('verify', () => invoke('backup.verify'), (r) => r.detail)}>{t('pg.governance.verify_now')}</button></>}>
         <State error={q.error} loading={q.loading && !s} retry={() => void q.refetch()}>
           {s && (<>
             <div className="form-row"><div>{t('pg.governance.last_backup')}</div><div>{when(s.last_backup)}</div></div>
             <div className="form-row"><div>{t('pg.governance.last_verified_restore')}</div><div>{when(s.last_verified_restore)}{s.last_drill?.status === 'failed' && <Badge ok={false}>{t('pg.governance.last_drill_failed')}</Badge>}</div></div>
             <div className="form-row"><div>{t('pg.governance.replica')}</div><div>{s.replica.configured ? <Badge ok={s.replica.healthy}>{s.replica.healthy ? 'healthy' : 'unreachable'}: {s.replica.location}</Badge> : <span className="dim">{t('pg.governance.not_configured_set_backup_replica_location')}</span>}</div></div>
-            <div className="form-row"><div>{t('pg.governance.schedule')}</div><div>{s.schedule}, restore drill {s.drill}</div></div>
-            <div className="form-row"><div>{t('pg.governance.encryption')}</div><div>{s.encryption.cipher}, key in {s.encryption.key_protection}, fingerprint <span className="mono">{s.encryption.key_fingerprint.slice(0, 16)}</span>{s.encryption.recovery_key ? ', recovery key set' : ''}</div></div>
+            <div className="form-row"><div>{t('pg.governance.schedule')}</div><div>{t('pg.governance.schedule_drill', { schedule: s.schedule, drill: s.drill })}</div></div>
+            <div className="form-row"><div>{t('pg.governance.encryption')}</div><div>{t('pg.governance.cipher', { cipher: s.encryption.cipher, place: s.encryption.key_protection })} <span className="mono">{s.encryption.key_fingerprint.slice(0, 16)}</span>{s.encryption.recovery_key ? t('pg.governance.recovery') : ''}</div></div>
             <p className="dim">{t('pg.governance.backups_cannot_be_deleted_by_a')}</p>
           </>)}
         </State>
@@ -294,8 +294,8 @@ export function BackupsTab() {
         {!s?.holds.length ? <Empty title={t('pg.governance.no_legal_holds')}><p><button className="btn sm" onClick={() => void q.refetch()}>{t('cta.refresh')}</button></p></Empty> : (
           <table className="table"><thead><tr><th>{t('pg.governance.scope')}</th><th>{t('pg.governance.reason')}</th><th>{t('pg.governance.created')}</th><th><span className="sr-only">{t('table.actions')}</span></th></tr></thead>
             <tbody>{s.holds.map((h: any) => (
-              <tr key={h.hold_id}><td>{Object.entries(h.scope).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('; ')}</td><td>{h.reason}</td><td>{fmtDateTime(h.created_at)} by {h.created_by}</td>
-                <td>{h.released_at ? <span className="dim">released {fmtAgo(h.released_at)}</span> : <button className="btn sm" onClick={() => setRel({ id: h.hold_id, reason: '' })}>{t('pg.governance.release')}</button>}</td></tr>))}</tbody></table>
+              <tr key={h.hold_id}><td>{Object.entries(h.scope).map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`).join('; ')}</td><td>{h.reason}</td><td>{t('ui.when_by', { when: fmtDateTime(h.created_at), who: h.created_by })}</td>
+                <td>{h.released_at ? <span className="dim">{t('pg.governance.released', { when: fmtAgo(h.released_at) })}</span> : <button className="btn sm" onClick={() => setRel({ id: h.hold_id, reason: '' })}>{t('pg.governance.release')}</button>}</td></tr>))}</tbody></table>
         )}
         <div className="toolbar" style={{ marginTop: 12 }}>
           <input className="input" aria-label={t('pg.governance.users_comma_separated')} placeholder={t('pg.governance.users')} value={scope.user} onChange={(e) => setScope({ ...scope, user: e.target.value })} />

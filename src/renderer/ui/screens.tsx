@@ -104,7 +104,7 @@ export function AlertLines({ severity, what, why, evidence, next, at }: AlertLin
   return (
     <div className={`alert3 sev-edge-${severity}`}>
       <div className="alert3-row"><span className="alert3-k">{t('alert.what')}</span><div className="alert3-v"><SeverityLabel s={severity} /> {what} <span className="muted"><Time ts={at} /></span></div></div>
-      <div className="alert3-row"><span className="alert3-k">{t('alert.why')}</span><div className="alert3-v">{why}{evidence?.length ? <span className="alert3-ev">{evidence.map((e) => <a key={e.href + e.label} href={e.href} className="badge">{e.label}</a>)}</span> : null}</div></div>
+      <div className="alert3-row"><span className="alert3-k">{t('alert.why')}</span><div className="alert3-v">{why}{evidence?.length ? <span className="alert3-ev">{evidence.map((e) => <a key={e.href + e.label} href={e.href} className="badge" title={e.label}>{e.label}</a>)}</span> : null}</div></div>
       <div className="alert3-row"><span className="alert3-k">{t('alert.next')}</span><div className="alert3-v alert3-actions">{next.map((a) => <button key={a.id} className={`btn sm ${a.kind === 'primary' ? 'primary' : a.kind === 'danger' ? 'danger' : ''}`} onClick={a.onClick}>{a.label}</button>)}</div></div>
     </div>
   );
@@ -421,7 +421,7 @@ export function ShortcutSheet({ open, onClose, extra = [] }: { open: boolean; on
     <dialog ref={ref} className="reason-dialog" aria-labelledby="sc-title" onCancel={(e) => { e.preventDefault(); onClose(); }}>
       {open && <>
         <h2 id="sc-title">{t('shortcuts.title')}</h2>
-        {[{ title: 'Everywhere', shortcuts: GLOBAL_SHORTCUTS }, ...extra].map((g) => (
+        {[{ title: t('shortcuts.everywhere'), shortcuts: GLOBAL_SHORTCUTS }, ...extra].map((g) => (
           <div key={g.title}><div className="section-title">{g.title}</div>
             <dl className="kv">{g.shortcuts.map((s) => <div key={s.keys} className="kv-pair"><dt>{kbd(s.keys)}</dt><dd>{s.label}</dd></div>)}</dl>
           </div>

@@ -23,7 +23,9 @@ async function ok(res: Response, what: string) {
 }
 
 // ---------- HashiCorp Vault: token / AppRole / Kubernetes auth; KV v2, database and AWS engines ----------
-export interface HashiCorpConfig { address: string; namespace?: string | null; auth: { method: 'token'; token: string } | { method: 'approle'; role_id: string; secret_id: string } | { method: 'kubernetes'; role: string; jwt: string }; kv_mount?: string; dynamic_mount?: string }
+export type VaultAuth = { method: 'token'; token: string } | { method: 'approle'; role_id: string; secret_id: string } | { method: 'kubernetes'; role: string; jwt: string };
+/** `auth` as a function is asked again at every login: a mounted Kubernetes token is replaced every hour. */
+export interface HashiCorpConfig { address: string; namespace?: string | null; auth: VaultAuth | (() => Promise<VaultAuth>); kv_mount?: string; dynamic_mount?: string }
 export class HashiCorpVault implements VaultConnector {
   readonly type = 'hashicorp_vault';
   private token: string | null = null;
@@ -32,7 +34,7 @@ export class HashiCorpVault implements VaultConnector {
   constructor(c: HashiCorpConfig, f: Fetch = fetch) { this.c = c; this.f = f; }
   private async auth(): Promise<string> {
     if (this.token) return this.token;
-    const a = this.c.auth;
+    const a = typeof this.c.auth === 'function' ? await this.c.auth() : this.c.auth;
     if (a.method === 'token') return (this.token = a.token);
     const path = a.method === 'approle' ? 'auth/approle/login' : 'auth/kubernetes/login';
     const body = a.method === 'approle' ? { role_id: a.role_id, secret_id: a.secret_id } : { role: a.role, jwt: a.jwt };
@@ -43,8 +45,12 @@ export class HashiCorpVault implements VaultConnector {
     return { 'content-type': 'application/json', ...(token ? { 'x-vault-token': token } : {}), ...(this.c.namespace ? { 'x-vault-namespace': this.c.namespace } : {}) };
   }
   private async call(method: string, path: string, body?: unknown) {
-    const t = await this.auth();
-    return ok(await this.f(`${this.c.address}/v1/${path}`, { method, headers: this.headers(t), body: body === undefined ? undefined : JSON.stringify(body) }), `vault ${method} ${path.split('/')[0]}`);
+    const send = async () => this.f(`${this.c.address}/v1/${path}`, { method, headers: this.headers(await this.auth()), body: body === undefined ? undefined : JSON.stringify(body) });
+    const cached = this.token !== null;
+    let r = await send();
+    // Vault answers 403 both for "not allowed" and for an expired login: log in again once before believing the first
+    if (r.status === 403 && cached) { this.token = null; r = await send(); }
+    return ok(r, `vault ${method} ${path.split('/')[0]}`);
   }
   async test(): Promise<TestResult> {
     const r = (await (await this.call('GET', 'auth/token/lookup-self')).json()) as any;

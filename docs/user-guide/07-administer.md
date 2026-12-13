@@ -61,6 +61,15 @@ On its own, CortexTrace protects one device and needs no server. Organisations c
 - **The fleet server and web console**: one place to see every enrolled device's agents, incidents and approvals, with single sign-on (OIDC) and role-based access. Enrolling a device switches it to *managed* mode.
 - **The privileged endpoint sensor** (**Endpoint protection**): an optional native component that adds device isolation, file rollback and network enforcement for agents that ignore proxy settings. It is off by default, runs only on managed devices with consent, and is a technical preview in this beta.
 
+### Connect this computer to a fleet server
+
+1. In the web console, open **Enrolment tokens** and create a token. The console shows one command for each operating system. The token works only for as long and as often as you set.
+2. On the computer, run the command in a terminal (on Windows, in PowerShell). CortexTrace may be open or closed.
+3. CortexTrace shows the name of the server and asks **Connect this computer?** Select **Connect** only if your organisation gave you this command.
+4. Back in the console, the computer appears under **Devices**.
+
+After joining, the settings your organisation controls show **Managed by your organisation** and cannot be changed on the computer.
+
 See `docs/FLEET_SERVER.md`, `docs/CONSOLE.md` and `docs/SENSOR.md` in the repository for setup.
 
 ## Uninstall

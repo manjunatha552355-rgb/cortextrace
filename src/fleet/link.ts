@@ -1,6 +1,7 @@
 // Connects the engine to the fleet server when the device is enrolled (items 4, 17, 18).
 // Control reaches the engine only through this mTLS channel (never local HTTP). Policy bundles become policies +
 // locked settings; signed `kill` commands stop sessions through the same Engine.killSession as the local kill switch.
+import { arch, hostname, platform, release } from 'node:os';
 import { join } from 'node:path';
 import { rmSync, writeFileSync } from 'node:fs';
 import { PRIVILEGED_BUNDLE_FILE } from '../sensor/trust.ts';
@@ -165,6 +166,11 @@ class ApprovalLink {
 }
 
 export const fleetDir = (dataDir: string) => join(dataDir, 'fleet');
+export interface EnrolRequest { server_url: string; token: string; ca_pem?: string; ca_sha256?: string }
+/** Joins this computer to a fleet (item 17). The token is used once and never stored. */
+export const enrolDevice = (dataDir: string, o: EnrolRequest, version: string) => FleetClient.enrol(fleetDir(dataDir), {
+  ...o, device: { hostname: process.env.CORTEXTRACE_HOSTNAME || hostname(), /* a pod reports the name of its node */ os: platform() === 'win32' ? 'windows' : platform() === 'darwin' ? 'macos' : 'linux', os_version: release(), arch: arch(), hardware_serial_sha256: null, engine_version: version, sensor_version: null },
+});
 const POLL_MS = 10_000, APPROVAL_POLL_MS = 2_000;
 
 export function startFleetLink(engine: Engine, opts: { dir: string; version: string; poll_ms?: number; approval_poll_ms?: number }): { agent: FleetAgent; callbackUrl: ApprovalLink['callbackUrl']; stop(): void } | null {

@@ -22571,6 +22571,83 @@
         ]
       }
     },
+    "/v2/onboarding": {
+      "get": {
+        "operationId": "getOnboarding",
+        "summary": "Setup steps done on devices: a SIEM export or chat channel exists, a compliance report was made",
+        "tags": [
+          "dashboard"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Setup steps done on devices: a SIEM export or chat channel exists, a compliance report was made",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "siem_or_chat": {
+                      "type": "boolean"
+                    },
+                    "compliance_report": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "siem_or_chat",
+                    "compliance_report"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "openid"
+            ]
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "x-auth": [
+          "user",
+          "api_key"
+        ],
+        "x-roles": [
+          "owner",
+          "admin",
+          "policy_admin",
+          "responder",
+          "analyst",
+          "auditor"
+        ],
+        "x-items": [
+          60
+        ]
+      }
+    },
     "/v2/stream": {
       "get": {
         "operationId": "stream",

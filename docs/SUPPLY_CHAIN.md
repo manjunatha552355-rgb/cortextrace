@@ -16,6 +16,7 @@ Items 9 to 14, 16, 40, 42 and 45 of the v2 spec. Decisions: WSB-1 to WSB-38 in `
 ## How it plugs in
 - The gate calls `SupplyService.gateChecks` for every action; findings join the rule hits and may force `ask` or `deny` (not in observe mode, where they only shape `would_decision`).
 - Every stored event passes `SupplyService.onEvent`: classification label, untrusted-content scan, install badges, lockfile checks, identity verification of started agents, MCP process discovery, intel matching.
+- Known advisories are looked up and cached per package version, also for well-known packages, so an old vulnerable release of a popular library is reported (`lodash 4.17.15`: warn, with the advisory ids).
 - Personal mode keeps v1 behaviour by default: observe gate, unknown MCP servers warn only.
 
 ## MCP shim

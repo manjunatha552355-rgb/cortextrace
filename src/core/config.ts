@@ -234,10 +234,15 @@ export const configSchema = z.object({
     /** item 4: a fleet-wide kill of more than 10 devices needs a second approver */
     fleet_requires_second_approver: z.boolean().default(true),
   }).prefault({}),
-  /** items 17 and 18: managed devices. server_url is set by enrolment; the enrolment token is read from a file that is deleted after use */
+  /**
+   * items 17, 18 and 49: managed devices. server_url is set by enrolment. Device management enrols silently by setting server_url and
+   * enrolment_token_file: the engine joins the fleet at its next start and deletes (or empties) the file. ca_sha256 is the fingerprint
+   * of the server's own root certificate; leave it out when the server has a publicly trusted one.
+   */
   fleet: z.object({
     server_url: z.string().url().refine((u) => u.startsWith('https://'), 'must be https').nullable().default(null),
     enrolment_token_file: z.string().max(1024).nullable().default(null),
+    ca_sha256: z.string().regex(/^[0-9a-f]{64}$/).nullable().default(null),
     rollout: z.object({
       canary_percent: z.number().int().min(1).max(100).default(5),
       auto_rollback_multiplier: z.number().min(1).max(100).default(3),
@@ -725,7 +730,7 @@ export class ConfigStore {
   /** set by the engine: writes the audit entry for every applied change */
   onAudit: ((before: Config, after: Config, ctx: ChangeContext, weakenings: string[]) => void) | null = null;
 
-  /** item 49: settings pushed by device management (MSI properties, managed preferences, /etc/cortextrace/managed.json). They win over the local file and cannot be changed locally. */
+  /** item 49: settings pushed by device management as a managed.json file (managedConfigPath). They win over the local file and cannot be changed locally. */
   readonly managed: Record<string, unknown>;
   /** item 18: dotted paths (a path covers everything below it) locked by the signed bundle of the fleet server; only the fleet or the engine itself changes them */
   fleetLocked: string[] = [];
@@ -780,7 +785,7 @@ export class ConfigStore {
   }
 }
 
-/** Where device management drops the managed settings file (written by the MSI, PKG or package post-install from the managed properties). */
+/** Where device management drops the managed settings file (written by the install scripts of src/integrations/mdm.ts). Only an administrator can write there. */
 export function managedConfigPath(): string | null {
   if (process.env.CORTEXTRACE_MANAGED_CONFIG !== undefined) return process.env.CORTEXTRACE_MANAGED_CONFIG || null;
   if (process.platform === 'win32') return join(process.env.ProgramData ?? 'C:\ProgramData', 'Cortextrace', 'managed.json');

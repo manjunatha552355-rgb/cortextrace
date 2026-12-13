@@ -2,6 +2,7 @@
 // shared indicators; status with a note, owner, ticket link, notes, response actions, merge and split, report.
 // The SLA rule and the Markdown report are the desktop's (src/renderer/ui/incident.ts).
 import { SEVERITIES, type AgentEvent, type Severity } from '../../src/core/schema.ts';
+import { hostOf } from '../../src/detection/browser.ts';
 import { incidentMarkdown, slaStatus, type IncidentStatus } from '../../src/renderer/ui/incident.ts';
 import { ApiError, deviceVisibility, notFound, reply, type Ctx, type Handler } from '../app.ts';
 import { randomId } from '../crypto.ts';
@@ -19,10 +20,16 @@ const WORST = `array_position(ARRAY['CRITICAL','HIGH','MEDIUM'], severity), ts`;
 const titleOf = (e: AgentEvent) => (str(e.payload.rule_name) ?? str(e.payload.summary) ?? `${e.decision === 'deny' ? 'Blocked' : e.event_type.replace(/_/g, ' ')}: ${str(e.payload.command) ?? str(e.payload.target) ?? str(e.payload.path) ?? str(e.payload.host) ?? e.agent_type}`).slice(0, 300);
 const whyOf = (e: AgentEvent) => (str(e.payload.reason) ?? str(e.payload.explanation) ?? `${e.severity} event from ${e.agent_type}`).slice(0, 1000);
 /** Values that tie alerts on different devices together. Only HIGH and CRITICAL alerts are joined this way: a host two MEDIUM alerts have in common means little. */
-const indicatorsOf = (e: AgentEvent) => (rank(e.severity) < rank('HIGH') ? [] : ['destination', 'domain', 'sha256', 'package', 'canary_id'].flatMap((k) => {
-  const v = str(e.payload[k]) ?? str((e.payload.details as Row | undefined)?.[k]);
-  return v ? [`${k}:${v}`.slice(0, 300)] : [];
-}));
+const indicatorsOf = (e: AgentEvent) => {
+  if (rank(e.severity) < rank('HIGH')) return [];
+  const named = ['destination', 'domain', 'sha256', 'package', 'canary_id'].flatMap((k) => {
+    const v = str(e.payload[k]) ?? str((e.payload.details as Row | undefined)?.[k]);
+    return v ? [`${k}:${v}`] : [];
+  });
+  // an upload alert is a command: the host it talked to is only in the text
+  const hosts = [...(str(e.payload.command) ?? '').matchAll(/https?:\/\/[^\s"'`<>|;)]+/gi)].map((m) => hostOf(m[0])).filter((h) => h && !/^(localhost|127\.)/.test(h));
+  return [...new Set([...named, ...hosts.map((h) => `destination:${h}`)])].map((x) => x.slice(0, 300));
+};
 const keyOf = (e: AgentEvent) => (e.session_id ? `s:${e.device_id ?? ''}:${e.session_id}` : `u:${e.user_id ?? e.device_id ?? ''}:${e.agent_type}`);
 
 /** Called with every accepted batch; returns the incidents it touched. A batch that arrives twice changes nothing (one row per event id). */

@@ -206,6 +206,9 @@ test('engine: a due schedule writes user-only files to its folder and is audited
       const pptx = readFileSync(join(good.folder, files.find((f) => f.endsWith('.pptx'))!));
       assert.ok(unzip(pptx).has('ppt/media/logo.png'), 'branding applied to the scheduled PPTX');
       assert.match(readFileSync(join(good.folder, files.find((f) => f.endsWith('.html'))!), 'utf8'), /#aa2200/);
+      const md = readFileSync(join(good.folder, files.find((f) => f.endsWith('.md'))!), 'utf8');
+      assert.match(md, /points since 2026-12-0[12]\./, 'compared with the score of the day before');
+      assert.equal(e.postureHistory().length, 2, 'one score a day');
       if (process.platform !== 'win32') assert.equal(statSync(join(good.folder, files[0]!)).mode & 0o077, 0, 'user-only');
       const actions = e.audit.list({ limit: 50 } as any).entries.map((a) => a.action);
       assert.ok(actions.includes('report.scheduled'));

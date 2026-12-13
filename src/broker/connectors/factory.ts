@@ -109,24 +109,21 @@ export function createConnector(c: VaultConfig, d: FactoryDeps): VaultConnector 
   const cred = (ref: string | null) => async () => { if (!ref) throw new Error('this auth method needs a credential_ref'); return d.credential(ref); };
   switch (c.type) {
     case 'hashicorp_vault': {
-      // Auth credentials are resolved on first use by a lazily built client.
-      let inner: HashiCorpVault | null = null;
-      const get = async () => {
-        if (inner) return inner;
+      // The credential is resolved at each login, never kept here.
+      const auth = async () => {
         const secret = await d.credential(c.credential_ref);
-        const auth = c.auth_method === 'token' ? { method: 'token' as const, token: secret }
+        return c.auth_method === 'token' ? { method: 'token' as const, token: secret }
           : c.auth_method === 'approle' ? { method: 'approle' as const, ...(JSON.parse(secret) as { role_id: string; secret_id: string }) }
             : { method: 'kubernetes' as const, role: c.role ?? '', jwt: secret || (existsSync(K8S_TOKEN) ? readFileSync(K8S_TOKEN, 'utf8').trim() : '') };
-        inner = new HashiCorpVault({ address: c.address, namespace: c.namespace, auth, kv_mount: c.engine === 'kv2' ? c.mount : 'secret', dynamic_mount: c.mount }, f);
-        return inner;
       };
+      const v = new HashiCorpVault({ address: c.address, namespace: c.namespace, auth, kv_mount: c.engine === 'kv2' ? c.mount : 'secret', dynamic_mount: c.mount }, f);
       return {
         type: c.type,
-        test: async () => (await get()).test(),
-        read: async (p) => { if (c.engine !== 'kv2') throw new Error(`the ${c.engine} engine issues dynamic credentials; use a dynamic reference`); return (await get()).read(p); },
-        mintDynamic: async (role, ttl) => { if (c.engine === 'kv2') throw new Error('KV v2 holds static secrets; use a static reference'); return (await get()).mintDynamic(role, ttl); },
-        revoke: async (id) => (await get()).revoke(id),
-        list: async (prefix) => (await get()).list(prefix),
+        test: async () => v.test(),
+        read: async (p) => { if (c.engine !== 'kv2') throw new Error(`the ${c.engine} engine issues dynamic credentials; use a dynamic reference`); return v.read(p); },
+        mintDynamic: async (role, ttl) => { if (c.engine === 'kv2') throw new Error('KV v2 holds static secrets; use a static reference'); return v.mintDynamic(role, ttl); },
+        revoke: async (id) => v.revoke(id),
+        list: async (prefix) => v.list(prefix),
       };
     }
     case 'aws_secrets_manager': {
