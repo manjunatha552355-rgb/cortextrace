@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cortextrace"
+version = "2.0.0.dev0"
+description = "Report events and ask the Cortextrace policy gate before an AI agent acts"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["ai-agents", "security", "guardrails", "opentelemetry"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Security",
+  "Typing :: Typed",
+]
+
+[project.urls]
+Source = "https://github.com/manjunatha552355-rgb/cortextrace/tree/main/sdk/python"
+
+[tool.setuptools]
+packages = ["cortextrace"]
+
+[tool.setuptools.package-data]
+cortextrace = ["py.typed"]

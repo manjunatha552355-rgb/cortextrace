@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'v2/**']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -31,6 +32,160 @@ jobs:
         run: npm run bench
         env:
           BENCH_EVENTS: '20000'
+
+  # Item 19: the OIDC login flow against a real Keycloak (the fake-IdP suite in tests/wsc-oidc.test.ts runs in `test` already).
+  # Keycloak serves HTTPS with a throwaway self-signed certificate made in this job; Node trusts it through NODE_EXTRA_CA_CERTS.
+  # REQUIRE_KEYCLOAK=1 turns "Keycloak not reachable" into a failure instead of a skip.
+  oidc-keycloak:
+    name: OIDC login against Keycloak
+    runs-on: ubuntu-latest
+    env:
+      KEYCLOAK_IMAGE: quay.io/keycloak/keycloak:26.0
+      KC_DIR: ${{ github.workspace }}/.kc
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Throwaway TLS certificate (test only)
+        run: |
+          mkdir -p "$KC_DIR"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost"             -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -keyout "$KC_DIR/tls.key" -out "$KC_DIR/tls.crt"
+          chmod 644 "$KC_DIR/tls.key" "$KC_DIR/tls.crt"
+      - name: Start Keycloak with the test realm
+        run: |
+          docker run -d --name keycloak -p 8443:8443             -v "$KC_DIR:/certs:ro"             -v "$GITHUB_WORKSPACE/tests/fixtures/keycloak:/opt/keycloak/data/import:ro"             "$KEYCLOAK_IMAGE" start-dev --import-realm             --https-port=8443 --https-certificate-file=/certs/tls.crt --https-certificate-key-file=/certs/tls.key             --hostname=https://localhost:8443
+      - name: Wait for the realm
+        run: |
+          for i in $(seq 1 90); do
+            curl -sf --cacert "$KC_DIR/tls.crt" https://localhost:8443/realms/cortextrace/.well-known/openid-configuration >/dev/null && exit 0
+            sleep 2
+          done
+          docker logs keycloak
+          echo "Keycloak did not become ready" >&2
+          exit 1
+      - name: OIDC login suite (fake IdP and Keycloak)
+        run: node --test tests/wsc-oidc.test.ts
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/.kc/tls.crt
+          OIDC_KEYCLOAK_ISSUER: https://localhost:8443/realms/cortextrace
+          REQUIRE_KEYCLOAK: '1'
+      - name: Keycloak logs
+        if: failure()
+        run: docker logs keycloak | tail -200
+
+  anchor-receiver:
+    name: Anchor receiver
+    runs-on: ubuntu-latest
+    services:
+      localstack:
+        # pinned: from 2026-03-23 the unpinned image needs a paid licence; 4.12 is the last free Community release LocalStack names
+        image: localstack/localstack:4.12
+        ports: ['4566:4566']
+        env:
+          SERVICES: s3,kms
+    defaults:
+      run:
+        working-directory: anchor-receiver
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: anchor-receiver/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Wait for LocalStack
+        run: for i in $(seq 1 30); do curl -sf http://localhost:4566/_localstack/health && break; sleep 2; done || true
+      # The LocalStack test is skipped (not failed) if the service container did not come up.
+      - run: npm test
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
+  # The fleet tests again on a real Postgres and ClickHouse. In `test` they run on PGlite, which sends parameters differently
+  # and has one connection: what only fails on a real server is found here.
+  fleet-postgres:
+    name: Fleet server on Postgres and ClickHouse
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+      clickhouse:
+        image: clickhouse/clickhouse-server:25.8
+        env: { CLICKHOUSE_USER: ct, CLICKHOUSE_PASSWORD: test }
+        ports: ['8123:8123']
+    env:
+      CORTEXTRACE_TEST_POSTGRES: postgres://postgres:test@127.0.0.1:5432/postgres
+      CLICKHOUSE_URL: http://127.0.0.1:8123
+      CLICKHOUSE_USER: ct
+      CLICKHOUSE_PASSWORD: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Wait for ClickHouse
+        run: for i in $(seq 1 30); do curl -sf http://127.0.0.1:8123/ping && exit 0; sleep 2; done; exit 1
+      # every test file that uses the fleet fixture, one after the other: they create databases on the same server
+      - run: node --test --test-concurrency=1 $(grep -lE "wsc-fixture|testDriver|CLICKHOUSE_URL" tests/*.test.ts)
+
+  # The vault connectors against HashiCorp Vault and LocalStack (item 6).
+  broker-live:
+    name: Vault connectors
+    runs-on: ubuntu-latest
+    services:
+      vault:
+        image: hashicorp/vault:1.20
+        env: { VAULT_DEV_ROOT_TOKEN_ID: root, SKIP_SETCAP: '1' }
+        ports: ['8200:8200']
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test }
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 20
+      localstack:
+        image: localstack/localstack:4.12 # the last free release, see anchor-receiver
+        env: { SERVICES: 'secretsmanager,sts' }
+        ports: ['4566:4566']
+    env:
+      CORTEXTRACE_TEST_VAULT: http://localhost:8200
+      CORTEXTRACE_TEST_VAULT_PG: postgresql://postgres:test@postgres:5432/postgres?sslmode=disable
+      CORTEXTRACE_TEST_AWS_ENDPOINT: http://localhost:4566
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Wait for both
+        run: for i in $(seq 1 45); do curl -sf http://localhost:8200/v1/sys/health && curl -sf http://localhost:4566/_localstack/health && exit 0; sleep 2; done; exit 1
+      - run: node --test tests/broker-live.test.ts
+
+  # Items 17 and 22: the Helm chart, the DaemonSet and the admission webhook on a kind cluster, with images built here.
+  kubernetes:
+    name: Kubernetes (kind)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f deploy/Dockerfile.server -t ci/server:test .
+      - run: docker build -f deploy/docker/Dockerfile -t ci/engine:test .
+      - name: Cluster with both images
+        run: |
+          kind create cluster --name ci
+          kind load docker-image ci/server:test ci/engine:test --name ci
+      - run: bash scripts/k8s-e2e.sh
+        env:
+          SERVER_IMAGE: ci/server:test
+          ENGINE_IMAGE: ci/engine:test
+          NODE: ci-control-plane
 
   e2e:
     name: Desktop E2E (${{ matrix.os }})
@@ -72,3 +227,83 @@ jobs:
         with:
           name: e2e-screenshots-${{ matrix.os }}
           path: e2e-screenshots
+
+  # Web console e2e (items 56, 52): every screen for several roles, themes and widths, the main flows, a11y and contrast,
+  # and the Home visual comparison (enforced where a baseline directory for the platform exists).
+  console-e2e:
+    name: Console E2E (${{ matrix.os }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Allow Chromium sandbox (Linux)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Console E2E
+        if: runner.os != 'Linux'
+        run: npm run e2e:console
+        env:
+          E2E_OUT: console-screenshots
+      - name: Console E2E (Linux, headless display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run e2e:console
+        env:
+          E2E_OUT: console-screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: console-screenshots-${{ matrix.os }}
+          path: console-screenshots
+
+  # Native sensor (items 62 to 75): the Rust workspace builds and tests on Windows and Linux with every warning an error.
+  # Kernel parts (minifilter, eBPF programs) are not built or loaded here.
+  sensor:
+    name: Sensor (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: sensor
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --locked
+      - run: cargo test --locked
+
+  # The macOS friend kit (tools/mac-friend) run exactly as a person would run it: ci, typecheck, full tests, source e2e,
+  # unsigned .app build, ad-hoc sign, packaged-app smoke test, report zip. macos-latest is free on public repositories.
+  mac-kit:
+    name: Mac friend kit (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Run the kit
+        run: bash tools/mac-friend/RUN-ME.command
+        env:
+          CT_STRICT: '1'
+          CT_REPORT_DIR: ${{ runner.temp }}/report
+          CT_WORK_DIR: ${{ runner.temp }}/ct-work
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cortextrace-mac-report
+          path: ${{ runner.temp }}/report/*.zip

@@ -1,0 +1,10 @@
+CorteXtrace fleet server installed as {{ include "cortextrace.name" . }}.
+
+First start creates the internal CA, the first tenant and prints a 24-hour bootstrap admin API key ONCE in the pod log:
+  kubectl logs deploy/{{ include "cortextrace.name" . }} | grep "Bootstrap admin API key"
+
+Devices use client certificates: expose port {{ .Values.server.service.port }} with a TCP passthrough load balancer
+(never terminate TLS in front of the server), and keep the client address visible (externalTrafficPolicy: Local or
+PROXY protocol) so duplicate-certificate detection can see sources.
+
+Back up the Secret "{{ .Values.serverSecretName }}" (key kek) off-cluster: losing it loses the CA and tenant keys.

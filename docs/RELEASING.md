@@ -18,7 +18,7 @@ The **Release** workflow tests, builds installers on Windows, macOS and Linux ru
 npm ci
 npx electron scripts/icons.cjs
 npm run licenses
-npm run dist:win     # release/*.exe (NSIS, x64+arm64), *.msi (x64)
+npm run dist:win     # release/*.exe (NSIS, x64+arm64, per user), *.msi (x64, per computer, for MDM)
 npm run dist:mac     # release/*.dmg (arm64, x64), *.pkg (universal)   — must run on macOS
 npm run dist:linux   # release/*.AppImage, *.deb, *.rpm                — rpm needs rpmbuild
 ```
@@ -34,6 +34,8 @@ The build is reproducible from the lockfile. `scripts/build.mjs` bundles everyth
 | Linux | publish SHA256SUMS; optionally sign them with GPG and sign the `.deb`/`.rpm` repositories | maintainer GPG key |
 
 Without secrets the workflow still produces **unsigned** installers. Label those clearly in release notes.
+
+The publish job always adds free evidence, no secrets needed: a CycloneDX SBOM (`sbom.cdx.json`), GitHub artifact attestations (verify with `gh attestation verify <file> --repo OWNER/REPO`) and keyless Sigstore signatures (`<file>.sigstore.json`; verify with `cosign verify-blob --bundle <file>.sigstore.json --certificate-identity-regexp "https://github.com/OWNER/REPO/" --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>`). A free local macOS test build is described in `tools/mac-friend/README-FOR-FRIEND.md`.
 
 ## Auto-update strategy
 

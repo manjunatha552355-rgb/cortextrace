@@ -36,7 +36,7 @@ Applied to every string in every payload before storage: private keys, AWS acces
 | macOS | `~/Library/Application Support/Cortextrace` |
 | Linux | `~/.config/Cortextrace` |
 
-Files: `cortextrace.db` (SQLite), `config.json`, `tokens.json`, `alerts.jsonl`, `logs/`. On POSIX they are created with mode 0600. The database is not encrypted at rest; rely on OS full-disk encryption (BitLocker, FileVault, LUKS). This is a known limitation, and SQLCipher support is on the roadmap.
+Files: `cortextrace.db` (SQLite, including the audit log), `config.json`, `tokens.json` and `ingest.header` (both rotated on every launch), `control.token` (only while a headless engine runs), `device.json` (a random installation id), `audit-anchors.jsonl`, `alerts.jsonl`, `logs/`, and `run/api.sock` on macOS and Linux. On POSIX they are created with mode 0600, and the socket directory with 0700. The database is not encrypted at rest; rely on OS full-disk encryption (BitLocker, FileVault, LUKS). This is a known limitation, and SQLCipher support is on the roadmap.
 
 ## Outbound network activity
 
@@ -44,6 +44,11 @@ With defaults, **none**, apart from the periodic DNS lookups that map LLM API ho
 
 - an alert **webhook**: alert metadata only (rule, severity, reason, evidence snippet, agent, session id);
 - an **OTLP export endpoint**: normalised, already-redacted and minimised events.
+- a **remote audit anchor receiver** (`audit.remote_anchor_url`): only `{device_id, seq, head_hash, ts}`: a random installation id (a UUID generated at first run, not derived from the hostname or any hardware), a sequence number and a SHA-256 digest of the audit chain head. No audit entries, events or personal data leave the device.
+
+## Audit log
+
+The audit log records who changed what: settings (before and after values, redacted; long values as digests), agent trust, alert triage, integrations, exports, retention runs, and the reason given for each weakening change. Actors are identified by OS user name. It never holds prompts, payloads or file contents. Entries can't be edited or deleted through the app, and the category can't be turned off. Retention (`audit.retention_years`, 7 by default) will be enforced by a scheduled, itself-audited job from M4; until then audit entries are kept.
 
 ## User control
 

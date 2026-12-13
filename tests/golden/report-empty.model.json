@@ -1,0 +1,80 @@
+{
+  "title": "Monthly AI risk and usage",
+  "scope": "This device",
+  "period": "2026-11-24 to 2026-12-01",
+  "no_activity": true,
+  "sections": [
+    {
+      "heading": "Summary",
+      "lines": [
+        "No activity in this period."
+      ]
+    },
+    {
+      "heading": "Posture",
+      "lines": [
+        "Posture score 100 of 100: Strong. There is no earlier history to compare with."
+      ]
+    },
+    {
+      "heading": "Top risks",
+      "lines": [
+        "Nothing is costing points right now."
+      ]
+    },
+    {
+      "heading": "Incidents and response",
+      "lines": [
+        "No incidents in this period.",
+        "Response time is not available for this period."
+      ]
+    },
+    {
+      "heading": "Adoption",
+      "lines": [
+        "0 agents and 0 sessions.",
+        "0 agents or tools are not yet approved (shadow AI)."
+      ]
+    },
+    {
+      "heading": "Recommendations",
+      "lines": [
+        "Keep the current settings and review again next period."
+      ]
+    }
+  ],
+  "appendix": [
+    [
+      "metric",
+      "value"
+    ],
+    [
+      "posture_score",
+      "100"
+    ],
+    [
+      "posture_band",
+      "Strong"
+    ],
+    [
+      "incidents",
+      "0"
+    ],
+    [
+      "blocked_actions",
+      "0"
+    ],
+    [
+      "agents",
+      "0"
+    ],
+    [
+      "sessions",
+      "0"
+    ],
+    [
+      "shadow_ai",
+      "0"
+    ]
+  ]
+}

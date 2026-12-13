@@ -1,0 +1,22 @@
+# systemd unit for the Linux sensor. NOT INSTALLED OR RUN on the authoring machine.
+[Unit]
+Description=CorteXtrace privileged sensor
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sh -c 'test -f /etc/cortextrace/isolation.nft && nft -f /etc/cortextrace/isolation.nft || true'
+ExecStart=/usr/lib/cortextrace/cortextrace-sensor-linux
+# tamper protection: restart on any exit, root-only files, no new privileges beyond what BPF needs
+Restart=always
+RestartSec=1
+User=root
+ProtectSystem=strict
+ReadWritePaths=/run/cortextrace /etc/cortextrace /var/lib/cortextrace
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_NET_ADMIN CAP_KILL CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+RuntimeDirectory=cortextrace
+RuntimeDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

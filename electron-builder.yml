@@ -33,8 +33,9 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   license: LICENSE
+# the MSI is for device management: installed for the computer, by SYSTEM. One person installs with the setup program above.
 msi:
-  perMachine: false
+  perMachine: true
   createDesktopShortcut: true
 
 mac:
@@ -70,3 +71,15 @@ deb:
   depends: [libnotify4, libxtst6, libnss3]
 
 publish: null
+
+# Electron fuses (security finding SEC-06): the packaged binary cannot be reused as a Node runtime, ignores
+# NODE_OPTIONS and --inspect, verifies the asar against the embedded hash and loads the app only from it.
+electronFuses:
+  runAsNode: false
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  # Must stay on: the renderer loads from file:// inside app.asar (off = ERR_FILE_NOT_FOUND, blank window).
+  grantFileProtocolExtraPrivileges: true

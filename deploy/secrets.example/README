@@ -1,0 +1,11 @@
+Create three files in deploy/secrets/ (mode 0600). They are never committed (deploy/secrets is git-ignored) and never baked into an image.
+
+  server_kek          base64 of 32 random bytes:           openssl rand -base64 32 > deploy/secrets/server_kek
+                      Seals the CA keys and tenant keys. Losing it loses them: back it up OFF this host.
+  postgres_password   a long random password:              openssl rand -base64 36 | tr -d '/+=\n' > deploy/secrets/postgres_password
+  postgres_url        postgres://ct_owner:<that password>@db:5432/cortextrace
+
+The server runs as uid 10001 and reads server_kek and postgres_url from bind-mounted files, so give it those two files:
+  chown 10001 deploy/secrets/server_kek deploy/secrets/postgres_url && chmod 0400 deploy/secrets/server_kek deploy/secrets/postgres_url
+
+There are no defaults on purpose: docker compose refuses to start while a file is missing.

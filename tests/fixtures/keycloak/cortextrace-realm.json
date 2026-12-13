@@ -1,0 +1,42 @@
+{
+  "realm": "cortextrace",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "groups": [{ "name": "sec-admins" }, { "name": "developers" }],
+  "clients": [
+    {
+      "clientId": "cortextrace-console",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["https://fleet.test/v2/auth/oidc/callback"],
+      "webOrigins": [],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": { "claim.name": "groups", "full.path": "false", "id.token.claim": "true", "access.token.claim": "true", "userinfo.token.claim": "true" }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice", "enabled": true, "email": "alice@example.test", "emailVerified": true, "firstName": "Alice", "lastName": "Tester",
+      "credentials": [{ "type": "password", "value": "alice-test-password", "temporary": false }],
+      "groups": ["/sec-admins", "/developers"]
+    },
+    {
+      "username": "mallory", "enabled": true, "email": "mallory@example.test", "emailVerified": true, "firstName": "Mallory", "lastName": "Tester",
+      "credentials": [{ "type": "password", "value": "mallory-test-password", "temporary": false }],
+      "groups": []
+    }
+  ]
+}

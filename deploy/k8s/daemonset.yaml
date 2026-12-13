@@ -1,0 +1,74 @@
+# One engine per node (spec item 22). No image is published: build deploy/docker/Dockerfile, push it to your registry and
+# replace registry.example.com/cortextrace/engine:2.0.0 below, ideally with a digest. Then:
+#
+#   kubectl apply -f deploy/k8s/daemonset.yaml          # engines run and watch their node, without a fleet server
+#
+# To connect the nodes to a fleet server, create an enrolment token with as many uses as you have nodes (console: Devices >
+# Add device; the install command shown there also has the certificate fingerprint), then:
+#
+#   kubectl -n cortextrace create configmap cortextrace-engine --dry-run=client -o yaml --from-literal=managed.json=\
+#     '{"fleet":{"server_url":"https://fleet.example.com:8443","ca_sha256":"<fingerprint>","enrolment_token_file":"/etc/cortextrace/enrol/token"}}' | kubectl apply -f -
+#   kubectl -n cortextrace create secret generic cortextrace-enrolment --from-literal=token=<token>
+#   kubectl -n cortextrace rollout restart daemonset/cortextrace-engine
+#
+# Delete the Secret when every node shows up in the console: the engines do not need it again.
+# The admission webhook is separate and optional: deploy/k8s/webhook.sh.
+apiVersion: v1
+kind: Namespace
+metadata: { name: cortextrace }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: cortextrace-engine, namespace: cortextrace }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: cortextrace-engine, namespace: cortextrace }
+data:
+  managed.json: "{}"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: { name: cortextrace-engine, namespace: cortextrace }
+spec:
+  selector: { matchLabels: { app: cortextrace-engine } }
+  template:
+    metadata: { labels: { app: cortextrace-engine } }
+    spec:
+      hostPID: true # sees the processes of the node, not only its own
+      serviceAccountName: cortextrace-engine
+      automountServiceAccountToken: false
+      securityContext: { seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        # the node directory is created by the kubelet as root; the engine runs as user 10001
+        - name: data-owner
+          image: registry.example.com/cortextrace/engine:2.0.0
+          command: ["chown", "10001:10001", "/var/lib/cortextrace"]
+          securityContext: { runAsUser: 0, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL], add: [CHOWN] } }
+          volumeMounts: [{ name: data, mountPath: /var/lib/cortextrace }]
+      containers:
+        - name: engine
+          image: registry.example.com/cortextrace/engine:2.0.0
+          securityContext: { runAsNonRoot: true, runAsUser: 10001, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          env:
+            # the node name is what you see in the console, not the pod name
+            - { name: CORTEXTRACE_HOSTNAME, valueFrom: { fieldRef: { fieldPath: spec.nodeName } } }
+          readinessProbe:
+            exec: { command: ["node", "-e", "fetch('http://127.0.0.1:47631/api/v2/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"] }
+            periodSeconds: 15
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/cortextrace }
+            - { name: tmp, mountPath: /tmp }
+            - { name: managed, mountPath: /etc/cortextrace/managed.json, subPath: managed.json, readOnly: true }
+            - { name: enrolment, mountPath: /etc/cortextrace/enrol, readOnly: true }
+      volumes:
+        # on the node: the device keeps its identity and its records when the pod is replaced
+        - { name: data, hostPath: { path: /var/lib/cortextrace, type: DirectoryOrCreate } }
+        - { name: tmp, emptyDir: {} }
+        - { name: managed, configMap: { name: cortextrace-engine } }
+        - { name: enrolment, secret: { secretName: cortextrace-enrolment, optional: true } }

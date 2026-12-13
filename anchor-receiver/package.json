@@ -1,0 +1,28 @@
+{
+  "name": "cortextrace-anchor-receiver",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Off-device receiver for Cortextrace audit-chain anchors: KMS-signed, stored in S3 with Object Lock",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "build": "esbuild src/handler.ts --bundle --minify --platform=node --target=node22 --format=esm --outfile=dist/handler.mjs --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\"",
+    "local": "node src/local.ts",
+    "local:memory": "node src/local.ts --memory",
+    "provision": "node scripts/provision.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-kms": "^3.1176.0",
+    "@aws-sdk/client-s3": "^3.1176.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.5",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

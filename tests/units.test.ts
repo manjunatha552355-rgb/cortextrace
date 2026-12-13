@@ -107,7 +107,7 @@ test('adapters identify processes and skip electron helpers', () => {
 test('hook install is idempotent, preserves user hooks and backs up', () => {
   const home = mkdtempSync(join(tmpdir(), 'ct-home-'));
   try {
-    const ctx = { apiBase: 'http://127.0.0.1:47631', ingestToken: 'tok', otlpBase: 'http://127.0.0.1:4318' };
+    const ctx = { apiBase: 'http://127.0.0.1:47631', ingestHeaderFile: join(home, 'ingest.header'), otlpBase: 'http://127.0.0.1:4318', unixSocket: null };
     const file = join(home, '.claude', 'settings.json');
     mkdirSync(join(home, '.claude'));
     writeFileSync(file, JSON.stringify({ model: 'opus', hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'my-own-hook' }] }] } }));
@@ -117,7 +117,11 @@ test('hook install is idempotent, preserves user hooks and backs up', () => {
     const doc = JSON.parse(readFileSync(file, 'utf8'));
     assert.equal(doc.model, 'opus');
     const pre = doc.hooks.PreToolUse.flatMap((g: any) => g.hooks);
-    assert.equal(pre.filter((h: any) => h.command.includes('src=cortextrace')).length, 1, 'no duplicate hooks after reinstall');
+    // v2: one read-only (fail-open) and one risky (gated) PreToolUse entry, and no duplicates after reinstall
+    const ours = pre.filter((h: any) => h.command.includes('src=cortextrace'));
+    assert.equal(ours.length, 2, 'no duplicate hooks after reinstall');
+    assert.equal(ours.filter((h: any) => h.command.includes('&g=o')).length, 1);
+    assert.equal(ours.filter((h: any) => h.command.includes('&g=r')).length, 1);
     assert.ok(pre.some((h: any) => h.command === 'my-own-hook'));
     assert.ok(claudeCode.integrations!(home).find((i) => i.id === 'hooks')!.installed);
     claudeCode.uninstall!('hooks', home);
@@ -133,7 +137,7 @@ test('hook install is idempotent, preserves user hooks and backs up', () => {
     cursor.install!('hooks', home, ctx);
     const ch = JSON.parse(readFileSync(join(home, '.cursor', 'hooks.json'), 'utf8'));
     assert.equal(ch.version, 1);
-    assert.ok(ch.hooks.beforeShellExecution[0].command.includes('/v1/hooks/cursor/beforeShellExecution'));
+    assert.ok(ch.hooks.beforeShellExecution[0].command.includes('/api/v2/hooks/cursor/beforeShellExecution'));
     cursor.uninstall!('hooks', home);
     assert.deepEqual(JSON.parse(readFileSync(join(home, '.cursor', 'hooks.json'), 'utf8')).hooks, {});
 

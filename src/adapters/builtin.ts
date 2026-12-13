@@ -1,6 +1,7 @@
 ﻿import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { platform } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import type { EventInput, EventType } from '../core/schema.ts';
 import type { AgentAdapter, Capability, HookContext, HookDecision, HookInstallResult, IntegrationStatus, ProcInfo } from './types.ts';
 
@@ -55,10 +56,95 @@ function backupAndWrite(file: string, content: string): string | null {
 }
 
 const curl = IS_WIN ? 'curl.exe' : 'curl';
-export function hookCommand(ctx: HookContext, adapter: string, event: string) {
-  return `${curl} -sS -m 3 -X POST -H "Content-Type: application/json" -H "Authorization: Bearer ${ctx.ingestToken}" --data-binary "@-" "${ctx.apiBase}/v1/hooks/${adapter}/${event}?src=${MARKER}"`;
+const fwd = (p: string) => p.replace(/\\/g, '/'); // curl accepts forward slashes on Windows; avoids shell escaping of backslashes
+/**
+ * Hook command lines. The token never appears in the agent's config: curl reads the header from a user-only file at
+ * call time (curl >= 7.55).
+ *  - gate 'risky': a pre-execution hook for an action that can change the system. It waits for the decision
+ *    (-m hold+5) and, when failClosed, `|| exit 2` blocks the action if Cortextrace cannot be reached or errors (-f).
+ *    Exit code 2 is the blocking code in Claude Code, Codex and Cursor hook protocols.
+ *  - gate 'read': a read-only pre-execution hook. Same wait, but it fails open.
+ *  - no gate: telemetry only, 3 s and fail open, as in v0.1.
+ * URL markers: v=2 (format), g=r|o (gated risky / open), fc=0|1 (fail closed). They drive the audited auto-upgrade.
+ */
+export function hookCommand(ctx: HookContext, adapter: string, event: string, gate?: 'risky' | 'read') {
+  const target = ctx.unixSocket && !IS_WIN ? `--unix-socket "${ctx.unixSocket}" "http://localhost` : `"${ctx.apiBase}`;
+  const hold = (ctx.holdSeconds ?? 120) + 5;
+  const fc = gate === 'risky' && !!ctx.failClosed;
+  const flags = gate ? `-sS${fc ? ' -f' : ''} -m ${hold}` : '-sS -m 3';
+  const marks = gate ? `&v=2&g=${gate === 'risky' ? 'r' : 'o'}&fc=${fc ? 1 : 0}` : '&v=2';
+  return `${curl} ${flags} -X POST -H "Content-Type: application/json" -H @"${fwd(ctx.ingestHeaderFile)}" --data-binary "@-" ${target}/api/v2/hooks/${adapter}/${event}?src=${MARKER}${marks}"${fc ? ' || exit 2' : ''}`;
 }
+/** Agent-side hook timeout in seconds: above our hold so the gate's own timeout always fires first (item 1 edge case). */
+export const hookTimeoutFor = (ctx: HookContext, gate?: 'risky' | 'read') => (gate ? (ctx.holdSeconds ?? 120) + 15 : 5);
 const isOurs = (cmd: unknown) => typeof cmd === 'string' && cmd.includes(`src=${MARKER}`);
+/** Hook entries we installed that still carry a literal token or point at another API base (v0.1 installs, port changes). */
+export const isStaleHook = (cmd: unknown, ctx: HookContext) => {
+  if (!isOurs(cmd)) return false;
+  const c = String(cmd);
+  const dest = ctx.unixSocket && !IS_WIN ? ctx.unixSocket : `${ctx.apiBase}/`;
+  if (c.includes('Authorization: Bearer') || !c.includes(fwd(ctx.ingestHeaderFile)) || !c.includes('/api/v2/hooks/') || !c.includes(dest) || !c.includes('v=2')) return true;
+  // Gated hooks must match the current gate settings (fail-closed flag and hold time).
+  if (c.includes('&g=')) {
+    const wantFc = c.includes('&g=r') && !!ctx.failClosed;
+    if (c.includes('&fc=1') !== wantFc || !c.includes(`-m ${(ctx.holdSeconds ?? 120) + 5} `)) return true;
+  }
+  return false;
+};
+
+/**
+ * Classifies Cortextrace hook commands in a JSON agent config (every string value is checked).
+ * A hook is *ours* (this instance's) when it reads this instance's ingest.header, or, for v0.1 hooks that embed a
+ * literal token, when this instance runs on the default data directory (v0.1 always did). Hooks of any other instance
+ * (another data dir, a test run) are *foreign*: a file holding any foreign hook must not be rewritten.
+ */
+export function hookOwnership(file: string, ctx: HookContext, ownsLegacy: boolean): { stale: number; foreign: number } {
+  let doc: unknown;
+  try { doc = readJson(file); } catch { return { stale: 0, foreign: 0 }; }
+  const r = { stale: 0, foreign: 0 };
+  const walk = (v: unknown) => {
+    if (typeof v === 'string') {
+      if (!isOurs(v)) return;
+      const mine = v.includes(fwd(ctx.ingestHeaderFile)) || (ownsLegacy && v.includes('Authorization: Bearer'));
+      if (!mine) r.foreign++;
+      else if (isStaleHook(v, ctx)) r.stale++;
+    } else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(doc);
+  return r;
+}
+
+export const CURL_MIN = [7, 55] as const;
+/** Parses `curl --version`; null when curl is missing or unparsable. */
+export function parseCurlVersion(out: string): [number, number] | null {
+  const m = /^curl (\d+)\.(\d+)/m.exec(out);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+/** null = curl is missing; undefined = it started but gave no answer in time, so it is there and its version is unknown. */
+export function curlProblem(versionOutput: string | null | undefined): string | null {
+  if (versionOutput === undefined) return null;
+  const v = versionOutput == null ? null : parseCurlVersion(versionOutput);
+  if (!v) return `Cortextrace hooks need curl ${CURL_MIN.join('.')} or newer, and ${curl} was not found on PATH. Install curl, then enable the integration again.`;
+  if (v[0] < CURL_MIN[0] || (v[0] === CURL_MIN[0] && v[1] < CURL_MIN[1])) {
+    return `Cortextrace hooks need curl ${CURL_MIN.join('.')} or newer (they read the API token from a file with "-H @file"). Found curl ${v.join('.')}. Update curl, then enable the integration again.`;
+  }
+  return null;
+}
+// A successful probe is kept for the life of the process: the installed curl does not change under a running engine, and a
+// later spawn that merely timed out on a loaded machine must not read as "curl missing" and silently skip a hook refresh.
+// Failures are not cached, so installing curl is still noticed on the next call. A first probe that times out proves that
+// curl exists: it is not reported as missing.
+let curlSeen: string | null = null;
+export function curlVersionOutput(cmd: string = curl, args = ['--version'], timeout = 3000): string | null | undefined {
+  if (cmd === curl && curlSeen) return curlSeen;
+  try {
+    const out = execFileSync(cmd, args, { encoding: 'utf8', timeout, windowsHide: true });
+    if (cmd === curl) curlSeen = out;
+    return out;
+  }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ETIMEDOUT' ? undefined : null; }
+}
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? undefined : JSON.stringify(v));
 const hostOf = (url: unknown) => {
@@ -164,25 +250,31 @@ function claudeHookResponse(eventName: string, d: HookDecision | null) {
 }
 
 // ---------- Claude Code ----------
-const CLAUDE_HOOK_EVENTS: [string, string | undefined][] = [
-  ['SessionStart', undefined], ['SessionEnd', undefined], ['UserPromptSubmit', undefined], ['PreToolUse', '*'],
+type HookSpec = [event: string, matcher: string | undefined, gate?: 'risky' | 'read'];
+/** Claude Code tools that only read: their pre-execution hook fails open, everything else fails closed (item 1). */
+const CLAUDE_READ_TOOLS = '^(Read|Glob|Grep|LS|NotebookRead|TodoRead)$';
+const CLAUDE_RISKY_TOOLS = '^(?!(Read|Glob|Grep|LS|NotebookRead|TodoRead)$).*';
+const CLAUDE_HOOK_EVENTS: HookSpec[] = [
+  ['SessionStart', undefined], ['SessionEnd', undefined], ['UserPromptSubmit', undefined],
+  ['PreToolUse', CLAUDE_READ_TOOLS, 'read'], ['PreToolUse', CLAUDE_RISKY_TOOLS, 'risky'],
   ['PostToolUse', '*'], ['PostToolUseFailure', '*'], ['Notification', undefined], ['Stop', undefined],
-  ['SubagentStart', undefined], ['SubagentStop', undefined], ['PermissionRequest', '*'],
+  ['SubagentStart', undefined], ['SubagentStop', undefined], ['PermissionRequest', '*', 'risky'],
 ];
 
-function claudeLikeHooks(file: string, adapterId: string, events: [string, string | undefined][], ctx: HookContext): HookInstallResult {
+/** Installs our entries: every Cortextrace entry is removed first, user entries are kept as they are. */
+function claudeLikeHooks(file: string, adapterId: string, specs: HookSpec[], ctx: HookContext): HookInstallResult {
   const doc = readJson(file);
   doc.hooks ??= {};
-  for (const [name, matcher] of events) {
-    const groups: any[] = (doc.hooks[name] ??= []);
-    const cleaned = groups
+  for (const name of new Set(specs.map((s) => s[0]))) {
+    doc.hooks[name] = ((doc.hooks[name] ?? []) as any[])
       .map((g) => ({ ...g, hooks: (g.hooks ?? []).filter((h: any) => !isOurs(h.command)) }))
       .filter((g) => g.hooks.length > 0);
-    cleaned.push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: hookCommand(ctx, adapterId, name), timeout: 5 }] });
-    doc.hooks[name] = cleaned;
+  }
+  for (const [name, matcher, gate] of specs) {
+    doc.hooks[name].push({ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command: hookCommand(ctx, adapterId, name, gate), timeout: hookTimeoutFor(ctx, gate) }] });
   }
   const backup = backupAndWrite(file, JSON.stringify(doc, null, 2));
-  return { ok: true, file, backup, message: `Installed ${events.length} hooks` };
+  return { ok: true, file, backup, message: `Installed ${specs.length} hooks` };
 }
 
 function removeClaudeLikeHooks(file: string): HookInstallResult {
@@ -235,6 +327,7 @@ export const claudeCode: AgentAdapter = {
   installPaths: (home) => [join(home, '.claude'), join(home, '.claude.json')],
   normalizeHook: normalizeClaudeStyle,
   hookResponse: claudeHookResponse,
+  gatedHooks: ['PreToolUse', 'PermissionRequest'],
   integrations(home) {
     const file = join(home, '.claude', 'settings.json');
     let otel = false;
@@ -257,7 +350,7 @@ export const claudeCode: AgentAdapter = {
     if (id === 'hooks') return removeClaudeLikeHooks(file);
     if (!existsSync(file)) return { ok: true, file, backup: null, message: 'Nothing to remove' };
     const doc = readJson(file);
-    for (const k of Object.keys(CLAUDE_OTEL_ENV({ apiBase: '', ingestToken: '', otlpBase: '' }))) if (doc.env) delete doc.env[k];
+    for (const k of Object.keys(CLAUDE_OTEL_ENV({ apiBase: '', ingestHeaderFile: '', otlpBase: '', unixSocket: null }))) if (doc.env) delete doc.env[k];
     return { ok: true, file, backup: backupAndWrite(file, JSON.stringify(doc, null, 2)), message: 'OpenTelemetry settings removed' };
   },
 };
@@ -276,6 +369,7 @@ export const codex: AgentAdapter = {
   installPaths: (home) => [join(home, '.codex')],
   normalizeHook: normalizeClaudeStyle,
   hookResponse: claudeHookResponse,
+  gatedHooks: ['PreToolUse'],
   integrations(home) {
     const hooks = join(home, '.codex', 'hooks.json');
     const toml = join(home, '.codex', 'config.toml');
@@ -289,7 +383,7 @@ export const codex: AgentAdapter = {
   install(id, home, ctx) {
     if (id === 'hooks') {
       return claudeLikeHooks(join(home, '.codex', 'hooks.json'), 'codex',
-        [['SessionStart', undefined], ['UserPromptSubmit', undefined], ['PreToolUse', '*'], ['PostToolUse', '*'], ['Stop', undefined]], ctx);
+        [['SessionStart', undefined], ['UserPromptSubmit', undefined], ['PreToolUse', CLAUDE_READ_TOOLS, 'read'], ['PreToolUse', CLAUDE_RISKY_TOOLS, 'risky'], ['PostToolUse', '*'], ['Stop', undefined]], ctx);
     }
     const file = join(home, '.codex', 'config.toml');
     const text = existsSync(file) ? readFileSync(file, 'utf8') : '';
@@ -311,6 +405,7 @@ export const codex: AgentAdapter = {
 
 // ---------- Cursor ----------
 const CURSOR_EVENTS = ['beforeSubmitPrompt', 'beforeShellExecution', 'afterShellExecution', 'beforeMCPExecution', 'afterMCPExecution', 'beforeReadFile', 'afterFileEdit', 'stop'];
+const CURSOR_GATE: Record<string, 'risky' | 'read'> = { beforeShellExecution: 'risky', beforeMCPExecution: 'risky', beforeReadFile: 'read' };
 
 export function normalizeCursor(eventName: string, p: Record<string, any>): EventInput[] {
   const base = {
@@ -350,6 +445,7 @@ export const cursor: AgentAdapter = {
   matchProcess: (p) => matchSignature(p, [{ names: ['cursor'], notPath: /cursor-agent|resources\/app/i }]),
   installPaths: (home) => [join(home, '.cursor')],
   normalizeHook: normalizeCursor,
+  gatedHooks: Object.keys(CURSOR_GATE),
   hookResponse(eventName, d) {
     if (!eventName.startsWith('before')) return null;
     const permission = !d || d.decision === 'allow' ? 'allow' : d.decision;
@@ -367,7 +463,7 @@ export const cursor: AgentAdapter = {
     doc.version ??= 1;
     doc.hooks ??= {};
     for (const name of CURSOR_EVENTS) {
-      doc.hooks[name] = [...(doc.hooks[name] ?? []).filter((h: any) => !isOurs(h.command)), { command: hookCommand(ctx, 'cursor', name) }];
+      doc.hooks[name] = [...(doc.hooks[name] ?? []).filter((h: any) => !isOurs(h.command)), { command: hookCommand(ctx, 'cursor', name, CURSOR_GATE[name]) }];
     }
     return { ok: true, file, backup: backupAndWrite(file, JSON.stringify(doc, null, 2)), message: `Installed ${CURSOR_EVENTS.length} hooks` };
   },

@@ -23,9 +23,12 @@ export const SECRET_PATTERNS: SecretPattern[] = [
   },
 ];
 
-const SENSITIVE_KEY = /^(?:authorization|cookie|set-cookie|password|passwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|x-api-key)$/i;
+// Substring match on the key name (db_password, AWS_SECRET_ACCESS_KEY, sessionToken); plural counters such as input_tokens stay readable.
+const SENSITIVE_KEY = /pass(?:word|wd)|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential|authorization|cookie|token$/i;
 
 export const MAX_STRING = 4096;
+/** Security label on an event whose fields were cut to their storage limits. */
+export const TRUNCATED = 'truncated';
 
 export interface RedactResult {
   text: string;
@@ -55,13 +58,18 @@ export function truncate(s: string, max = MAX_STRING): string {
 
 // Deep-redacts a JSON-like value. Sensitive keys are masked entirely; strings are pattern-scanned and truncated.
 export function redactValue(value: unknown, labels: Set<string>, extra: SecretPattern[] = [], depth = 0): unknown {
-  if (depth > 12) return '[depth-limit]';
+  // Anything cut for storage is labelled TRUNCATED: the gate must never decide on a cut-down action (fail closed).
+  if (depth > 12) { labels.add(TRUNCATED); return '[depth-limit]'; }
   if (typeof value === 'string') {
     const r = redactText(value, extra);
     r.labels.forEach((l) => labels.add(l));
+    if (r.text.length > MAX_STRING) labels.add(TRUNCATED);
     return truncate(r.text);
   }
-  if (Array.isArray(value)) return value.slice(0, 500).map((v) => redactValue(v, labels, extra, depth + 1));
+  if (Array.isArray(value)) {
+    if (value.length > 500) labels.add(TRUNCATED);
+    return value.slice(0, 500).map((v) => redactValue(v, labels, extra, depth + 1));
+  }
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {

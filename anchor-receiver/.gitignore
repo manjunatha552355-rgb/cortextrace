@@ -1,0 +1,9 @@
+node_modules/
+dist/
+infra/.terraform/
+infra/.terraform.lock.hcl.bak
+infra/.build/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars
+*-token.json

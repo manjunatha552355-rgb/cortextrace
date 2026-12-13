@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" font-family="Segoe UI, system-ui, sans-serif" role="img" aria-label="Devices, clusters and CI jobs connect to the fleet server. The server stores data in Postgres, signs people in through the identity provider and is used from a browser. Devices reach vaults, SIEM and chat directly; chat answers return through the server.">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#4b5563"/></marker></defs>
+<style>.b{fill:#fff;stroke:#cbd5e1;stroke-width:1.5}.h{font-size:19px;font-weight:600;fill:#0f172a}.t{font-size:15px;fill:#475569}.l{stroke:#4b5563;stroke-width:1.8;fill:none;marker-end:url(#a)}.z{fill:#f8fafc;stroke:#e2e8f0}.c{font-size:13.5px;font-weight:600;fill:#64748b;letter-spacing:.06em}.n{font-size:14px;fill:#334155}</style>
+<rect width="1200" height="640" fill="#fff"/>
+<rect class="z" x="20" y="20" width="360" height="600" rx="16"/><text class="c" x="40" y="50">WHERE AGENTS WORK</text>
+<g><rect class="b" x="40" y="70" width="320" height="165" rx="12"/><text class="h" x="60" y="102">Employee computers</text><text class="t" x="60" y="130">AI agents: Claude Code, Codex, Cursor …</text><text class="t" x="60" y="154">CortexTrace app: gate, egress control,</text><text class="t" x="60" y="178">detection, audit log, all on the device</text><text class="t" x="60" y="212">Works on its own when offline</text></g>
+<g><rect class="b" x="40" y="255" width="320" height="125" rx="12"/><text class="h" x="60" y="287">Kubernetes and servers</text><text class="t" x="60" y="315">The same engine without a screen</text><text class="t" x="60" y="339">Admission webhook refuses blocked</text><text class="t" x="60" y="363">images and MCP servers</text></g>
+<g><rect class="b" x="40" y="400" width="320" height="100" rx="12"/><text class="h" x="60" y="432">CI jobs</text><text class="t" x="60" y="460">Identity token of the pipeline,</text><text class="t" x="60" y="484">no stored key</text></g>
+<rect class="z" x="470" y="20" width="330" height="600" rx="16"/><text class="c" x="490" y="50">YOUR DATA CENTRE OR CLOUD</text>
+<g><rect x="490" y="200" width="290" height="190" rx="12" fill="#eef2ff" stroke="#4f46e5" stroke-width="2"/><text class="h" x="510" y="234">Fleet server</text><text class="t" x="510" y="264">Signed policies and staged rollout</text><text class="t" x="510" y="288">Incidents, approvals, kill switch</text><text class="t" x="510" y="312">Roles, tenants, audit, evidence</text><text class="t" x="510" y="336">One HTTPS port (8443) for devices,</text><text class="t" x="510" y="360">people and integrations</text></g>
+<g><rect class="b" x="490" y="480" width="290" height="110" rx="12"/><text class="h" x="510" y="512">Postgres 16</text><text class="t" x="510" y="540">All fleet data</text><text class="t" x="510" y="564">Optional: ClickHouse for events</text></g>
+<g><rect class="b" x="490" y="70" width="290" height="80" rx="12"/><text class="h" x="510" y="102">Web console</text><text class="t" x="510" y="130">Analysts and admins, in a browser</text></g>
+<rect class="z" x="890" y="20" width="290" height="600" rx="16"/><text class="c" x="910" y="50">TOOLS YOU ALREADY HAVE</text>
+<g><rect class="b" x="910" y="70" width="250" height="110" rx="12"/><text class="h" x="930" y="102">Identity provider</text><text class="t" x="930" y="130">Keycloak, Entra ID, Okta</text><text class="t" x="930" y="154">Sign-in, people, groups</text></g>
+<g><rect class="b" x="910" y="235" width="250" height="110" rx="12"/><text class="h" x="930" y="267">Chat, tickets, paging</text><text class="t" x="930" y="295">Slack, Teams, Jira,</text><text class="t" x="930" y="319">ServiceNow, PagerDuty</text></g>
+<g><rect class="b" x="910" y="375" width="250" height="90" rx="12"/><text class="h" x="930" y="407">SIEM</text><text class="t" x="930" y="435">Splunk, Sentinel, Elastic</text></g>
+<g><rect class="b" x="910" y="490" width="250" height="110" rx="12"/><text class="h" x="930" y="522">Vaults</text><text class="t" x="930" y="550">HashiCorp Vault, AWS,</text><text class="t" x="930" y="574">Azure, Google Cloud</text></g>
+<g class="n">
+<path class="l" d="M360 152 C420 152 430 250 484 262"/><path class="l" d="M360 318 H425 C450 318 450 300 484 298"/><path class="l" d="M360 450 C430 450 430 345 484 338"/>
+<path class="l" d="M635 150 V194"/><path class="l" d="M635 390 V474"/>
+<path class="l" d="M780 240 C840 240 840 125 904 125"/>
+<path class="l" d="M910 290 H786"/><text x="808" y="280" font-size="13">answers</text>
+<path class="l" stroke-dasharray="6 5" d="M360 555 H430 C460 555 450 608 490 608 H822 C850 608 850 600 850 570 V430 C850 420 855 420 904 420"/>
+<path class="l" stroke-dasharray="6 5" d="M850 560 C850 545 860 545 904 545"/><path class="l" stroke-dasharray="6 5" d="M850 440 V340 C850 325 860 325 904 325"/>
+<text x="40" y="530">Each device talks to your vault, SIEM</text><text x="40" y="550">and chat directly, so secrets and</text><text x="40" y="570">alerts never depend on the server</text></g>
+</svg>

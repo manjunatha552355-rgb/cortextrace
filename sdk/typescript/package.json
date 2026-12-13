@@ -1,0 +1,18 @@
+{
+  "name": "@cortextrace/sdk",
+  "version": "2.0.0-dev",
+  "description": "Report events and ask the Cortextrace policy gate before an AI agent acts",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist", "src", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "keywords": ["ai-agents", "security", "guardrails", "opentelemetry", "cortextrace"],
+  "repository": { "type": "git", "url": "git+https://github.com/manjunatha552355-rgb/cortextrace.git", "directory": "sdk/typescript" }
+}

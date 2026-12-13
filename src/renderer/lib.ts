@@ -11,6 +11,8 @@ declare global {
       invoke<T = any>(channel: string, args?: unknown): Promise<T>;
       onStream(fn: (b: StreamBatch) => void): () => void;
       onNavigate(fn: (t: { page: string; [k: string]: unknown }) => void): () => void;
+      onToast(fn: (m: { kind: 'redaction'; count: number }) => void): () => void;
+      onGate(fn: (m: { type: 'held' | 'resolved'; approval: any }) => void): () => void;
     };
   }
 }
@@ -119,9 +121,7 @@ export const DIM_LABEL: Record<string, string> = {
   persistence: 'Persistence', data_access: 'Data access', mcp_tool: 'MCP / tool', anomaly: 'Anomaly', policy: 'Policy',
 };
 
-export function riskLevel(score: number) {
-  return score >= 85 ? 'CRITICAL' : score >= 65 ? 'HIGH' : score >= 40 ? 'MEDIUM' : score >= 15 ? 'LOW' : 'INFO';
-}
+export { riskLevel } from './ui/tokens.ts';
 
 export function agentName(type: string) {
   const names: Record<string, string> = {

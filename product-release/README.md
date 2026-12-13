@@ -29,7 +29,7 @@ The contact details are stored in `META` in `tools/doc-content.mjs`. After chang
 ## Rebuilding
 
 ```powershell
-# Screenshots (full capture, about 7 minutes). Uses an isolated demo profile under F:\CortextraceDemo.
+# Screenshots (full capture, about 7 minutes). Uses an isolated demo profile under E:\Cortextrace\CortextraceDemo.
 node --no-warnings product-release/tools/capture.mjs
 
 # Diagrams, PDF (two passes for contents page numbers), previews, DOCX
