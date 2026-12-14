@@ -1,6 +1,6 @@
 # CortexTrace v2: progress
 
-Last updated: 2026-12-13, for 2.0.0-beta.2. The evidence table in section 4 comes from the spec-coverage review of 2026-12-02; the rows of the nine items that were partial then, and of the items changed since, have been brought up to date.
+Last updated: 2026-12-14, for 2.0.0-beta.3. The evidence table in section 4 comes from the spec-coverage review of 2026-12-02; the rows of the nine items that were partial then, and of the items changed since, have been brought up to date.
 
 Related documents:
 - [V2_DECISIONS.md](V2_DECISIONS.md): every decision and why (owner decisions LEGAL-1, COST-1 and MAC-1 are the newest).
@@ -9,7 +9,7 @@ Related documents:
 - [legal/README.md](legal/README.md): legal and privacy templates (the deployer adapts them).
 - [../tools/mac-friend/README-FOR-FRIEND.md](../tools/mac-friend/README-FOR-FRIEND.md): the macOS test kit.
 
-2.0.0-beta.2 was published on 2026-12-14 and `main` holds v2. 2.0.0-beta.1 was tagged and built but never published. The last version 1 release is the tag `v0.1.0`.
+`main` holds v2; 2.0.0-beta.2 and 2.0.0-beta.3 were published on 2026-12-14. 2.0.0-beta.1 was tagged and built but never published. The last version 1 release is the tag `v0.1.0`.
 
 ## 1. Status at a glance
 
@@ -59,7 +59,7 @@ Status key: DONE / DWMC (done with a manual check) / PARTIAL / MISSING. T = test
 | 13 | Signed agent identity | M3 | DWMC | src/supply/identity.ts. T wsb-trust "renamed curl flagged; modified binary broken" with mocked platform tools. Manual: real signatures on each OS, "not yet run" (MC WS-B). |
 | 14 | Injection detection | M3 | DONE | src/supply/injection.ts. T wsb-injection "300+ samples, recall >= 90%, FP < 2%"; wsb-engine "tainted session asks before shell". |
 | 15 | Per-agent egress allowlists | M2 | DONE | src/egress/. T kill-egress "learning mode proposes the observed set", "enforce blocks, Request access approves", "raw IP to allowed host passes". |
-| 16 | Data classification | M3 | DONE | src/supply/classify.ts. T wsb-supply "highest label wins; marker cannot downgrade", wsb-engine "restricted read then new host = CRITICAL" and the risk multiplier (1.5 and 2; added after 2.0.0-beta.2), units "risk score is explainable and bounded". |
+| 16 | Data classification | M3 | DONE | src/supply/classify.ts. T wsb-supply "highest label wins; marker cannot downgrade", wsb-engine "restricted read then new host = CRITICAL" and the risk multiplier (1.5 and 2; added in 2.0.0-beta.3), units "risk score is explainable and bounded". |
 | 17 | Central server + mTLS | M4 | DWMC | server/, src/fleet/, deploy/{Dockerfile.server,docker-compose.yml,helm}. T wsc-endpoint (TLS 1.3 only), wsc-fleet-core (revocation within 60 s), wsc-buffer (no duplicates), wsc-fleet-ops (10,000 devices). Run 2026-12-13: Compose, Postgres 16 (CI job `fleet-postgres`), Helm on kind (CI job `kubernetes`). Manual: install on a clean VM, 50k ev/s on 3 nodes (MC WS-C). gRPC EventStream not built (WSC-5). |
 | 18 | Fleet policy management | M4 | DONE | server/rollout.ts. T wsc-fleet-ops "10,000 simulated devices converge", "tampering and downgrade caught", "spike rolls back automatically". Locked settings and removed policies take effect on the device (WSC-43, T wsc-device-link). |
 | 19 | SSO (OIDC, SAML) + RBAC | M4 | DWMC | T wsc-saml, wsc-oidc (login and callback against a test IdP; the same suite runs against Keycloak in CI job `oidc-keycloak`), wsc-fleet-core "access matrix", custom roles, SCIM, break-glass. Manual: a commercial IdP (MC WS-C). |

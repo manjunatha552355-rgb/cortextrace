@@ -1,6 +1,6 @@
 # Third-party notices
 
-Cortextrace 2.0.0-beta.2 is licensed under Apache-2.0. It bundles the following third-party software.
+Cortextrace 2.0.0-beta.3 is licensed under Apache-2.0. It bundles the following third-party software.
 
 | Package | Version | License |
 |---|---|---|

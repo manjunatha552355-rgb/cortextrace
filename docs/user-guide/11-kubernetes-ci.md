@@ -9,7 +9,7 @@ Agents no longer run only on laptops. They review pull requests in CI and work i
 The desktop installers contain the app, not a terminal command. The `cortextrace` command runs from the source of the same release and needs **Node.js 24 or later**:
 
 ```
-git clone --branch v2.0.0-beta.2 https://github.com/manjunatha552355-rgb/cortextrace.git
+git clone --branch v2.0.0-beta.3 https://github.com/manjunatha552355-rgb/cortextrace.git
 cd cortextrace
 npm ci --ignore-scripts
 npm install --global .
@@ -151,7 +151,7 @@ ci:
 permissions: { id-token: write, contents: read }
 steps:
   - uses: actions/checkout@v7
-  - uses: manjunatha552355-rgb/cortextrace/deploy/ci/github-action@v2.0.0-beta.2
+  - uses: manjunatha552355-rgb/cortextrace/deploy/ci/github-action@v2.0.0-beta.3
     with:
       run: claude -p "Review this change"
       server-url: https://fleet.acme.example:8443

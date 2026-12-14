@@ -2,7 +2,7 @@
 
 <h1 align="center">CortexTrace User Guide</h1>
 
-<p align="center"><b>Version 2.0.0-beta.2</b> · Windows, macOS and Linux · December 2026</p>
+<p align="center"><b>Version 2.0.0-beta.3</b> · Windows, macOS and Linux · December 2026</p>
 
 ---
 
@@ -10,7 +10,7 @@ CortexTrace shows you what the AI agents on your computer are doing, warns you w
 
 This guide is for the people who use CortexTrace day to day: developers who run AI coding agents, the security analysts who review what those agents did, and the administrators who set the rules. Chapters 1 to 8 cover one computer. Chapters 9 to 12 cover a whole organisation, and chapter 13 lists every feature. Engineers who want to extend or embed CortexTrace should read the [technical documentation](../../README.md#documentation) instead.
 
-> **Beta release.** 2.0.0-beta.2 is a public beta. Use it on your own devices, report problems through GitHub Issues, and do not rely on it as your only security control yet.
+> **Beta release.** 2.0.0-beta.3 is a public beta. Use it on your own devices, report problems through GitHub Issues, and do not rely on it as your only security control yet.
 
 ## At a glance
 

@@ -29,7 +29,7 @@ The examples in this and the next three chapters follow one fictional company, *
 - The source of the release you want to run. No container image is published, so you build your own:
 
 ```
-git clone --branch v2.0.0-beta.2 https://github.com/manjunatha552355-rgb/cortextrace.git
+git clone --branch v2.0.0-beta.3 https://github.com/manjunatha552355-rgb/cortextrace.git
 cd cortextrace
 ```
 

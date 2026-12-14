@@ -4,7 +4,7 @@
 |---|---|
 | **[CortexTrace 2 product guide](CortexTrace-Product-Guide.md)** ([PDF](CortexTrace-Product-Guide.pdf)) | Security leads, platform teams and managers who decide whether CortexTrace fits: what it does, how it works, how it was tested and what it cannot do |
 | **[User guide](../docs/user-guide/README.md)** ([PDF](../docs/user-guide/CortexTrace-User-Guide.pdf)) | People who install, use and administer it |
-| [Release notes for 2.0.0-beta.2](../docs/release-notes/v2.0.0-beta.2.md) | What changed, how to install and check the files |
+| [Release notes for 2.0.0-beta.3](../docs/release-notes/v2.0.0-beta.3.md) | What changed, how to install and check the files |
 
 Rebuild the product guide PDF after a change: `npx electron scripts/user-guide-pdf.cjs product`.
 

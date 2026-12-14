@@ -62,7 +62,7 @@ No npm package and no container image is published. The CI templates run Cortext
 permissions: { id-token: write, contents: read }
 steps:
   - uses: actions/checkout@v7
-  - uses: manjunatha552355-rgb/cortextrace/deploy/ci/github-action@v2.0.0-beta.2
+  - uses: manjunatha552355-rgb/cortextrace/deploy/ci/github-action@v2.0.0-beta.3
     with: { run: make test, server-url: https://fleet.example.com:8443, policy-file: policy/cortextrace.yaml }
 ```
 
