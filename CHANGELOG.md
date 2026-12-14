@@ -2,7 +2,7 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [2.0.0-beta.3] - 2026-12-14
 
 ### Fixed
 - Risk score: data that leaves after a session read confidential or restricted data now counts 1.5 or 2 times, as specified. Before, only an alert was raised. The session page shows the multiplier.

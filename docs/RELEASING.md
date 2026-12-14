@@ -5,9 +5,9 @@
 Semantic versioning. Record changes in `CHANGELOG.md`, update `version` in `package.json`, then tag:
 
 ```bash
-npm version 2.0.0-beta.3 --no-git-tag-version
-git commit -am "Release 2.0.0-beta.3"   # reaches main through a pull request
-git tag v2.0.0-beta.3 && git push origin v2.0.0-beta.3   # on the merged commit
+npm version 2.0.0-beta.4 --no-git-tag-version
+git commit -am "Release 2.0.0-beta.4"   # reaches main through a pull request
+git tag v2.0.0-beta.4 && git push origin v2.0.0-beta.4   # on the merged commit
 ```
 
 The **Release** workflow tests, builds installers on Windows, macOS and Linux runners, writes `SHA256SUMS-*.txt`, and creates a **draft** GitHub release. A maintainer reviews it, smoke-tests at least one installer per OS (run `E2E_APP=<installed binary> node scripts/e2e.mjs`), then publishes.

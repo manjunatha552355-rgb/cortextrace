@@ -5,7 +5,7 @@
 <p align="center"><b>See what your AI agents do. Stop the risky action before it runs. Prove it afterwards.</b></p>
 
 <p align="center">
-<a href="https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.2"><b>Download 2.0.0-beta.2</b></a> ·
+<a href="https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.3"><b>Download 2.0.0-beta.3</b></a> ·
 <a href="docs/user-guide/README.md">User guide</a> ·
 <a href="product-release/CortexTrace-Product-Guide.md">Product guide</a> ·
 <a href="CHANGELOG.md">Changelog</a>
@@ -184,19 +184,19 @@ All 81 planned features, one by one, with their tests and what is still unproven
 
 | Platform | Download |
 |---|---|
-| Windows 10 and 11 | [Installer, x64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-win-x64.exe) · [Installer, ARM64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-win-arm64.exe) · [MSI for all users, x64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-win-x64.msi) |
-| macOS 12 or newer | [Apple silicon](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-mac-arm64.dmg) · [Intel](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-mac-x64.dmg) · [Universal PKG](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-mac-universal.pkg) |
-| Linux, x64 | [AppImage](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-x86_64.AppImage) · [DEB](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-amd64.deb) · [RPM](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-x86_64.rpm) |
-| Linux, ARM64 | [AppImage](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-arm64.AppImage) · [DEB](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-arm64.deb) |
+| Windows 10 and 11 | [Installer, x64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-win-x64.exe) · [Installer, ARM64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-win-arm64.exe) · [MSI for all users, x64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-win-x64.msi) |
+| macOS 12 or newer | [Apple silicon](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-mac-arm64.dmg) · [Intel](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-mac-x64.dmg) · [Universal PKG](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-mac-universal.pkg) |
+| Linux, x64 | [AppImage](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-linux-x86_64.AppImage) · [DEB](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-linux-amd64.deb) · [RPM](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-linux-x86_64.rpm) |
+| Linux, ARM64 | [AppImage](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-linux-arm64.AppImage) · [DEB](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.3/Cortextrace-2.0.0-beta.3-linux-arm64.deb) |
 
-The installers are not code-signed, so Windows and macOS warn you the first time. The [release page](https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.2) explains what to click and how to check a file. Then follow [Get started](docs/user-guide/01-get-started.md): the first-run guide shows what is monitored and connects your agents.
+The installers are not code-signed, so Windows and macOS warn you the first time. The [release page](https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.3) explains what to click and how to check a file. Then follow [Get started](docs/user-guide/01-get-started.md): the first-run guide shows what is monitored and connects your agents.
 
 ### For an organisation
 
 You need Docker with Compose v2, or a Kubernetes cluster. No image is published, so you build your own from the source:
 
 ```bash
-git clone --branch v2.0.0-beta.2 https://github.com/manjunatha552355-rgb/cortextrace.git
+git clone --branch v2.0.0-beta.3 https://github.com/manjunatha552355-rgb/cortextrace.git
 cd cortextrace
 cp -r deploy/secrets.example deploy/secrets        # then create the keys, see the guide
 cp deploy/config.example.yaml deploy/config.yaml   # your address and owner email

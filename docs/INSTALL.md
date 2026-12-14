@@ -45,7 +45,7 @@ Restart an agent after connecting an integration.
 The installers contain the app, not a terminal command. The command runs from the source of the same release and needs Node.js 24 or later:
 
 ```bash
-git clone --branch v2.0.0-beta.2 https://github.com/manjunatha552355-rgb/cortextrace.git && cd cortextrace
+git clone --branch v2.0.0-beta.3 https://github.com/manjunatha552355-rgb/cortextrace.git && cd cortextrace
 npm ci --ignore-scripts && npm install --global .
 cortextrace --help
 ```

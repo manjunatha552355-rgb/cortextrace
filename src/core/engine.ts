@@ -65,7 +65,7 @@ import { isRisky } from '../gate/action.ts';
 import { Integrations } from '../integrations/index.ts';
 import { dnsLookupName } from '../detection/correlation.ts';
 
-export const VERSION = '2.0.0-beta.2';
+export const VERSION = '2.0.0-beta.3';
 const QUEUE_LIMIT = 50_000;
 const BATCH = 1000;
 

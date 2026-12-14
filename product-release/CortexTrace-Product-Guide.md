@@ -10,7 +10,7 @@ AI coding agents run commands, edit files, call tools and use your keys. They do
 | **Runs on** | Windows, macOS, Linux, build servers, Kubernetes |
 | **Your data** | Stays on your devices and your server. There is no cloud service, no account and no telemetry |
 | **Price and licence** | Free, Apache-2.0 |
-| **Status** | Public beta 2.0.0-beta.2, December 2026 |
+| **Status** | Public beta 2.0.0-beta.3, December 2026 |
 
 ![The home screen of the desktop app: posture score, top actions, incidents and activity](../docs/user-guide/images/home.png)
 
@@ -123,7 +123,7 @@ Read more: [threat model](../docs/THREAT_MODEL.md), [privacy](../docs/PRIVACY.md
 
 # 7. How it was tested
 
-Results for 2.0.0-beta.2, December 2026:
+Results for 2.0.0-beta.2, December 2026. Version 2.0.0-beta.3 repeated the unit and integration tests and one run over every page of the app, with the same result.
 
 | Check | Result |
 |---|---|
@@ -158,7 +158,7 @@ Results for 2.0.0-beta.2, December 2026:
 
 **A sensible pilot.** Week 1: install on five computers in *Observe*. Week 2: read the incidents and tune. Week 3: switch to *Ask on risky*. Week 4: connect the vault and the SIEM, then decide.
 
-- Downloads: [release 2.0.0-beta.2](https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.2)
+- Downloads: [release 2.0.0-beta.3](https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.3)
 - Every feature with its status: [feature reference](../docs/user-guide/13-feature-reference.md)
 - Problems and ideas: [GitHub Issues](https://github.com/manjunatha552355-rgb/cortextrace/issues)
 - Contact: Manjunatha M, [AI and ML consultants](https://aiandmlconsultants.com/)

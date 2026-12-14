@@ -9,7 +9,7 @@
       aud: $CORTEXTRACE_SERVER_URL
   variables:
     CORTEXTRACE_POLICY_FILE: policy/cortextrace.yaml
-    CORTEXTRACE_REF: v2.0.0-beta.2   # a tag you have reviewed
+    CORTEXTRACE_REF: v2.0.0-beta.3   # a tag you have reviewed
   before_script:
     # runs from source: Cortextrace is not published on npm, so never install it by name
     - git clone --quiet --depth 1 --branch "$CORTEXTRACE_REF" https://github.com/manjunatha552355-rgb/cortextrace.git /tmp/cortextrace-src
