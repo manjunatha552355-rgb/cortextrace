@@ -22,6 +22,7 @@
 | Fedora/RHEL | `sudo dnf install ./Cortextrace-*-linux-x86_64.rpm` |
 
 - **2.0.0-beta.2 on Ubuntu 24.04 or newer, or Debian 13:** if the app does not start on a minimal system, run `sudo apt install libasound2t64` (on Ubuntu 22.04: `libasound2`). Later versions install it for you.
+- **2.0.0-beta.3 and earlier on Fedora or RHEL:** if the app does not start, run `sudo dnf install alsa-lib mesa-libgbm`. Removing the package leaves three empty folders in `/opt/Cortextrace`, which you can delete. Later versions fix both.
 - The system tray needs a StatusNotifier host (GNOME: the *AppIndicator* extension).
 - **Start at login:** copy the desktop file to `~/.config/autostart/` and add `--hidden` to `Exec`:
   ```bash

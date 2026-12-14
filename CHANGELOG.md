@@ -2,6 +2,13 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Linux `.rpm`: on a Fedora set up to skip optional packages the app did not start, because the package did not name two libraries it needs (ALSA and GBM). They are now package dependencies.
+- Linux `.rpm`: uninstalling left three empty folders under `/opt/Cortextrace`. The package now removes them.
+- Linux `.rpm`: upgrading removed the `cortextrace` command from the path (the app menu entry kept working). The command is now kept, also when upgrading from 2.0.0-beta.3.
+
 ## [2.0.0-beta.3] - 2026-12-14
 
 ### Fixed
