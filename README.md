@@ -260,7 +260,7 @@ npm start                        # run the desktop app
 
 ## Costs
 
-**Everything in the box is free.** Cortextrace is Apache-2.0, non-commercial open source. Building, testing, running, the fleet server, the console, the SDKs, the rule marketplace tooling, releases and CI cost nothing: no licence fee, no account, no telemetry, no paid service is required for anything shipped here.
+**Everything in the box is free.** CorteXtrace is open source under Apache-2.0. Building, testing, running, the fleet server, the console, the SDKs, the rule marketplace tooling, releases and CI cost nothing: no licence fee, no account, no telemetry, no paid service is required for anything shipped here.
 
 Some things *can* be bought. None is needed. This table says what happens without each, and what the project uses instead.
 
