@@ -5,11 +5,13 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Fixed
+- Risk score: data that leaves after a session read confidential or restricted data now counts 1.5 or 2 times, as specified. Before, only an alert was raised. The session page shows the multiplier.
+- Risk score: alerts raised by the engine itself (for example restricted data read, then sent out) now count in the session and agent score at once, not only after the next finding of a rule.
 - Linux `.deb`: on a minimal Ubuntu or Debian the app did not start, because the package did not name every library it needs (ALSA first of all). They are now package dependencies. For 2.0.0-beta.2, see [Install](docs/INSTALL.md#linux).
 - User guide PDF: links between the guide and the repository pointed to a local path. They now open the page on GitHub.
 
 ### Changed
-- The README and `product-release/` describe version 2, with a new product guide and a 30-second video. The version 0.1.0 package moved to `product-release/v0.1.0/`.
+- The README and `product-release/` describe version 2, with a new product guide a 30-second video, flow charts and a map from each feature to its code. The version 0.1.0 package moved to `product-release/v0.1.0/`.
 
 ## [2.0.0-beta.2] - 2026-12-13
 

@@ -992,7 +992,7 @@ export class Engine extends EventEmitter {
       }
       for (const sid of this.dirtySessions) {
         // ponytail: recomputed from the 500 most recent detections; repeats are capped so older ones rarely change the score
-        const risk = computeRisk(this.store.queryDetections({ session_id: sid, limit: 500 }), this.cfg().risk.thresholds);
+        const risk = computeRisk(this.store.queryDetections({ session_id: sid, limit: 500 }), this.cfg().risk.thresholds, this.sensitiveBefore());
         this.store.setSessionRisk(sid, risk.score, risk);
       }
       this.dirtySessions.clear();
@@ -1086,10 +1086,30 @@ export class Engine extends EventEmitter {
     return c;
   }
 
+  /** Item 16: the highest label a session had touched when a detection was made. Sessions are looked up once per run, and only for exfiltration findings. */
+  private sensitiveBefore() {
+    const seen = new Map<string, ReturnType<Store['sensitiveReads']>>();
+    return (d: Detection) => {
+      if (!d.session_id) return null;
+      let reads = seen.get(d.session_id);
+      if (!reads) seen.set(d.session_id, (reads = this.store.sensitiveReads(d.session_id)));
+      const before = reads.filter((r) => r.ts <= d.timestamp).map((r) => r.classification);
+      return before.includes('restricted') ? 'restricted' : before[0] ?? null;
+    };
+  }
+
+  /** Detections the engine raises itself count in the session and agent scores like those of the rules. */
+  private recordDetection(d: Detection) {
+    this.store.insertDetection(d);
+    if (d.session_id) this.dirtySessions.add(d.session_id);
+    this.dirtyAgents.add(d.agent_id);
+    this.alerts.process(d);
+  }
+
   private recomputeAgentRisk() {
     const since = Date.now() - 24 * 3600_000;
     for (const id of this.dirtyAgents) {
-      this.store.setAgentRisk(id, computeRisk(this.store.queryDetections({ agent_id: id, from: since, limit: 5000 }), this.cfg().risk.thresholds).score);
+      this.store.setAgentRisk(id, computeRisk(this.store.queryDetections({ agent_id: id, from: since, limit: 5000 }), this.cfg().risk.thresholds, this.sensitiveBefore()).score);
     }
     this.dirtyAgents.clear();
   }
@@ -1514,8 +1534,7 @@ export class Engine extends EventEmitter {
         : 'Review the held actions for this session; deny and kill the session if they were not expected.',
       related_event_ids: [],
     };
-    this.store.insertDetection(d);
-    this.alerts.process(d);
+    this.recordDetection(d);
   }
 
   // ---------- secrets, redaction, correlation (WS-A, items 5 to 8) ----------
@@ -1527,8 +1546,7 @@ export class Engine extends EventEmitter {
       dimension: x.rule_id.startsWith('exfil') ? 'data_access' : 'credential', severity: x.severity, confidence: 0.9, reason: x.reason, evidence: x.evidence,
       recommended_action: x.recommended_action, related_event_ids: x.related_event_ids ?? [], detection_type: x.detection_type, details: x.details,
     };
-    this.store.insertDetection(d);
-    this.alerts.process(d);
+    this.recordDetection(d);
     this.enqueue({
       event_type: 'security_detection', source: 'engine', agent_type: x.agent_type, adapter_id: x.agent_type, session_id: x.session_id ?? undefined, severity: x.severity,
       payload: { detection_id: d.detection_id, rule_id: d.rule_id, rule_name: d.rule_name, reason: d.reason, evidence: d.evidence, classification: d.classification, confidence: d.confidence,

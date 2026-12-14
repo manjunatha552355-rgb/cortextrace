@@ -116,6 +116,13 @@ test('item 16: reading a restricted file then connecting to a new host raises a 
     const alert = e.store.listAlerts({ status: 'open' }).find((a) => a.rule_id === 'classification.egress_after_sensitive');
     assert.ok(alert, 'alert raised');
     assert.equal(alert.severity, 'CRITICAL');
+    // the session score counts it, doubled because restricted data was read first
+    e.ingestApiEvents([{ event_type: 'command_execution', agent_type: 'claude-code', session_id: sid, payload: { command: 'git status' } }]);
+    await e.flush();
+    const s = e.store.getSession(sid)!;
+    const factor = (s.risk as any).factors.find((f: any) => f.rule_id === 'classification.egress_after_sensitive');
+    assert.deepEqual([factor?.data_label, factor?.multiplier, factor?.points], ['restricted', 2, 150]);
+    assert.equal(s.risk_score, 100);
     // gate: the same sequence raises the severity of the egress action
     const g = await act(e, 'network', 'files.unknown-host.example:443', { session_id: sid });
     assert.equal(g.severity, 'CRITICAL');

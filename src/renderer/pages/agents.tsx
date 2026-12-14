@@ -255,7 +255,7 @@ export function RiskExplanation({ risk, detections }: { risk: any; detections: D
           <div key={f.detection_id} className="explain-factor" role="button" tabIndex={0} onClick={() => det && setOpen(det)} onKeyDown={(e) => e.key === 'Enter' && det && setOpen(det)} style={{ cursor: 'default' }}>
             <span style={{ display: 'flex', gap: 6, alignItems: 'center', minWidth: 0 }}><SevBadge s={f.severity} /><span className="ellipsis">{f.rule_name}</span></span>
             <span className="num" title={t('pg.agents.points_contributed_before_rank_decay')}>+{f.points}</span>
-            <span className="muted" style={{ gridColumn: '1 / -1', fontSize: 11.5 }}>{t('pg.agents.factor_line', { kind: f.classification.replace('_', ' '), pct: Math.round(f.confidence * 100), dimension: DIM_LABEL[f.dimension] ?? f.dimension })}</span>
+            <span className="muted" style={{ gridColumn: '1 / -1', fontSize: 11.5 }}>{t('pg.agents.factor_line', { kind: f.classification.replace('_', ' '), pct: Math.round(f.confidence * 100), dimension: DIM_LABEL[f.dimension] ?? f.dimension })}{f.multiplier && ` · ${t('pg.agents.factor_data', { label: f.data_label, n: f.multiplier })}`}</span>
             {f.evidence?.[0] && <span className="mono muted ellipsis" style={{ gridColumn: '1 / -1' }} title={f.evidence[0]}>{f.evidence[0]}</span>}
           </div>
         );

@@ -50,6 +50,134 @@ The gate starts in *Observe*, so nothing changes on day one. Switch it to *Ask o
 
 Devices decide on their own and keep working when the server is offline. The server signs policy, collects events, groups them into incidents and passes approvals on. Screens here show synthetic data of a fictional company.
 
+## How it works
+
+![CortexTrace 2 in five steps: see, detect, stop, protect, prove, with an optional fleet server below](docs/user-guide/images/v2-overview.svg)
+
+### 1. Every risky action passes the gate first
+
+```mermaid
+flowchart LR
+  A["Agent wants to act<br/>command, file, MCP call,<br/>network, secret, git push"] --> B{"Checks"}
+  B --- C["Rules and policies<br/>MCP and package checks<br/>Hidden instructions<br/>Data labels"]
+  B -->|safe| OK(["Allow"])
+  B -->|risky| M{"Gate mode"}
+  B -->|"session was stopped"| NO(["Deny"])
+  M -->|Observe| OK2(["Allow, and record<br/>what would have happened"])
+  M -->|"Ask on risky"| H["Hold and ask a person"]
+  M -->|"Enforce, critical"| NO
+  M -->|"Enforce, other risk"| H
+  H -->|Allow| OK
+  H -->|"Deny, or no answer"| NO
+  OK --> L[("Audit log")]
+  OK2 --> L
+  NO --> L
+```
+
+You approve in the app, in the fleet console or in Slack. Details: [Gate](docs/GATE.md).
+
+### 2. Agents never keep your keys
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Agent
+  participant C as CortexTrace broker
+  participant P as Person
+  participant V as Your vault
+  A->>C: I need the GitHub token, for 10 minutes
+  C->>C: Is it really this agent, and may it ask?
+  C->>P: Approve? (when the gate asks)
+  P-->>C: Yes
+  C->>V: Read or create the key
+  V-->>C: Key
+  C-->>A: Key, for this run only
+  Note over A,C: The key is removed from outgoing AI traffic when redaction is on
+  C->>V: Time is up or session stopped: revoke
+```
+
+Vaults: HashiCorp Vault, AWS, Azure, Google Cloud, 1Password and the OS keychain. A fixed secret cannot be revoked at the vault; CortexTrace then stops handing it out. Details: [Secrets broker](docs/BROKER.md).
+
+### 3. A tool cannot change behind your back
+
+```mermaid
+flowchart LR
+  S["New MCP server"] --> R["Risk score:<br/>shell, files, network,<br/>publisher, version"] --> D{"You decide"}
+  D -->|Approve| P["Tools and descriptions<br/>are pinned by hash"]
+  D -->|Block| X(["Blocked"])
+  P --> U{"Server changed?"}
+  U -->|"No"| W(["Works"])
+  U -->|"A word or a permission changed"| Q["Held: old and new<br/>shown side by side"] --> D
+  K["Package install"] --> KC{"Typo name, too new,<br/>known malicious or vulnerable?"}
+  KC -->|No| W
+  KC -->|Yes| KB(["Warn, hold or block"])
+```
+
+Details: [Supply chain](docs/SUPPLY_CHAIN.md).
+
+### 4. Sensitive data does not leave quietly
+
+```mermaid
+flowchart TD
+  W["Web page, issue, e-mail,<br/>tool result"] -->|"tagged as untrusted"| I{"Hidden instructions<br/>found?"}
+  I -->|Yes| T["Session is marked:<br/>risky actions need approval"]
+  F["Agent reads a file"] --> L["Label: public, internal,<br/>confidential, restricted"]
+  T --> E{"Agent sends data out"}
+  L --> E
+  E -->|"destination on the agent's list"| OK(["Allowed"])
+  E -->|"new destination"| B["Ask or block"]
+  E -->|"after confidential or restricted data"| C["High or critical alert,<br/>risk score x 1.5 or x 2"]
+```
+
+Destinations are learned first and enforced when you switch *Egress control* to enforce. Details: [Egress](docs/EGRESS.md) · [Detection and risk](docs/DETECTION.md).
+
+### 5. One policy for the whole company
+
+```mermaid
+flowchart LR
+  A["Admin writes a policy"] --> S["Server signs it"] --> C["5 % of devices"]
+  C --> Q{"Three times more<br/>blocks than usual?"}
+  Q -->|Yes| R["Old version returns"]
+  Q -->|No| ALL["All devices"]
+  ALL --> D["Device checks the signature<br/>and locks the setting"]
+  D -->|"events, approvals, audit"| S2["Fleet server"]
+  S2 --> X["Console, SIEM, chat, tickets"]
+```
+
+Details: [Fleet server](docs/FLEET_SERVER.md).
+
+### 6. On company devices, people know and someone is told
+
+```mermaid
+flowchart LR
+  N["First start:<br/>notice of what is recorded"] --> Y{"Consent?"}
+  Y -->|Yes| M["Monitoring starts,<br/>signed consent record"]
+  Y -->|"Not yet, or withdrawn"| Z["Only the consent itself is recorded.<br/>Agents may read, not act"]
+  M --> V{"Consent withdrawn,<br/>protection switched off,<br/>tampering?"}
+  V -->|Yes| G["Goes to the manager,<br/>or to security when the<br/>manager is involved"]
+  G --> T["No answer in time:<br/>next level"]
+  G --> A[("Audit log and<br/>evidence packs")]
+```
+
+Details: [Governance](docs/GOVERNANCE.md) · [Compliance](docs/COMPLIANCE.md).
+
+## Where each feature lives
+
+Every row is in this repository and runs in the test suite. The last row is a preview.
+
+| Area | What it does | Code | Guide |
+|---|---|---|---|
+| **Active enforcement** | Allow, ask or deny before execution; approval queue; kill switch | [`src/gate`](src/gate) | [Gate](docs/GATE.md) |
+| **Secrets** | Short-lived keys, vault connectors, redaction of outgoing AI traffic | [`src/broker`](src/broker), [`outbound.ts`](src/egress/outbound.ts) | [Broker](docs/BROKER.md), [Redaction](docs/REDACTION.md) |
+| **MCP supply chain** | Pinned tool descriptions, permission comparison on updates, package risk | [`mcp.ts`](src/supply/mcp.ts), [`shim.ts`](src/supply/shim.ts), [`packages.ts`](src/supply/packages.ts) | [Supply chain](docs/SUPPLY_CHAIN.md) |
+| **Data and egress** | Untrusted-content tags, destinations per agent, data labels that raise the risk score | [`injection.ts`](src/supply/injection.ts), [`src/egress`](src/egress), [`classify.ts`](src/supply/classify.ts), [`risk.ts`](src/detection/risk.ts) | [Egress](docs/EGRESS.md), [Detection](docs/DETECTION.md) |
+| **Enterprise** | Self-hosted server, mutual TLS, roles, tenants, OCSF and Sigma | [`server`](server), [`console`](console), [`ocsf.ts`](src/integrations/ocsf.ts), [`sigma.ts`](src/integrations/sigma.ts) | [Fleet server](docs/FLEET_SERVER.md), [Integrations](docs/INTEGRATIONS.md) |
+| **Audit and compliance** | Hash-chained log, evidence packs, session replay | [`audit.ts`](src/storage/audit.ts), [`src/compliance`](src/compliance), [`src/replay`](src/replay) | [Compliance](docs/COMPLIANCE.md) |
+| **Governance** | Notice, consent and withdrawal (DPDP), escalation to the manager | [`src/governance`](src/governance) | [Governance](docs/GOVERNANCE.md) |
+| **Endpoint sensor (preview)** | EDR, DLP, USB control, isolation, ransomware rollback. The engine side is tested against a simulator. The native part is source code: drivers are not signed and not proven on real devices | [`src/sensor`](src/sensor), [`sensor`](sensor) | [Sensor](docs/SENSOR.md) |
+
+All 81 planned features, one by one, with their tests and what is still unproven: [progress](docs/V2_PROGRESS.md).
+
 ## Install
 
 ### On one computer
