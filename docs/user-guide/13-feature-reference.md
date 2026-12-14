@@ -48,7 +48,7 @@ Everything CortexTrace 2 can do, where to find it, and where its limits are.
 | MCP server approval, pinned tool descriptions, MCP proxy | **MCP and tools** | Ready |
 | Package checks before install | **Packages** | Ready |
 | Git guardrails: protected branches, allowed remotes, secret scan | **Gate policies**, hooks | Ready |
-| Project classification | **Classification** | Ready |
+| Data classification: labels for projects and files; data that leaves after a confidential or restricted read counts 1.5 or 2 times in the risk score | **Classification** | Ready (the multiplier comes after 2.0.0-beta.2) |
 | Sandboxed runs with merge-back | **Sandbox** | Ready on Windows; check first on Linux and macOS |
 | Undo the file changes of a session | `cortextrace rollback` | Ready |
 

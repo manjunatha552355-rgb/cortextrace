@@ -21,6 +21,7 @@
 | Debian/Ubuntu | `sudo apt install ./Cortextrace-*-linux-amd64.deb` |
 | Fedora/RHEL | `sudo dnf install ./Cortextrace-*-linux-x86_64.rpm` |
 
+- **2.0.0-beta.2 on Ubuntu 24.04 or newer, or Debian 13:** if the app does not start on a minimal system, run `sudo apt install libasound2t64` (on Ubuntu 22.04: `libasound2`). Later versions install it for you.
 - The system tray needs a StatusNotifier host (GNOME: the *AppIndicator* extension).
 - **Start at login:** copy the desktop file to `~/.config/autostart/` and add `--hidden` to `Exec`:
   ```bash

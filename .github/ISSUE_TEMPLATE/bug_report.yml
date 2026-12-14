@@ -7,7 +7,7 @@ body:
       value: "Security vulnerabilities: do **not** file an issue. See [SECURITY.md](https://github.com/manjunatha552355-rgb/cortextrace/blob/main/SECURITY.md). Remove secrets, usernames and personal paths from logs before pasting."
   - type: input
     id: version
-    attributes: { label: Cortextrace version, placeholder: "0.1.0" }
+    attributes: { label: Cortextrace version, placeholder: "2.0.0-beta.2" }
     validations: { required: true }
   - type: dropdown
     id: os

@@ -740,6 +740,7 @@ export const PAGE_STRINGS = {
   'pg.agents.child_processes': '{n} child processes',
   'pg.agents.chain_of_session': '{title} of session {id}',
   'pg.agents.factor_line': '{kind} · confidence {pct}% · {dimension}',
+  'pg.agents.factor_data': '{label} data was read before (× {n})',
   'pg.agents.showing_first': 'Showing first {shown} of {total}; use search or export for the rest.',
   'pg.analytics.rows_line': '{events} events · {sessions} sessions · {detections} detections · {alerts} alerts',
   'pg.analytics.platform_line': '{platform} · Node {node}{electron} · {cpus} CPUs · {memory} GB',

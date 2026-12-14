@@ -79,6 +79,12 @@ test('risk score is explainable and bounded', () => {
   const repeats = computeRisk(Array.from({ length: 10 }, () => d('same', 'MEDIUM')), th);
   assert.ok(repeats.factors.length <= 4, 'repeats are capped');
   assert.equal(computeRisk([d('o', 'LOW', 1, 'observation')], th).score, 3);
+  // item 16: confidential x 1.5, restricted x 2, and only for rules about data leaving
+  const after = (rule: string, label: 'internal' | 'confidential' | 'restricted') => computeRisk([d(rule, 'MEDIUM')], th, () => label).factors[0]!;
+  assert.equal(after('cmd.exfiltration.upload', 'internal').points, 18);
+  assert.equal(after('cmd.exfiltration.upload', 'confidential').points, 27);
+  assert.equal(after('cmd.exfiltration.upload', 'restricted').points, 36);
+  assert.equal(after('cmd.destructive.sql', 'restricted').points, 18);
 });
 
 test('network allowlist supports wildcards', () => {

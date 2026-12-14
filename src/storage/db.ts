@@ -682,6 +682,13 @@ export class Store {
       .all(...p, Math.min(q.limit ?? 500, 10000)) as Row[]).map(rowToDetection);
   }
 
+  /** When a session first touched a confidential and a restricted file (item 16 risk multiplier). */
+  sensitiveReads(sessionId: string): { classification: 'confidential' | 'restricted'; ts: number }[] {
+    return this.st(`SELECT classification, MIN(ts) AS ts FROM events WHERE session_id=? AND classification IN ('confidential','restricted')
+      AND event_type IN ('file_read','file_modified','file_created','file_deleted','directory_access') GROUP BY classification`)
+      .all(sessionId) as { classification: 'confidential' | 'restricted'; ts: number }[];
+  }
+
   findOpenAlert(dedupKey: string, since: number) {
     const r = this.st(`SELECT * FROM alerts WHERE dedup_key=? AND last_ts>=? ORDER BY last_ts DESC LIMIT 1`).get(dedupKey, since) as Row | undefined;
     return r ? rowToAlert(r) : null;

@@ -137,7 +137,8 @@ test('C-32: three missed sensor heartbeats raise protection_disabled (heartbeat_
     await until(() => raised.length === 1);
     // measured from the last heartbeat received (not from when the test paused them: one may have just arrived)
     const first = raised[0] as { at: number; since: number };
-    assert.ok(first.at - first.since > 3 * 40, 'not before three missed intervals');
+    // >=: the client counts more than 120 ms on a precise clock, which two whole-millisecond readings can show as exactly 120
+    assert.ok(first.at - first.since >= 3 * 40, 'not before three missed intervals');
     await new Promise((res) => setTimeout(res, 200));
     assert.equal(raised.length, 1, 'raised once, not per tick');
     assert.deepEqual((raised[0] as { route: string }).route, 'heartbeat_lost');

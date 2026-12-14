@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" font-family="Segoe UI, system-ui, sans-serif" role="img" aria-label="CortexTrace 2 in five steps: see what agents do, detect what is risky, stop it before it runs, protect keys, data and tools, and prove what happened. All of it works on one computer; a fleet server adds one console, sign-on, roles, tenants, signed policy and exports.">
+<style>.h{font-size:25px;font-weight:700;fill:#0f172a}.s{font-size:15px;fill:#2563eb;font-weight:600}.t{font-size:14.5px;fill:#334155}.c{font-size:13.5px;font-weight:600;fill:#64748b;letter-spacing:.06em}.n{font-size:15px;font-weight:700;fill:#fff}.w{font-size:15px;fill:#e2e8f0}.wh{font-size:19px;font-weight:700;fill:#fff}</style>
+<rect width="1200" height="560" fill="#fff"/><text class="c" x="30" y="42">ON EVERY COMPUTER, SERVER, CI JOB AND CLUSTER NODE</text>
+<rect x="30" y="62" width="216" height="270" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/><circle cx="62" cy="96" r="15" fill="#2563eb"/><text class="n" x="62" y="101" text-anchor="middle">1</text><text class="h" x="88" y="105">See</text><text class="s" x="48" y="143">what agents do</text>
+<text class="t" x="48" y="182">20+ kinds of agents found</text>
+<text class="t" x="48" y="214">Commands, files, MCP calls,</text>
+<text class="t" x="48" y="246">network, cost</text>
+<text class="t" x="48" y="278">Shadow AI</text>
+<path d="M249 190 l10 7 l-10 7z" fill="#2563eb"/>
+<rect x="261" y="62" width="216" height="270" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/><circle cx="293" cy="96" r="15" fill="#2563eb"/><text class="n" x="293" y="101" text-anchor="middle">2</text><text class="h" x="319" y="105">Detect</text><text class="s" x="279" y="143">what is risky</text>
+<text class="t" x="279" y="182">39 rules, Sigma, policies</text>
+<text class="t" x="279" y="214">Hidden instructions</text>
+<text class="t" x="279" y="246">Secret read, then sent out</text>
+<text class="t" x="279" y="278">Unusual behaviour, decoys</text>
+<path d="M480 190 l10 7 l-10 7z" fill="#2563eb"/>
+<rect x="492" y="62" width="216" height="270" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/><circle cx="524" cy="96" r="15" fill="#2563eb"/><text class="n" x="524" y="101" text-anchor="middle">3</text><text class="h" x="550" y="105">Stop</text><text class="s" x="510" y="143">before it runs</text>
+<text class="t" x="510" y="182">Allow, ask or deny</text>
+<text class="t" x="510" y="214">Approvals with escalation</text>
+<text class="t" x="510" y="246">Kill switch</text>
+<text class="t" x="510" y="278">Undo file changes</text>
+<path d="M711 190 l10 7 l-10 7z" fill="#2563eb"/>
+<rect x="723" y="62" width="216" height="270" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/><circle cx="755" cy="96" r="15" fill="#2563eb"/><text class="n" x="755" y="101" text-anchor="middle">4</text><text class="h" x="781" y="105">Protect</text><text class="s" x="741" y="143">keys, data, tools</text>
+<text class="t" x="741" y="182">Short-lived keys from vaults</text>
+<text class="t" x="741" y="214">Destinations per agent</text>
+<text class="t" x="741" y="246">MCP servers pinned</text>
+<text class="t" x="741" y="278">Data labels, redaction</text>
+<path d="M942 190 l10 7 l-10 7z" fill="#2563eb"/>
+<rect x="954" y="62" width="216" height="270" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/><circle cx="986" cy="96" r="15" fill="#2563eb"/><text class="n" x="986" y="101" text-anchor="middle">5</text><text class="h" x="1012" y="105">Prove</text><text class="s" x="972" y="143">what happened</text>
+<text class="t" x="972" y="182">Hash-chained audit log</text>
+<text class="t" x="972" y="214">Session replay</text>
+<text class="t" x="972" y="246">Evidence packs</text>
+<text class="t" x="972" y="278">Consent and escalation</text>
+<path d="M600 340v26" stroke="#4b5563" stroke-width="2"/><path d="M593 364h14l-7 11z" fill="#4b5563"/><path d="M593 346h14l-7-11z" fill="#4b5563"/><text class="t" x="620" y="361">mutual TLS, optional</text>
+<rect x="30" y="384" width="1140" height="146" rx="14" fill="#0f172a"/><text class="wh" x="54" y="420">Fleet server, hosted by you</text>
+<text x="54" y="456" font-size="16" font-weight="600" fill="#93c5fd">One web console</text><text class="w" x="54" y="482">Devices, incidents, approvals</text><text class="w" x="54" y="506">Posture of the whole company</text>
+<text x="340" y="456" font-size="16" font-weight="600" fill="#93c5fd">People and access</text><text class="w" x="340" y="482">Single sign-on, roles</text><text class="w" x="340" y="506">Tenants kept apart</text>
+<text x="610" y="456" font-size="16" font-weight="600" fill="#93c5fd">Signed policy</text><text class="w" x="610" y="482">Rolled out in stages</text><text class="w" x="610" y="506">Returns by itself on trouble</text>
+<text x="890" y="456" font-size="16" font-weight="600" fill="#93c5fd">Connected</text><text class="w" x="890" y="482">SIEM (OCSF), chat, tickets</text><text class="w" x="890" y="506">Identity, device management</text>
+</svg>

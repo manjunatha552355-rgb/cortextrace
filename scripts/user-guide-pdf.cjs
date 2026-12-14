@@ -1,5 +1,6 @@
 // Builds the designed user guide (HTML + PDF) from docs/user-guide/*.md.
 // Run: npx electron scripts/user-guide-pdf.cjs   -> docs/user-guide/CortexTrace-User-Guide.{html,pdf}
+// Run: npx electron scripts/user-guide-pdf.cjs product   -> product-release/CortexTrace-Product-Guide.{html,pdf}, from one Markdown file
 // The Markdown stays the source of truth; this only lays it out for print. It handles the subset the guide uses:
 // headings, paragraphs, lists, tables, block quotes, code blocks, images, links, bold, italics and inline code.
 const { app, BrowserWindow } = require('electron');
@@ -7,7 +8,10 @@ const { readFileSync, writeFileSync, readdirSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-const dir = resolve(__dirname, '..', 'docs', 'user-guide');
+const product = process.argv.includes('product');
+const dir = product ? resolve(__dirname, '..', 'product-release') : resolve(__dirname, '..', 'docs', 'user-guide');
+const name = product ? 'Product Guide' : 'User Guide', out = `CortexTrace-${name.replace(' ', '-')}`;
+const lede = product ? 'See what your AI agents do. Stop the risky action before it runs. Prove it afterwards.' : 'See what the AI agents on your computer are doing, get told when it looks risky, and stop a risky action before it runs.';
 const { version } = require('../package.json');
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const slug = (s) => s.toLowerCase().replace(/<[^>]+>/g, '').replace(/[^a-z0-9 -]/g, '').trim().replace(/ /g, '-');
@@ -20,7 +24,8 @@ function inline(s, file) {
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, t, href) => {
       const m = href.match(/^([0-9a-z-]+\.md|README\.md)?(#[a-z0-9-]+)?$/i);
       if (m && (m[1] || m[2])) return `<a href="#${m[2] ? m[2].slice(1) : 'ch-' + (m[1] || file).replace(/\.md$/, '')}">${t}</a>`;
-      return `<a href="${href}">${t}</a>`;
+      // a relative link would become a file:// path of this computer in the PDF
+      return `<a href="${new URL(href, `https://github.com/manjunatha552355-rgb/cortextrace/blob/main/${product ? 'product-release' : 'docs/user-guide'}/`).href}">${t}</a>`;
     })
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
@@ -59,14 +64,17 @@ function md(src, file) {
   return out.join('\n');
 }
 
-const files = readdirSync(dir).filter((f) => /^\d\d-.*\.md$/.test(f)).sort();
+// chapters: one file each in the user guide, one "# " heading each in the product guide
+const parts = product
+  ? readFileSync(join(dir, `${out}.md`), 'utf8').replace(/\r/g, '').split(/^(?=# )/m).filter((s) => s.trim()).map((s, i) => [`product-${i + 1}.md`, s])
+  : readdirSync(dir).filter((f) => /^\d\d-.*\.md$/.test(f)).sort().map((f) => [f, readFileSync(join(dir, f), 'utf8')]);
 const strip = (s) => s.replace(/^\[Guide home\].*$/m, ''); // chapter nav lines are for GitHub; the PDF has contents and page numbers
-const intro = md(readFileSync(join(dir, 'README.md'), 'utf8').replace(/^# .*$/m, ''), 'README.md');
-const chapters = files.map((f) => `<section class="chapter">${md(strip(readFileSync(join(dir, f), 'utf8')), f)}</section>`).join('\n');
-const toc = files.map((f) => { const t = readFileSync(join(dir, f), 'utf8').match(/^# (.*)$/m)[1]; return `<li><a href="#ch-${f.replace(/\.md$/, '')}">${esc(t)}</a></li>`; }).join('');
+const intro = product ? '' : `<section class="front"><h1 id="ch-README">Welcome</h1>${md(readFileSync(join(dir, 'README.md'), 'utf8').replace(/^# .*$/m, ''), 'README.md')}</section>`;
+const chapters = parts.map(([f, src]) => `<section class="chapter">${md(strip(src), f)}</section>`).join('\n');
+const toc = parts.map(([f, src]) => { const t = src.match(/^# (.*)$/m)[1]; return `<li><a href="#ch-${f.replace(/\.md$/, '')}">${esc(t)}</a></li>`; }).join('');
 const logo = readFileSync(resolve(__dirname, '..', 'build', 'logo.svg'), 'utf8');
 
-const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CortexTrace User Guide ${version}</title>
+const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CortexTrace ${name} ${version}</title>
 <style>
 @page { size: A4; margin: 22mm 20mm 24mm; }
 @page :first { margin: 0; }
@@ -100,20 +108,21 @@ aside { background: var(--accent-wash); border-left: 3px solid var(--accent); pa
 figure { margin: 2mm 0 6mm; page-break-inside: avoid; }
 figure img { break-inside: avoid; width: 100%; border: 1px solid var(--line); border-radius: 2mm; box-shadow: 0 1mm 4mm rgb(15 23 36 / .08); display: block; }
 figcaption { font-size: 8.5pt; color: var(--ink-3); margin-top: 2mm; }
+${product ? 'figure { width: 84%; margin-bottom: 4mm; }' : ''}
 </style></head><body>
 <section class="cover">
   <div class="mark">${logo}</div>
-  <div class="kicker">User guide · Version ${version}</div>
+  <div class="kicker">${name} · Version ${version}</div>
   <h1>CortexTrace</h1>
-  <div class="lede">See what the AI agents on your computer are doing, get told when it looks risky, and stop a risky action before it runs.</div>
+  <div class="lede">${lede}</div>
   <div class="foot"><span>Windows · macOS · Linux</span><span>December 2026</span></div>
 </section>
 <section class="front toc"><h1 id="contents">Contents</h1><ol>${toc}</ol></section>
-<section class="front"><h1 id="ch-README">Welcome</h1>${intro}</section>
+${intro}
 ${chapters}
 </body></html>`;
 
-const htmlPath = join(dir, 'CortexTrace-User-Guide.html');
+const htmlPath = join(dir, `${out}.html`);
 writeFileSync(htmlPath, html);
 
 app.whenReady().then(async () => {
@@ -123,9 +132,9 @@ app.whenReady().then(async () => {
   const pdf = await w.webContents.printToPDF({
     pageSize: 'A4', printBackground: true, preferCSSPageSize: true, displayHeaderFooter: true,
     headerTemplate: '<span></span>',
-    footerTemplate: `<div style="width:100%;font:8px Segoe UI,Arial,sans-serif;color:#6b7180;padding:0 20mm;display:flex;justify-content:space-between"><span>CortexTrace User Guide · ${version}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>`,
+    footerTemplate: `<div style="width:100%;font:8px Segoe UI,Arial,sans-serif;color:#6b7180;padding:0 20mm;display:flex;justify-content:space-between"><span>CortexTrace ${name} · ${version}</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>`,
   });
-  writeFileSync(join(dir, 'CortexTrace-User-Guide.pdf'), pdf);
-  console.log(`user guide: ${files.length} chapters, ${(pdf.length / 1024 / 1024).toFixed(1)} MB PDF`);
+  writeFileSync(join(dir, `${out}.pdf`), pdf);
+  console.log(`${name.toLowerCase()}: ${parts.length} chapters, ${(pdf.length / 1024 / 1024).toFixed(1)} MB PDF`);
   app.quit();
 });

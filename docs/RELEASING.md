@@ -5,9 +5,9 @@
 Semantic versioning. Record changes in `CHANGELOG.md`, update `version` in `package.json`, then tag:
 
 ```bash
-npm version 0.2.0 --no-git-tag-version
-git commit -am "Release 0.2.0"
-git tag v0.2.0 && git push origin main v0.2.0
+npm version 2.0.0-beta.3 --no-git-tag-version
+git commit -am "Release 2.0.0-beta.3"   # reaches main through a pull request
+git tag v2.0.0-beta.3 && git push origin v2.0.0-beta.3   # on the merged commit
 ```
 
 The **Release** workflow tests, builds installers on Windows, macOS and Linux runners, writes `SHA256SUMS-*.txt`, and creates a **draft** GitHub release. A maintainer reviews it, smoke-tests at least one installer per OS (run `E2E_APP=<installed binary> node scripts/e2e.mjs`), then publishes.
@@ -39,7 +39,7 @@ The publish job always adds free evidence, no secrets needed: a CycloneDX SBOM (
 
 ## Auto-update strategy
 
-Automatic updating is **not enabled** in 0.1.x, on purpose: an updater is a remote code-delivery channel and needs signing in place first. The plan:
+Automatic updating is **not enabled**, on purpose: an updater is a remote code-delivery channel and needs signing in place first. The plan:
 
 1. Ship signed builds for two releases.
 2. Add `electron-updater` with the GitHub provider. Update checks are opt-in (Settings → General), verify signatures (Windows: publisher name pinning; macOS: code-signature validation built into Squirrel.Mac), and never auto-install without the user's consent.

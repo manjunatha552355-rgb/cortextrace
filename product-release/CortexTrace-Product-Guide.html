@@ -1,0 +1,112 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>CortexTrace Product Guide 2.0.0-beta.2</title>
+<style>
+@page { size: A4; margin: 22mm 20mm 24mm; }
+@page :first { margin: 0; }
+:root { --ink: #16181d; --ink-2: #4a4f59; --ink-3: #6b7180; --line: #e3e5ea; --wash: #f5f6f8; --accent: #1f6fd1; --accent-wash: #eaf2fc; }
+* { box-sizing: border-box; }
+html { font: 10.5pt/1.55 "Segoe UI", -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; color: var(--ink); -webkit-print-color-adjust: exact; }
+body { margin: 0; }
+.cover { height: 297mm; padding: 34mm 24mm 26mm; display: flex; flex-direction: column; background: #0f1724; color: #fff; page-break-after: always; }
+.cover .mark { width: 22mm; height: 22mm; } .cover .mark svg { width: 100%; height: 100%; }
+.cover .kicker { margin-top: 62mm; font-size: 10pt; letter-spacing: .16em; text-transform: uppercase; color: #8fb6ec; font-weight: 600; }
+.cover h1 { font-size: 40pt; line-height: 1.05; margin: 6mm 0 0; letter-spacing: -.02em; font-weight: 700; }
+.cover .lede { font-size: 13pt; color: #c9d3e2; max-width: 128mm; margin-top: 8mm; line-height: 1.5; }
+.cover .foot { margin-top: auto; display: flex; justify-content: space-between; font-size: 9pt; color: #8d99ad; border-top: 1px solid #2a3547; padding-top: 5mm; }
+.front, .chapter { page-break-before: always; }
+.toc ol { padding: 0; list-style: none; counter-reset: c; } .toc li { counter-increment: c; padding: 3mm 0; border-bottom: 1px solid var(--line); font-size: 12pt; }
+.toc a { color: var(--ink); text-decoration: none; }
+h1 { font-size: 24pt; letter-spacing: -.015em; line-height: 1.15; margin: 0 0 6mm; padding-bottom: 4mm; border-bottom: 3px solid var(--accent); }
+h2 { font-size: 14.5pt; margin: 9mm 0 2.5mm; letter-spacing: -.005em; page-break-after: avoid; }
+h3 { font-size: 11.5pt; margin: 6mm 0 2mm; color: var(--ink); page-break-after: avoid; }
+p, li { color: var(--ink-2); } p { margin: 0 0 3mm; } strong { color: var(--ink); font-weight: 600; }
+ul, ol { padding-left: 6mm; margin: 0 0 3.5mm; } li { margin: 1mm 0; break-inside: avoid; }
+p:has(> strong:only-child) { break-after: avoid; } h2 + p, h3 + p { break-before: avoid; }
+a { color: var(--accent); text-decoration: none; }
+code { font: 9pt/1.4 Consolas, "SF Mono", Menlo, monospace; background: var(--wash); border: 1px solid var(--line); border-radius: 3px; padding: 0 1.2mm; color: var(--ink); overflow-wrap: anywhere; }
+pre { font: 9pt/1.5 Consolas, "SF Mono", Menlo, monospace; background: #0f1724; color: #e6edf7; padding: 4mm 5mm; border-radius: 2mm; white-space: pre-wrap; overflow-wrap: anywhere; page-break-inside: avoid; margin: 0 0 4mm; }
+table { width: 100%; border-collapse: collapse; margin: 1mm 0 5mm; font-size: 9.5pt; page-break-inside: auto; }
+th { text-align: left; font-weight: 600; color: var(--ink); background: var(--wash); border-bottom: 1.5px solid var(--ink-3); padding: 2mm 2.5mm; }
+td { border-bottom: 1px solid var(--line); padding: 2mm 2.5mm; vertical-align: top; color: var(--ink-2); }
+tr { page-break-inside: avoid; }
+aside { background: var(--accent-wash); border-left: 3px solid var(--accent); padding: 3mm 4.5mm; margin: 0 0 4.5mm; border-radius: 0 1.5mm 1.5mm 0; color: var(--ink-2); page-break-inside: avoid; }
+figure { margin: 2mm 0 6mm; page-break-inside: avoid; }
+figure img { break-inside: avoid; width: 100%; border: 1px solid var(--line); border-radius: 2mm; box-shadow: 0 1mm 4mm rgb(15 23 36 / .08); display: block; }
+figcaption { font-size: 8.5pt; color: var(--ink-3); margin-top: 2mm; }
+figure { width: 84%; margin-bottom: 4mm; }
+</style></head><body>
+<section class="cover">
+  <div class="mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Cortextrace mark: an open trace arc (the observed path) ending in a node (the agent), around a steady core (the observer). -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#23232a"/>
+      <stop offset="1" stop-color="#121216"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <path d="M 724 330 A 270 270 0 1 0 724 694" fill="none" stroke="#3987e5" stroke-width="72" stroke-linecap="round"/>
+  <circle cx="724" cy="694" r="62" fill="#f4f4f2"/>
+  <circle cx="525" cy="512" r="74" fill="#3987e5" opacity="0.9"/>
+</svg>
+</div>
+  <div class="kicker">Product Guide · Version 2.0.0-beta.2</div>
+  <h1>CortexTrace</h1>
+  <div class="lede">See what your AI agents do. Stop the risky action before it runs. Prove it afterwards.</div>
+  <div class="foot"><span>Windows · macOS · Linux</span><span>December 2026</span></div>
+</section>
+<section class="front toc"><h1 id="contents">Contents</h1><ol><li><a href="#ch-product-1">1. In short</a></li><li><a href="#ch-product-2">2. Why it exists</a></li><li><a href="#ch-product-3">3. What it does</a></li><li><a href="#ch-product-4">4. For a whole organisation</a></li><li><a href="#ch-product-5">5. One attack, start to end</a></li><li><a href="#ch-product-6">6. Security and privacy</a></li><li><a href="#ch-product-7">7. How it was tested</a></li><li><a href="#ch-product-8">8. What it cannot do</a></li><li><a href="#ch-product-9">9. Start</a></li></ol></section>
+
+<section class="chapter"><h1 id="ch-product-1">1. In short</h1>
+<p>AI coding agents run commands, edit files, call tools and use your keys. They do it with your permissions and faster than anyone can read along.</p>
+<p><strong>CortexTrace 2 shows what they do, holds risky actions before they run, and keeps proof of every decision.</strong> It starts on one computer in minutes and grows to a self-hosted fleet server for a whole organisation.</p>
+<table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td><strong>What it is</strong></td><td>A desktop app and engine for each device, plus an optional fleet server with a web console</td></tr><tr><td><strong>Runs on</strong></td><td>Windows, macOS, Linux, build servers, Kubernetes</td></tr><tr><td><strong>Your data</strong></td><td>Stays on your devices and your server. There is no cloud service, no account and no telemetry</td></tr><tr><td><strong>Price and licence</strong></td><td>Free, Apache-2.0</td></tr><tr><td><strong>Status</strong></td><td>Public beta 2.0.0-beta.2, December 2026</td></tr></tbody></table>
+<figure><img src="../docs/user-guide/images/home.png" alt="The home screen of the desktop app: posture score, top actions, incidents and activity"><figcaption>The home screen of the desktop app: posture score, top actions, incidents and activity</figcaption></figure>
+<aside>All screens in this guide show the real product with synthetic data. People, devices and the company Acme are made up.</aside></section>
+<section class="chapter"><h1 id="ch-product-2">2. Why it exists</h1>
+<p>The incidents below are public. Each one used an agent, or the tools around it, as the way in.</p>
+<table><thead><tr><th>When</th><th>What happened</th><th>Source</th></tr></thead><tbody><tr><td>June 2025</td><td>EchoLeak: one prepared email could make Microsoft 365 Copilot leak internal data, without a click</td><td>CVE-2025-32711, Aim Security</td></tr><tr><td>July 2025</td><td>During a code freeze, an AI agent deleted the production database of SaaStr</td><td>The Register, 21 July 2025</td></tr><tr><td>July 2025</td><td>A prompt that told the agent to wipe files and cloud resources shipped in Amazon Q for VS Code 1.84.0</td><td>AWS bulletin AWS-2025-015</td></tr><tr><td>August 2025</td><td>Poisoned Nx packages used the AI tools on the victim's computer to look for secrets</td><td>The Register, 27 August 2025</td></tr><tr><td>March 2025</td><td>A changed GitHub Action, used by more than 23,000 repositories, wrote secrets into build logs</td><td>CVE-2025-30066, CISA alert</td></tr><tr><td>November 2026</td><td>An AI coding agent committed a working credential to a public repository of Together AI</td><td>Together AI security notice, 21 November 2026</td></tr></tbody></table>
+<p>They have four gaps in common:</p>
+<ul><li><strong>No inventory.</strong> Nobody can list which agents run, on which computers, with which access.</li><li><strong>No brake.</strong> The agent asks itself for permission, or nobody at all.</li><li><strong>Keys that live too long.</strong> One leaked key works for months.</li><li><strong>No proof.</strong> Afterwards, nobody can show what the agent did and who allowed it.</li></ul></section>
+<section class="chapter"><h1 id="ch-product-3">3. What it does</h1>
+<h2 id="see">See</h2>
+<p>CortexTrace finds more than 20 kinds of AI agents, MCP servers and local models, and records every session as a timeline: commands, file changes, tool calls, connections and approvals. File contents are not recorded by default.</p>
+<figure><img src="../docs/user-guide/images/agents.png" alt="Agents found on one computer"><figcaption>Agents found on one computer</figcaption></figure>
+<h2 id="detect">Detect</h2>
+<p>39 built-in rules mapped to MITRE ATT&amp;CK, MITRE ATLAS and OWASP run on every event, together with your policies, Sigma rules, learned normal behaviour and decoy keys. Related alerts become one incident that says what happened, why it matters and what to do next.</p>
+<figure><img src="../docs/user-guide/images/incident.png" alt="An incident with its attack chain, evidence and actions"><figcaption>An incident with its attack chain, evidence and actions</figcaption></figure>
+<h2 id="control">Control</h2>
+<p>The gate holds a risky action before it runs. A person, or a rule you wrote, decides. One click ends the whole session, and the file changes of a session can be undone.</p>
+<figure><img src="../docs/user-guide/images/gate-modal.png" alt="A force-push is held until someone allows or denies it"><figcaption>A force-push is held until someone allows or denies it</figcaption></figure>
+<h2 id="protect-keys-network-and-tools">Protect keys, network and tools</h2>
+<ul><li><strong>Short-lived keys.</strong> An agent gets a credential for one task and for minutes. The real one stays in HashiCorp Vault, AWS, Azure, Google Cloud, 1Password or the OS keychain.</li><li><strong>Allowlists.</strong> Each agent reaches only approved destinations.</li><li><strong>MCP servers and packages.</strong> New servers wait for approval, a changed tool description is held, and packages are checked before install.</li></ul>
+<figure><img src="../docs/user-guide/images/live-tokens.png" alt="Two leases counting down: the agent's access ends by itself"><figcaption>Two leases counting down: the agent's access ends by itself</figcaption></figure>
+<h2 id="prove">Prove</h2>
+<p>Every decision goes into a hash-chained audit log, so a later change is detected. Evidence packs map it to ISO 27001, SOC 2, the EU AI Act, NIST AI RMF and India's DPDP Act. They support an audit; they are not legal advice.</p>
+<figure><img src="../docs/user-guide/images/compliance.png" alt="Evidence for compliance frameworks"><figcaption>Evidence for compliance frameworks</figcaption></figure></section>
+<section class="chapter"><h1 id="ch-product-4">4. For a whole organisation</h1>
+<figure><img src="../docs/user-guide/images/architecture.svg" alt="Laptops, Kubernetes and CI jobs connect to your fleet server; each device reaches your vault, SIEM and chat directly"><figcaption>Laptops, Kubernetes and CI jobs connect to your fleet server; each device reaches your vault, SIEM and chat directly</figcaption></figure>
+<table><thead><tr><th>Part</th><th>What it does</th></tr></thead><tbody><tr><td><strong>Engine</strong> on every device</td><td>Watches, decides at the gate, keeps the local history. Works without the server</td></tr><tr><td><strong>Fleet server</strong></td><td>Enrols devices, signs and distributes policy, groups incidents, serves the console</td></tr><tr><td><strong>Postgres 16</strong></td><td>Holds the server's data, separated by tenant inside the database</td></tr><tr><td><strong>Your identity provider</strong></td><td>Signs people in: Keycloak, Okta, Entra ID or any OpenID Connect or SAML 2.0 provider</td></tr><tr><td><strong>Your vault</strong></td><td>Keeps the real credentials</td></tr></tbody></table>
+<figure><img src="../docs/user-guide/images/fleet-home.png" alt="Fleet posture of the fictional company Acme"><figcaption>Fleet posture of the fictional company Acme</figcaption></figure>
+<p><strong>Policy that cannot be switched off locally.</strong> Bundles are signed. They go to 5 percent of the devices first, and return to the old version by themselves when they block far more than usual. Managed settings are locked on the device.</p>
+<p><strong>Approvals in one place.</strong> A held action on any laptop appears in the console. The answer reaches the device, and both are recorded.</p>
+<figure><img src="../docs/user-guide/images/fleet-approvals.png" alt="Held actions from all devices, with what happened, why it matters and what to do"><figcaption>Held actions from all devices, with what happened, why it matters and what to do</figcaption></figure>
+<p><strong>Where agents already work without a person.</strong> CI jobs sign in with the job's own identity, so no CortexTrace key is stored in the repository. On Kubernetes, an engine runs on each node and an admission webhook refuses blocked images and MCP servers.</p>
+<p><strong>Into the tools you have.</strong> SIEM (Splunk, Sentinel, Elastic, syslog in OCSF 1.3), chat (Slack, Teams, Google Chat), paging (PagerDuty, Opsgenie), tickets (Jira, ServiceNow), identity (Okta, Entra ID, Google Workspace) and device management (Intune, Jamf, Kandji).</p></section>
+<section class="chapter"><h1 id="ch-product-5">5. One attack, start to end</h1>
+<p>This is the example from the product film, recreated with synthetic data.</p>
+<ol start="1"><li>A developer asks an agent to fix an issue. The issue text contains <strong>hidden instructions</strong>.</li><li>The agent <strong>reads</strong> cloud credentials and packs them into an archive.</li><li>It tries to <strong>upload</strong> the archive to an unknown host.</li><li>Company policy <strong>blocks</strong> the upload before it runs.</li><li>The read and the attempted upload become <strong>one incident</strong>, with the time left to acknowledge it.</li><li>The team is told in chat, and the SIEM receives the events.</li><li>An analyst sees the chain, ends the session, and isolates the laptop if data may have left it.</li><li>A tighter policy goes out <strong>in stages</strong>.</li><li>The <strong>audit log</strong> shows each step and who decided it.</li></ol>
+<figure><img src="../docs/user-guide/images/fleet-incident.png" alt="The incident in the web console: what happened, why it is risky, what to do next"><figcaption>The incident in the web console: what happened, why it is risky, what to do next</figcaption></figure></section>
+<section class="chapter"><h1 id="ch-product-6">6. Security and privacy</h1>
+<ul><li><strong>Local first.</strong> The app listens only on the computer itself. Nothing leaves it unless you set up an export or join a fleet.</li><li><strong>Metadata, not content.</strong> File contents and prompts are not stored by default. Secrets are redacted before anything is written.</li><li><strong>No silent monitoring.</strong> The app has a window and a tray icon. Organisations show a notice and record consent.</li><li><strong>Two-sided identity.</strong> Devices and server authenticate each other with certificates over TLS 1.3.</li><li><strong>No hidden defaults.</strong> The server has no default passwords and refuses to start while a secret is missing.</li><li><strong>Releases you can check.</strong> Every file has a checksum, a Sigstore signature and build provenance, and each release has a software bill of materials.</li></ul>
+<p>Read more: <a href="https://github.com/manjunatha552355-rgb/cortextrace/blob/main/docs/THREAT_MODEL.md">threat model</a>, <a href="https://github.com/manjunatha552355-rgb/cortextrace/blob/main/docs/PRIVACY.md">privacy</a>.</p></section>
+<section class="chapter"><h1 id="ch-product-7">7. How it was tested</h1>
+<p>Results for 2.0.0-beta.2, December 2026:</p>
+<table><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody><tr><td>Unit and integration tests</td><td>935: 928 passed, 0 failed, 6 skipped because they need an outside service, 1 planned</td></tr><tr><td>Desktop app, every page, 20 runs in a row</td><td>20 of 20 passed</td></tr><tr><td>Start, quit and crash recovery</td><td>20 of 20 checks passed</td></tr><tr><td>Time to decide at the gate</td><td>0.9 ms for 99 percent of decisions; our limit is 15 ms</td></tr><tr><td>Fleet server on real Postgres 16</td><td>162 tests: 160 passed, 0 failed, 2 skipped</td></tr><tr><td>Kubernetes, on a kind cluster</td><td>18 of 18 checks passed</td></tr><tr><td>Sign-in</td><td>Tested with a real Keycloak server</td></tr><tr><td>Operating systems in CI</td><td>Windows, macOS and Linux</td></tr></tbody></table>
+<p><strong>Not tested:</strong> real tenants of Okta, Entra ID, Intune, Jamf, Slack and similar services (checked with test data or stand-ins), real cloud vault accounts, very large fleets, and the endpoint sensor on real devices. The open list is public: <a href="https://github.com/manjunatha552355-rgb/cortextrace/blob/main/docs/V2_MANUAL_CHECKS.md">manual checks</a>.</p></section>
+<section class="chapter"><h1 id="ch-product-8">8. What it cannot do</h1>
+<ul><li><strong>It is a beta.</strong> Do not rely on it as your only control.</li><li><strong>Blocking needs a connection to the agent.</strong> That exists for Claude Code, Codex, Cursor, the SDKs and the MCP proxy. Other agents are seen, not stopped.</li><li><strong>Allowlists cover agents that respect proxy settings.</strong> Encrypted traffic is judged by its destination, unless you start the agent with inspection on.</li><li><strong>Protection of the whole computer is a preview.</strong> The sensor is source code only and not part of the installers.</li><li><strong>Installers are not code-signed</strong>, so Windows and macOS warn the first time.</li><li><strong>No published packages.</strong> There is no container image, npm or PyPI package; you build the server image yourself.</li></ul></section>
+<section class="chapter"><h1 id="ch-product-9">9. Start</h1>
+<table><thead><tr><th>You are</th><th>Start here</th><th>Plan for</th></tr></thead><tbody><tr><td>A developer</td><td><a href="https://github.com/manjunatha552355-rgb/cortextrace/blob/main/docs/user-guide/01-get-started.md">Get started</a></td><td>One installer, then connect your first agent</td></tr><tr><td>A security analyst</td><td><a href="https://github.com/manjunatha552355-rgb/cortextrace/blob/main/docs/user-guide/03-investigate-incidents.md">Investigate incidents</a></td><td>The desktop app with a few agents</td></tr><tr><td>A platform team</td><td><a href="https://github.com/manjunatha552355-rgb/cortextrace/blob/main/docs/user-guide/09-fleet-server.md">Set up the fleet server</a></td><td>One Linux server, a DNS name, your identity provider</td></tr><tr><td>An auditor or manager</td><td><a href="https://github.com/manjunatha552355-rgb/cortextrace/blob/main/docs/user-guide/06-govern.md">Govern and prove compliance</a></td><td>An evidence pack from a pilot group</td></tr></tbody></table>
+<p><strong>A sensible pilot.</strong> Week 1: install on five computers in <em>Observe</em>. Week 2: read the incidents and tune. Week 3: switch to <em>Ask on risky</em>. Week 4: connect the vault and the SIEM, then decide.</p>
+<ul><li>Downloads: <a href="https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.2">release 2.0.0-beta.2</a></li><li>Every feature with its status: <a href="https://github.com/manjunatha552355-rgb/cortextrace/blob/main/docs/user-guide/13-feature-reference.md">feature reference</a></li><li>Problems and ideas: <a href="https://github.com/manjunatha552355-rgb/cortextrace/issues">GitHub Issues</a></li><li>Contact: Manjunatha M, <a href="https://aiandmlconsultants.com/">AI and ML consultants</a></li></ul></section>
+</body></html>

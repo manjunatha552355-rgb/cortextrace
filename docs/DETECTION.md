@@ -46,9 +46,10 @@ flowchart LR
 For each detection:
 
 ```
-points = severity_points × confidence × class_weight
+points = severity_points × confidence × class_weight × data_multiplier
 severity_points: INFO 0 · LOW 6 · MEDIUM 18 · HIGH 40 · CRITICAL 75
 class_weight:    observation 0.5 · indicator 1.0 · violation 1.2
+data_multiplier: 1.5 when confidential, 2 when restricted data was read earlier in the session; only for rules about data leaving
 repeats of the same rule: 25% each, at most 3 repeats
 score = min(100, Σ points_i × 0.7^rank_i)   (contributions sorted descending)
 ```
