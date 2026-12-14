@@ -2,6 +2,15 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Linux `.deb`: on a minimal Ubuntu or Debian the app did not start, because the package did not name every library it needs (ALSA first of all). They are now package dependencies. For 2.0.0-beta.2, see [Install](docs/INSTALL.md#linux).
+- User guide PDF: links between the guide and the repository pointed to a local path. They now open the page on GitHub.
+
+### Changed
+- The README and `product-release/` describe version 2, with a new product guide and a 30-second video. The version 0.1.0 package moved to `product-release/v0.1.0/`.
+
 ## [2.0.0-beta.2] - 2026-12-13
 
 Second public beta. 2.0.0-beta.1 was tagged and built but never published; its release step rejected the newer signature formats.

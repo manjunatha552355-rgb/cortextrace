@@ -9,7 +9,7 @@ Related documents:
 - [legal/README.md](legal/README.md): legal and privacy templates (the deployer adapts them).
 - [../tools/mac-friend/README-FOR-FRIEND.md](../tools/mac-friend/README-FOR-FRIEND.md): the macOS test kit.
 
-2.0.0-beta.1 was tagged and built but never published; 2.0.0-beta.2 is not tagged yet. `main` still holds v1.
+2.0.0-beta.2 was published on 2026-12-14 and `main` holds v2. 2.0.0-beta.1 was tagged and built but never published. The last version 1 release is the tag `v0.1.0`.
 
 ## 1. Status at a glance
 

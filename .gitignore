@@ -4,7 +4,7 @@ release/
 e2e-screenshots/
 *.log
 .DS_Store
-product-release/build/
+product-release/v0.1.0/build/
 build/icon.png
 build/tray*.png
 __pycache__/

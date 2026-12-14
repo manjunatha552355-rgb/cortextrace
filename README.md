@@ -1,79 +1,134 @@
-<p align="center"><img src="build/logo.svg" width="96" alt="Cortextrace logo"></p>
+<p align="center"><img src="build/logo.svg" width="96" alt="CortexTrace logo"></p>
 
-# Cortextrace
+<h1 align="center">CortexTrace 2</h1>
 
-**See what AI agents are doing on your computer, get told when it looks risky, and decide what they may do.**
+<p align="center"><b>See what your AI agents do. Stop the risky action before it runs. Prove it afterwards.</b></p>
 
-> **v2 is in beta.** Use it on your own machine and report problems in Issues. Do not rely on it as your only security control yet.
+<p align="center">
+<a href="https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.2"><b>Download 2.0.0-beta.2</b></a> ·
+<a href="docs/user-guide/README.md">User guide</a> ·
+<a href="product-release/CortexTrace-Product-Guide.md">Product guide</a> ·
+<a href="CHANGELOG.md">Changelog</a>
+</p>
 
-Cortextrace is a local-first desktop app for Windows, macOS and Linux. It discovers AI coding agents and AI tools on your machine and traces every session: commands, file changes, tool and MCP calls, network destinations, approvals. A real-time detection engine explains *why* something is risky, and an optional gate can hold or block risky actions before they run. Nothing leaves your machine unless you configure an export.
+<p align="center"><a href="docs/media/cortextrace-v2-30s.mp4"><img src="docs/media/cortextrace-v2-30s.jpg" width="720" alt="Watch the 30-second CortexTrace 2 video"></a><br><sub>Watch the 30-second video</sub></p>
 
-| | |
-|---|---|
-| **Discovers** | Claude Code, Claude Desktop/Cowork, Cursor, Codex, Gemini CLI, GitHub Copilot (VS Code + CLI), Antigravity, Windsurf, Cline, Roo Code, OpenCode, Aider, goose, Amp, Kiro, Ollama, LM Studio, llama.cpp, ChatGPT Desktop, MCP server processes, Python/Node agent frameworks, unidentified processes calling LLM APIs, and your own custom agents |
-| **Collects via** | process tree snapshots · network connection metadata · workspace file watching · native agent hooks (Claude Code, Cursor, Codex) · OpenTelemetry OTLP/HTTP · a local REST API |
-| **Detects** | 39 tested rules (destructive commands, download-and-execute, reverse shells, credential access, persistence, security-control tampering, exfiltration, prompt injection, tool poisoning, …), your policies, behavioural heuristics (mass changes, secret-access-then-egress, denied-then-executed) and learned activity baselines |
-| **Explains** | per-session and per-agent risk scores (0–100) broken down by 10 dimensions, each factor linked to its evidence |
-| **Controls** (you choose: observe, ask or enforce) | approval before risky actions · policy-as-code with dry run · kill a session · network destinations per agent · short-lived secrets instead of stored keys · MCP server and package checks · undo of an agent's file changes |
-| **Governs** | consent notice and withdrawal · tamper-evident audit log · encrypted backups and legal holds · compliance evidence packs |
-| **Scales** (optional) | self-hosted fleet server with web console, SSO, roles and signed policy rollout · SIEM (OCSF), ticketing, chat, identity and MDM connectors |
-| **Stores** | SQLite (WAL, indexed) with retention, integrity checks and JSONL/CSV export |
+![The CortexTrace home screen: posture score, top actions, open incidents and activity](docs/user-guide/images/home.png)
 
-> Cortextrace is a defensive tool. It runs visibly (window and tray), never bypasses OS security controls and does not record the contents of your files by default. The app needs no elevated privileges.
->
-> Device-level protection (EDR, device control, isolation) is a separate privileged sensor. It is off by default, needs an administrator and the user's consent, and **is not part of the beta installers**: its source builds in CI, but it has not been signed or tested on real devices. What has and has not been checked is listed in [docs/V2_PROGRESS.md](docs/V2_PROGRESS.md).
+CortexTrace is an open-source control plane for AI agents such as Claude Code, Cursor, Codex and Gemini CLI. It runs on Windows, macOS and Linux, needs no account, and sends nothing anywhere unless you set up an export. Use it on one computer, or connect every laptop, build server and Kubernetes node to a fleet server you host yourself.
+
+> **Version 2 is in public beta.** Use it on your own devices and report problems in [Issues](https://github.com/manjunatha552355-rgb/cortextrace/issues). Do not rely on it as your only security control yet.
+
+## New in version 2
+
+Version 1 watched agents on one computer. Version 2 can also stop them, and works for a whole organisation.
+
+| | Version 1 (0.1.0) | Version 2 |
+|---|---|---|
+| **See** | Sessions, commands, files, MCP calls, network | The same, plus incidents with attack chain and replay, cost, shadow AI and a posture score |
+| **Control** | Asks through the agent's own prompt | Holds, denies or asks **before the action runs**; stops a session; undoes file changes; runs agents in a sandbox |
+| **Secrets** | Detects access to keys | Gives agents short-lived keys from HashiCorp Vault, AWS, Azure, Google Cloud, 1Password or the OS keychain |
+| **Network and tools** | Detects | Allowlists per agent, approval for MCP servers, checks on packages before install |
+| **Organisation** | One computer | Fleet server on Postgres, web console, single sign-on (Keycloak, Okta, Entra ID), roles, signed policy rollout |
+| **Where agents run** | Desktop | Desktop, servers, CI jobs and Kubernetes |
+| **Prove** | Local history | Hash-chained audit log and evidence packs for ISO 27001, SOC 2, the EU AI Act, NIST AI RMF and India's DPDP Act |
+| **Connects to** | Webhook | Splunk, Sentinel, Elastic, Slack, Teams, PagerDuty, Jira, ServiceNow, Intune, Jamf and more |
+
+Every feature with its status and its limits: [feature reference](docs/user-guide/13-feature-reference.md).
+
+## Stop it before it runs
+
+![A held action: the agent wants to force-push, and waits for Allow once, Deny, or Deny and kill session](docs/user-guide/images/gate-modal.png)
+
+The gate starts in *Observe*, so nothing changes on day one. Switch it to *Ask on risky* or *Enforce* when you are ready. Blocking works for Claude Code, Codex, Cursor, agents built with the SDK, and MCP servers behind the proxy. Other agents are seen, not stopped.
+
+## One console for the whole company
+
+![Fleet console: posture score, devices and open incidents of a fictional company](docs/user-guide/images/fleet-home.png)
+
+![How it fits together: laptops, Kubernetes and CI jobs connect to your fleet server; each device reaches your vault, SIEM and chat directly](docs/user-guide/images/architecture.svg)
+
+Devices decide on their own and keep working when the server is offline. The server signs policy, collects events, groups them into incidents and passes approvals on. Screens here show synthetic data of a fictional company.
 
 ## Install
 
-Download the installer for your platform from Releases:
+### On one computer
 
-| Platform | Package |
+| Platform | Download |
 |---|---|
-| Windows 10/11 | `Cortextrace-x.y.z-win-x64.exe` (per-user installer) or `.msi` |
-| macOS 12+ | `.dmg` (Apple silicon / Intel) or universal `.pkg` |
-| Linux | `.AppImage`, `.deb`, `.rpm` |
+| Windows 10 and 11 | [Installer, x64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-win-x64.exe) · [Installer, ARM64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-win-arm64.exe) · [MSI for all users, x64](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-win-x64.msi) |
+| macOS 12 or newer | [Apple silicon](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-mac-arm64.dmg) · [Intel](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-mac-x64.dmg) · [Universal PKG](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-mac-universal.pkg) |
+| Linux, x64 | [AppImage](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-x86_64.AppImage) · [DEB](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-amd64.deb) · [RPM](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-x86_64.rpm) |
+| Linux, ARM64 | [AppImage](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-arm64.AppImage) · [DEB](https://github.com/manjunatha552355-rgb/cortextrace/releases/download/v2.0.0-beta.2/Cortextrace-2.0.0-beta.2-linux-arm64.deb) |
 
-Launch it. The first-run guide shows exactly what is monitored and which agents it found, and lets you connect hooks. See [docs/INSTALL.md](docs/INSTALL.md).
+The installers are not code-signed, so Windows and macOS warn you the first time. The [release page](https://github.com/manjunatha552355-rgb/cortextrace/releases/tag/v2.0.0-beta.2) explains what to click and how to check a file. Then follow [Get started](docs/user-guide/01-get-started.md): the first-run guide shows what is monitored and connects your agents.
+
+### For an organisation
+
+You need Docker with Compose v2, or a Kubernetes cluster. No image is published, so you build your own from the source:
+
+```bash
+git clone --branch v2.0.0-beta.2 https://github.com/manjunatha552355-rgb/cortextrace.git
+cd cortextrace
+cp -r deploy/secrets.example deploy/secrets        # then create the keys, see the guide
+cp deploy/config.example.yaml deploy/config.yaml   # your address and owner email
+docker compose -f deploy/docker-compose.yml up -d
+```
+
+Step by step, with Keycloak and the first device: [Set up the fleet server](docs/user-guide/09-fleet-server.md). Helm chart, node engines, admission webhook and CI jobs: [Kubernetes, CI and the command line](docs/user-guide/11-kubernetes-ci.md).
+
+> Do not install anything named `cortextrace` from npm, PyPI or a public image registry. This project does not publish there.
+
+## What it covers
+
+| | |
+|---|---|
+| **Discovers** | Claude Code, Claude Desktop/Cowork, Cursor, Codex, Gemini CLI, GitHub Copilot (VS Code + CLI), Antigravity, Windsurf, Cline, Roo Code, OpenCode, Aider, goose, Amp, Kiro, Ollama, LM Studio, llama.cpp, ChatGPT Desktop, MCP servers, Python and Node agent frameworks, unidentified processes calling LLM APIs, and your own agents |
+| **Collects** | process tree, connection metadata, workspace file changes, native agent hooks, OpenTelemetry, local API, SDKs. It does not record the contents of your files by default |
+| **Detects** | 39 tested rules mapped to MITRE ATT&CK, ATLAS and OWASP, prompt injection, credential theft followed by a transfer, unusual behaviour, decoy keys, your own policies and Sigma rules |
+| **Explains** | what happened, why it is risky and what to do next, with the evidence |
+| **Stores** | SQLite on the device, Postgres on the fleet server (ClickHouse optional), with retention, backups and legal holds |
+
+CortexTrace is a defensive tool. It runs visibly, never bypasses OS security controls, and the app needs no elevated privileges.
+
+**Protection for the whole computer is a preview.** Endpoint detection, device control and isolation need a separate privileged sensor. It is off by default, is source code only, **is not part of the installers**, and has not been signed or tested on real devices. What has and has not been checked: [progress](docs/V2_PROGRESS.md) and [manual checks](docs/V2_MANUAL_CHECKS.md).
 
 ## Build from source
 
-Requires Node.js 24+.
+Requires Node.js 24 or newer.
 
 ```bash
 npm ci
-npx electron scripts/icons.cjs   # one-time: render icons from build/logo.svg
-npm run build                    # bundle main, preload and renderer into dist/
+npx electron scripts/icons.cjs   # once: render icons from build/logo.svg
+npm run build                    # bundle the app into dist/
 npm start                        # run the desktop app
 ```
 
 | Command | What it does |
 |---|---|
-| `npm test` | unit, integration, API, collector and rule tests (`node --test`) |
-| `npm run typecheck` | TypeScript, whole repo |
-| `npm run e2e` | launches the app, drives synthetic agents over real HTTP hooks/OTLP, screenshots every page, fails on renderer errors |
-| `npm run bench` | ingestion throughput, sustained 12k events/min, query latency |
-| `npm run engine -- --data-dir ./data` | headless engine (no UI): collectors + API + OTLP receiver |
-| `npm run synthetic -- --agents 20 --rate 3000` | generate safe synthetic agent traffic against a running instance |
+| `npm test` | unit, integration, API, fleet and rule tests |
+| `npm run typecheck` | TypeScript, whole repository |
+| `npm run e2e` | starts the desktop app, sends synthetic agent traffic, visits every page and fails on errors |
+| `npm run e2e:console` | the same for the web console |
+| `npm run engine -- --data-dir ./data` | the engine without a screen |
+| `npm run synthetic -- --agents 20 --rate 3000` | safe synthetic agent traffic against a running instance |
 | `npm run dist:win` / `dist:mac` / `dist:linux` | build installers into `release/` |
-| `npm run licenses` | regenerate THIRD_PARTY_NOTICES.md and fail on non-permissive licenses |
 
-## How it works
+## What is in this repository
 
-```mermaid
-flowchart LR
-  subgraph Sources
-    P[Process snapshots] --- N[Connection tables] --- F[Workspace file watch]
-    H[Agent hooks] --- O[OTLP/HTTP] --- A[REST API]
-  end
-  Sources --> Q[Bounded queue<br/>backpressure] --> C[Identify agent · session<br/>redact · dedupe]
-  C --> D[Detection<br/>rules · policies · heuristics · anomaly]
-  D --> S[(SQLite)]
-  D --> R[Risk engine] --> S
-  D --> AL[Alerts<br/>dedupe · incidents] --> NT[Desktop / webhook / JSONL]
-  S --> UI[Desktop dashboard]
-```
-
-Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design, [docs/EVENT_SCHEMA.md](docs/EVENT_SCHEMA.md) for the event model and [docs/ADAPTERS.md](docs/ADAPTERS.md) to add an agent.
+| Folder | Contents |
+|---|---|
+| [`src/`](src) | Desktop app and engine: collectors, detection, gate, secrets broker, egress, governance, fleet link |
+| [`server/`](server), [`console/`](console) | Fleet server and its web console |
+| [`deploy/`](deploy) | Docker Compose, Helm chart, Kubernetes files and CI templates |
+| [`sdk/`](sdk), [`examples/`](examples) | Python and TypeScript SDKs, with examples |
+| [`sensor/`](sensor), [`proto/`](proto) | Privileged endpoint sensor (preview) and the wire formats |
+| [`extension/`](extension) | Browser extension |
+| [`anchor-receiver/`](anchor-receiver) | Keeps remote anchors of the audit log |
+| [`community-content/`](community-content) | Example of a signed rule pack |
+| [`tests/`](tests) | Tests, red-team scenarios and screenshot baselines |
+| [`docs/`](docs) | User guide and technical documentation |
+| [`product-release/`](product-release) | Version 2 product guide; the 0.1.0 documents are archived below it |
 
 ## Costs
 
@@ -92,21 +147,24 @@ Some things *can* be bought. None is needed. This table says what happens withou
 | Paid supply-chain scanners | None needed | **CycloneDX SBOM** (`npm run sbom`), `npm audit`, the licence check, OSV and URLhaus lookups |
 | Lawyer review of the privacy and consent texts | The templates in [docs/legal](docs/legal/README.md) are templates, not legal advice | The deployer adapts them to its own law and configuration (decision LEGAL-1) |
 
-Trying Cortextrace on a Mac with no developer account: [tools/mac-friend](tools/mac-friend/README-FOR-FRIEND.md) is a one-double-click kit that tests everything and builds the unsigned app.
+Trying CortexTrace on a Mac with no developer account: [tools/mac-friend](tools/mac-friend/README-FOR-FRIEND.md) is a one-double-click kit that tests everything and builds the unsigned app.
 
 ## Documentation
 
-- **[User guide](docs/user-guide/README.md)**: install, monitor, investigate, control and govern, step by step
-- [Installation](docs/INSTALL.md) · [Privacy](docs/PRIVACY.md) · [Legal templates](docs/legal/README.md) · [Threat model](docs/THREAT_MODEL.md)
-- [Architecture](docs/ARCHITECTURE.md) · [Event schema](docs/EVENT_SCHEMA.md) · [Detection & risk](docs/DETECTION.md)
-- [Adapters, custom agents & API](docs/ADAPTERS.md) · [Design decisions](docs/DECISIONS.md)
-- [Releasing & code signing](docs/RELEASING.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
+**Use it**
+- [User guide](docs/user-guide/README.md), also as [PDF](docs/user-guide/CortexTrace-User-Guide.pdf): 13 chapters from the first install to Kubernetes
+- [Product guide](product-release/CortexTrace-Product-Guide.md), also as [PDF](product-release/CortexTrace-Product-Guide.pdf): what it does, for whom, and how it was tested
+- [Installation](docs/INSTALL.md) · [Privacy](docs/PRIVACY.md) · [Legal templates](docs/legal/README.md)
 
-## Product release document
+**Run it for an organisation**
+- [Fleet server](docs/FLEET_SERVER.md) · [Web console](docs/CONSOLE.md) · [Integrations](docs/INTEGRATIONS.md) · [Compliance](docs/COMPLIANCE.md) · [Governance](docs/GOVERNANCE.md)
 
-The illustrated product release document for 0.1.0 is in [`product-release/`](product-release/):
-[PDF](product-release/Cortextrace_Product_Release_Document_v0.1.0.pdf) ·
-[Word](product-release/Cortextrace_Product_Release_Document_v0.1.0.docx).
+**Understand and extend it**
+- [Architecture](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Detection and risk](docs/DETECTION.md) · [Event schema](docs/EVENT_SCHEMA.md)
+- [Gate](docs/GATE.md) · [Secrets broker](docs/BROKER.md) · [Egress](docs/EGRESS.md) · [Redaction](docs/REDACTION.md) · [Supply chain](docs/SUPPLY_CHAIN.md) · [Sensor](docs/SENSOR.md)
+- [SDKs](docs/SDK.md) · [Adapters and API](docs/ADAPTERS.md) · [Rule marketplace](docs/MARKETPLACE.md)
+- [Version 2 specification](docs/V2_SPEC.md) · [Progress](docs/V2_PROGRESS.md) · [Decisions](docs/V2_DECISIONS.md)
+- [Releasing](docs/RELEASING.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md)
 
 ## Maintainer
 
